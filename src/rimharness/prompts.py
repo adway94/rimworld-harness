@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from rimharness import agents, chief, control, engine, goals, knowledge, layout, quests, stock
+from rimharness import agents, chief, control, engine, goals, knowledge, layout, quests, stock, supply
 
 logger = logging.getLogger("rimharness")
 MAX_FACTS = 7000  # characters per agent: about 2K tokens
@@ -47,6 +47,8 @@ def _extend(role: str) -> str:
         )
     if led := chief.for_agent(role):
         p.append(led)
+    if get := supply.task(role):
+        p.append(get)
     if role == "quest_runner" and (asking := quests.active()):
         p.append("ACTIVE QUESTS (the game is asking these right now):" + "".join(
             f"\n- {q['name']} [{q['type']}] state {q['state']}"
@@ -57,8 +59,10 @@ def _extend(role: str) -> str:
         can = next((a.actions for a in agents.load() if a.name == role), frozenset())
         if have := stock.text("craft" in can):
             p.append(have)
-        if can & {"room", "blueprint", "stockpile_zone"} and (base := layout.text(bool(can & {"room", "blueprint"}), stock.have("WoodLog"))):
+        if can & {"room", "blueprint", "stockpile_zone"} and (base := layout.text(bool(can & {"room", "blueprint"}))):
             p.append(base)
+        if can & {"room", "blueprint"} and (account := supply.text()):
+            p.append(account)
     if failed := goals.last_failures():
         p.append("FAILED ORDERS OF THE LAST TURNS (the game refused them, for the reason given; "
                  "another approach may work):\n" + "\n".join(failed))

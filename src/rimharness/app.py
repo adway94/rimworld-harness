@@ -207,6 +207,13 @@ class HarnessApp(App[None]):
                 t.append("★ Goal met\n", "bold green")
             elif self.plan["status"] == "blocked":
                 t.append("Blocked: see the log\n", "bold red")
+        if now and now.needs:
+            title("MATERIALS")
+            for n in now.needs:
+                short = n["have"] < n["need"]
+                t.append("◌ " if short else "✔ ", "yellow" if short else "green")
+                t.append(f"{n['item']} {n['have']}/{n['need']}", "" if short else "grey62")
+                t.append(f" {self.roster.get(n['owner'], (n['owner'], ''))[0]}\n" if short else "\n", "grey62")
         title("AGENTS")
         for role, (name, c) in self.roster.items():
             s = self.agents.get(role, "")
@@ -272,6 +279,8 @@ class HarnessApp(App[None]):
             self.agents = dict.fromkeys(self.roster, "thinking")
         elif kind == "goal":
             self.on_goal(e)
+        elif kind == "supply":
+            self.on_supply(e["needs"])
         elif kind == "colony":
             if (before := self.history.turn(self.turn - 1)) and before.ran:
                 hours = self.history.hours(before.number)
@@ -368,6 +377,18 @@ class HarnessApp(App[None]):
         if e["note"]:
             self.say(f"  {'Blocked: ' if e['status'] == 'blocked' else ''}{e['note']}",
                      "red" if e["status"] == "blocked" else "grey62")
+
+    def on_supply(self, needs: list[dict[str, Any]]) -> None:
+        """Say once that a material is short and who gets it, and when the game shows it is there."""
+        before = self.history.turn(self.turn - 1)
+        old = {n["item"] for n in before.needs if n["have"] < n["need"]} if before else set()
+        short = {n["item"]: n for n in needs if n["have"] < n["need"]}
+        for item, n in short.items():
+            if item not in old:
+                who = self.roster.get(n["owner"], (n["owner"] or "nobody can get it here", ""))[0]
+                self.say(f"⛏ {item} for what is ordered: {n['have']} of {n['need']} → {who}", "yellow")
+        for item in old - short.keys():
+            self.say(f"⛏ ✔ {item}: there is enough for what is ordered", "green")
 
     def show_plan(self) -> None:
         for s in self.plan.get("steps", []):

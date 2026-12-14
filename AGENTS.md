@@ -45,6 +45,7 @@ parallel → merge their actions → send them → run the game for `interval` s
 | `sites.py` | Free places to build and farm, and where the trees are, worked out every turn |
 | `layout.py` | The base seen whole: lots, drawing, review of each room, and the `room`, `demolish` and `floor` actions |
 | `history.py` | Reads the files of a run into turns: times, tokens, orders. The live screen and `/turns` share it |
+| `supply.py` | What the ordered buildings still need, and the agent who gets it |
 | `stock.py` | What the colony really has, suggested reserves, and the `craft` action |
 | `quests.py`, `knowledge.py` | Active quests; search index over the game's own data files |
 | `hooks.py` | The only module the patched RLE imports |

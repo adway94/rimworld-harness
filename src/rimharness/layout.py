@@ -54,6 +54,7 @@ GUIDE = """HOW A BASE WORKS (a guide, adapt it):
 
 _built: dict[Cell, str] = {}  # def name of what stands on each cell
 _plans: dict[Cell, str] = {}  # ordered, not built yet
+_stuff: dict[Cell, str] = {}  # what the AI asked each plan to be made of
 _rock: set[Cell] = set()
 _floors: set[Cell] = set()
 _scanned: list[bool] = []  # whether this run looked for plans of its own already
@@ -205,7 +206,9 @@ def _read(center: Cell) -> None:
 
     saved = next((m for m in _kept() if _same(m["map"])), {})
     _blocks[:] = [tuple(b) for b in saved.get("blocks", [])]
-    waiting = {(x, z): d for x, z, d in saved.get("plans", []) if _built.get((x, z)) != d and (x, z) not in frames}
+    _stuff.clear()
+    _stuff.update({(x, z): stuff[0] for x, z, _, *stuff in saved.get("plans", []) if stuff})
+    waiting = {(x, z): d for x, z, d, *_ in saved.get("plans", []) if _built.get((x, z)) != d and (x, z) not in frames}
     asked = list(waiting)[:CHECKED]
     walls = [c for c, n in _built.items() if _barrier(n) and math.dist(c, center) <= NEAR]
     if walls and not _scanned:  # plans of an earlier run, or the player's
@@ -241,7 +244,17 @@ def _kept() -> list[dict[str, Any]]:
 
 def _save() -> None:
     others = [m for m in _kept() if not _same(m["map"])][-19:]
-    engine.write_json(FILE, [*others, {"map": _map(), "blocks": _blocks, "plans": [[*c, d] for c, d in _plans.items()]}])
+    engine.write_json(FILE, [*others, {"map": _map(), "blocks": _blocks, "plans": [[*c, d, material(c)] for c, d in _plans.items()]}])
+
+
+def plans() -> dict[Cell, str]:
+    """What is ordered and not built yet, cell by cell."""
+    return _plans
+
+
+def material(c: Cell) -> str:
+    """What the plan on a cell is made of; empty when nobody said."""
+    return _stuff.get(c, "")
 
 
 def _around(center: Cell) -> sites.Rect:
@@ -352,12 +365,6 @@ def _worth(room: dict[str, Any]) -> str:
     return " It could go: nothing in it." if room["size"] < 9 else ""
 
 
-def _bill() -> tuple[int, int, int]:
-    """(rooms not finished, cells to build, wood they still need)."""
-    walls = [d for c, d in _plans.items() if _barrier(d)]
-    return (sum(bool(r["missing"]) for r in _seen["rooms"]), len(walls), sum(25 if DOOR.search(d) else 5 for d in walls))
-
-
 # ---------------------------------------------------------------- drawing
 
 def _draw(center: Cell) -> str:
@@ -427,6 +434,7 @@ def room(params: dict[str, Any]) -> dict[str, Any]:
         raise ValueError(f"{lot or 'that room'} stands or is ordered, nothing to add: furnish it")
     stuff = str(params.get("stuff_def") or "WoodLog")
     _plans.update(add)
+    _stuff.update(dict.fromkeys(add, stuff))
     _save()
     return {
         "map_id": int(params.get("map_id", 0)), "position": {"x": rect[0], "y": 0, "z": rect[1]},
@@ -449,6 +457,7 @@ def building(params: dict[str, Any]) -> None:
                     f". Free spot: x={free[0]},z={free[1]}, rotation {turn}" if free else ", and there is no room around it"))
     if _barrier(name) or not IN_WALLS.search(name):
         _plans.update(dict.fromkeys(cells, name))
+        _stuff.update(dict.fromkeys(cells, str(params.get("stuff_def") or "")))
         _save()
 
 
@@ -551,18 +560,13 @@ def problems() -> list[str]:
     return list(_seen["problems"][:8])
 
 
-def text(builds: bool, wood: int = 0) -> str:
+def text(builds: bool) -> str:
     """The base in the prompt of an agent: everything for those who build, only the rooms for the others."""
     if not _seen["drawing"]:
         return ""
     p = ["BASE PLAN, reviewed this turn with what stands and what is ordered:"]
     if builds and (wrong := problems()):
         p.append("PROBLEMS, solve these first:\n" + "\n".join(f"- {x}" for x in wrong))
-    rooms_left, cells_left, need = _bill()
-    if need > wood:
-        p.append(f"WOOD FIRST: {cells_left} walls and doors are ordered in {rooms_left} rooms. They need about {need} WoodLog and "
-                 f"the colony has {wood}, so they wait. Cut trees (designate_area Harvest on the TREES of MAP_SUMMARY, "
-                 "PlantCutting=1 for someone), finish the room closest to done, and order no more rooms until then.")
     if rooms := [_state_of(r) for r in _seen["rooms"][:20]]:
         p.append("ROOMS:\n" + "\n".join(rooms))
     if builds:
@@ -570,7 +574,7 @@ def text(builds: bool, wood: int = 0) -> str:
                 for n, r, d in _lots() if _free(r, d)]
         if free:
             p.append('FREE LOTS, 5x5 inside, on both sides of a hall. The action room with {"lot": "' + free[0][2:4]
-                     + '", "stuff_def": "WoodLog"} builds one whole:\n' + "\n".join(free))
+                     + '", "stuff_def": "WoodLog"} builds one whole, with about 140 of its material, less when it shares walls:\n' + "\n".join(free))
         p.append("DRAWING, north up (# wall, D door, + and d the same but not built yet, b bed, o other furniture, "
                  "^ rock, @ colonist, A1 free lot):\n" + _seen["drawing"])
         p.append(GUIDE)

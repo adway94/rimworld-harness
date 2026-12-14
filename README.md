@@ -36,6 +36,8 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   agent shows its time and the tokens it wrote. `/turns` lists the turns of this run or an older one, with times, tokens
   read and written, orders and score. Open one to see what mattered, what each agent asked and why the game refused an
   order, and press G to play on from it.
+- **Materials.** Everything ordered is priced with the game's own costs. What is missing becomes a task for the agent
+  able to get it, with the place to cut, mine or make it, until the game shows the amount. The panel shows how it goes.
 - **Crafting and reserves.** Agents order workbenches to make things, meals included: a fixed amount, or "keep 10 in
   stock". They see what the colony really has near the base and a suggested reserve, to know when to use it, when to
   make more and when an emergency justifies spending it.

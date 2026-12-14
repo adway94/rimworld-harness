@@ -11,6 +11,7 @@ import re
 import subprocess
 import sys
 import time
+from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -18,7 +19,9 @@ import pytest
 from rich.text import Text
 from textual.widgets import Static
 
-from rimharness import agents, chief, control, engine, games, goals, history, knowledge, layout, models, prompts, quests, screens
+from rimharness import (
+    agents, chief, control, engine, games, goals, history, knowledge, layout, models, prompts, quests, screens, stock, supply,
+)
 from rimharness.app import HarnessApp, Picker, model_rows
 
 
@@ -839,14 +842,11 @@ def test_demolishing_keeps_what_others_need(monkeypatch: pytest.MonkeyPatch) -> 
         layout.demolish({"room": "X1"})
 
 
-def test_floors_and_the_wood_they_wait_for(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_floors_come_last(monkeypatch: pytest.MonkeyPatch) -> None:
     world = Ground(monkeypatch)
     layout._look((60, 60))
     world.order(lot="A1")
     layout._look((60, 60))
-    said = layout.text(True, 36)
-    assert "24 walls and doors are ordered in 1 rooms. They need about 140 WoodLog and the colony has 36" in said
-    assert "WOOD FIRST" not in layout.text(True, 140)
     world.build()
     inside = {n: (r[0] + 3, r[1] + 3) for n, r, _ in layout._lots()}["A1"]
     world.stands.append(("TorchLamp", *inside))
@@ -1051,3 +1051,52 @@ def test_turns_opens_an_old_run_and_plays_on_from_a_turn(sandbox: Path) -> None:
             return app.cfg["game"]
 
     assert asyncio.run(go()) == "Mine (AI) t1"
+
+
+def test_what_is_ordered_is_priced_and_someone_gets_it(monkeypatch: pytest.MonkeyPatch, sandbox: Path) -> None:
+    world, have = Ground(monkeypatch), Counter({"WoodLog": 30, "Steel": 500})
+    layout._look((60, 60))
+    world.order(lot="A1")
+    world.order(lot="A2", stuff_def="BlocksGranite")
+    layout.building({"def_name": "Campfire", "x": 10, "z": 10})
+    world.plans[10, 10] = "Campfire"
+    layout._look((60, 60))  # the next turn remembers what each one is made of
+    assert supply.bill() == {"WoodLog": 24 * 5 + 20 + 20, "BlocksGranite": 17 * 5 + 20}
+
+    monkeypatch.setattr(stock, "_have", have)
+    monkeypatch.setattr(stock, "_away", Counter({"WoodLog": 6}))
+    monkeypatch.setattr(stock, "_tables", lambda: [{"thing_def": "Campfire"}])
+    monkeypatch.setattr(stock, "makers", lambda item: ["TableStonecutter"])
+    monkeypatch.setattr(supply, "_needs", [])
+    supply._look((60, 60))
+    said = supply.text()
+    assert "WoodLog: 36 of 160 (6 of them far away, hauling brings them) -> 124 TO GET. resource_manager has it as a task: designate_area Harvest" in said
+    assert "BlocksGranite: 0 of 105 -> 105 TO GET. construction_planner has it as a task: it is made at TableStonecutter" in said
+    assert "Steel (500 to spare)" in said
+    assert "WoodLog: 36 of 160, 124 to go" in supply.task("resource_manager") and not supply.task("medical_officer")
+    have["WoodLog"], have["BlocksGranite"] = 154, 105
+    supply._needs.clear()
+    supply._look((60, 60))
+    assert "enough" in supply.text() and "TO GET" not in supply.text() and not supply.task("resource_manager")
+
+
+def test_costs_come_from_the_game(monkeypatch: pytest.MonkeyPatch) -> None:
+    said = {"Table": "Table [Building]; size 3x1; cost 75 of stuff (Metallic/Woody) + Steel 30; hp 1",
+            "Cooler": "Cooler [Building]; size 1x1; cost Steel 90, ComponentIndustrial 3; hp 2", "Spot": "Spot; cost free; hp 3"}
+    monkeypatch.setattr(knowledge, "facts", lambda names: [said[n] for n in names])
+    assert supply.cost("Table") == (75, "WoodLog", {"Steel": 30})
+    assert supply.cost("Cooler") == (0, "WoodLog", {"Steel": 90, "ComponentIndustrial": 3}) and supply.cost("Spot")[::2] == (0, {})
+
+
+def test_miners_are_sent_to_ore_they_can_reach(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import sites
+
+    at = lambda x, z: z * 100 + x  # noqa: E731
+    buried = [at(x, z) for x in range(48, 53) for z in range(48, 53)]
+    shell = [at(x, z) for x in range(47, 54) for z in range(47, 54) if at(x, z) not in buried]
+    ores = {"granite": {"cells": shell}, "mineable_components_industrial": {"cells": [*buried, at(80, 80), at(81, 80)]}}
+    monkeypatch.setattr(engine, "game", lambda *a, **k: {"map_width": 100, "ores": ores})
+    (x1, z1, x2, z2), n = sites.vein("ComponentIndustrial", (50, 50))
+    assert x1 <= 80 <= x2 and z1 <= 80 <= z2 and n == 2
+    assert sites.vein("Steel", (50, 50)) is None
+

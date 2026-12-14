@@ -22,6 +22,8 @@ Rect = tuple[int, int, int, int]  # x1, z1, x2, z2, all included
 
 _ground: dict[str, Any] = {}  # the terrain does not change during a run
 _lines: list[str] = []
+_trees: list[tuple[Rect, int]] = []  # where to cut wood this turn
+ORES = {"ComponentIndustrial": "componentsindustrial"}  # named in their own way inside the rock
 
 
 def _cells(r: Rect) -> Iterable[tuple[int, int]]:
@@ -92,16 +94,39 @@ def woods(center: tuple[int, int], size: int = 12) -> tuple[Rect, int] | None:
     trees = {(p["position"]["x"], p["position"]["z"])
              for p in engine.game("GET", "/api/v1/map/plants?map_id=0", 30) or []
              if "Tree" in str(p.get("def_name")) and p["def_name"] not in SPECIAL_TREES}
+    return _densest(trees, center, size, 42, 3)
+
+
+def _densest(cells: set[tuple[int, int]], center: tuple[int, int], size: int, reach: int, least: int) -> tuple[Rect, int] | None:
+    """The square with the most of those cells for its distance, and how many it has."""
     best: tuple[float, Rect, int] | None = None
-    for dx in range(-42, 43, 4):
-        for dz in range(-42, 43, 4):
+    for dx in range(-reach, reach + 1, 4):
+        for dz in range(-reach, reach + 1, 4):
             x, z = center[0] + dx - size // 2, center[1] + dz - size // 2
             r = (x, z, x + size - 1, z + size - 1)
-            n = sum(c in trees for c in _cells(r))
+            n = sum(c in cells for c in _cells(r))
             score = n - 0.25 * (dx * dx + dz * dz) ** 0.5
-            if n >= 3 and (best is None or score > best[0]):
+            if n >= least and (best is None or score > best[0]):
                 best = score, r, n
     return (best[1], best[2]) if best else None
+
+
+def trees() -> tuple[Rect, int] | None:
+    """Where the survey of this turn found the most trees."""
+    return _trees[0] if _trees else None
+
+
+def vein(item: str, center: tuple[int, int]) -> tuple[Rect, int] | None:
+    """The best place to mine an item among the ore a miner can walk up to."""
+    ore = engine.game("GET", "/api/v1/map/ore?map_id=0", 20) or {}
+    width, kinds = int(ore.get("map_width") or 1), ore.get("ores") or {}
+    cells = {k: {(i % width, i // width) for i in o["cells"]} for k, o in kinds.items()}
+    wanted = "mineable" + ORES.get(item, item.lower())
+    mine = next((c for k, c in cells.items() if k.replace("_", "").lower() == wanted), set())
+    rock = set().union(*cells.values())
+    open_ = {(x, z) for x, z in mine if not {(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)} <= rock}
+    found = _densest(open_, center, 8, 100, 1)
+    return (found[0], sum(c in mine for c in _cells(found[0]))) if found else None
 
 
 def _look(center: tuple[int, int], reserved: set[tuple[int, int]] = frozenset(), lots: list[str] | None = None) -> list[str]:  # type: ignore[assignment]
@@ -121,7 +146,9 @@ def _look(center: tuple[int, int], reserved: set[tuple[int, int]] = frozenset(),
         out.append("FARM SITE: no free fertile soil near the base.")
     if stock := find(5, g["solid"], taken, center):
         out.append(f"STOCKPILE SITE (free ground): {at(stock)}.")
-    if wood := woods(center):
+    wood = woods(center)
+    _trees[:] = [wood] if wood else []
+    if wood:
         out.append(f"TREES (the source of WoodLog): designate_area type=Harvest at {at(wood[0])}, about {wood[1]} trees. "
                    "Colonists with PlantCutting cut them. Mine never gives wood.")
     return out

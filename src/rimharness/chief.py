@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import agents, control, engine, goals, knowledge, layout, quests, stock
+from rimharness import agents, control, engine, goals, knowledge, layout, quests, stock, supply
 
 logger = logging.getLogger("rimharness")
 NAME = "colony_chief"
@@ -38,8 +38,9 @@ Reply with ONLY one JSON object:
 "blocked": true|false, "note": "<one or two sentences for the player: progress, or what blocks it>"}
 
 priorities: 1 to 3, the most important first. Lives come first (someone shut in, starving, bleeding, attacked), then \
-the player's orders and goal, then growing. What something needs comes before it: gather the wood before ordering the \
-room, finish what is started before starting more.
+the player's orders and goal, then growing. What something needs comes before it: gather the material before ordering \
+the room, finish what is started before starting more. MATERIALS says what is short; the agent named there already has it \
+as a task, so give it the workers.
 
 tasks: one concrete sentence per agent, within its actions, with the result you expect and how much. Never the same job \
 to two agents. null when an agent has nothing useful to do this turn: that is normal and saves time.
@@ -119,7 +120,7 @@ def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now
               f"WORK NOW:\n{_describe_work(state, now)}"]
     if problems := layout.problems():
         parts.append("PROBLEMS OF THE BASE:\n" + "\n".join(f"- {x}" for x in problems))
-    parts += [x for x in (layout.text(False, stock.have("WoodLog")), stock.text(False)) if x]
+    parts += [x for x in (layout.text(False), supply.text(), stock.text(False)) if x]
     if goal and (known := knowledge.search(goal, 6)):
         parts.append("GAME FACTS (exact def names):\n" + "\n".join(f"- {k}" for k in known))
     if asking := quests.active():
@@ -253,6 +254,7 @@ def for_agent(role: str) -> str:
             + "\n".join(f"{i}. {x}" for i, x in enumerate(_turn["priorities"], 1))
             + (f"\nYOUR TASK: {task}\nDo it with your actions. Add something else only if it serves these priorities and is "
                "nobody else's task." if task else
+               "\nYOUR TASK: only the materials listed below." if supply.task(role) else
                "\nYOUR TASK: nothing this turn. Answer no_action, unless you see an emergency the chief missed.")
             + (f"\nTHE OTHERS' TASKS, leave them to them:\n{others}" if others else ""))
 

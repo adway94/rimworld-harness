@@ -25,6 +25,7 @@ RESERVES = {"meals": "meals ready to eat", "medicine": "medicine"}  # groups; an
 _stock: list[str] = []
 _benches: list[str] = []
 _have: Counter[str] = Counter()
+_away: Counter[str] = Counter()
 
 
 def _ask(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
@@ -154,12 +155,17 @@ def _craft(params: dict[str, Any]) -> None:
         _ask("POST", f"/api/v1/buildings/bills/add?building_id={table}", {"recipe_def_name": recipe["def_name"], **body})
 
 
-def _why_not(item: str, have: set[str]) -> str:
+def makers(item: str) -> list[str]:
+    """The workbenches the game has for making an item."""
     try:
         ways = _ask("GET", f"/api/v1/item/recipes?def_name={item}")["recipes"]
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         ways = []
-    made_at = list(dict.fromkeys(str(p["def_name"]) for w in ways for p in w.get("produced_at") or []))
+    return list(dict.fromkeys(str(p["def_name"]) for w in ways for p in w.get("produced_at") or []))
+
+
+def _why_not(item: str, have: set[str]) -> str:
+    made_at = makers(item)
     if not made_at:
         return f"the game has no recipe that makes {item}"
     if have & set(made_at):
@@ -176,8 +182,9 @@ async def craft(params: dict[str, Any]) -> None:
 
 def _look(center: tuple[int, int] | None, people: int) -> Counter[str]:
     near, far = count(center)
-    _have.clear()
-    _have.update(near)
+    for kept, counted in ((_have, near), (_away, far)):
+        kept.clear()
+        kept.update(counted)
     _stock[:] = _reserve_lines(near, far, people)
     _benches[:] = _bench_lines()
     return near
@@ -200,9 +207,14 @@ async def survey(state: Any) -> Any:
         return state
 
 
-def have(item: str) -> int:
-    """How many of an item were near the base when the turn started."""
-    return _have[item]
+def away(item: str) -> int:
+    """How many of an item lie far from the base. Builders walk there for them."""
+    return _away[item]
+
+
+def everything() -> Counter[str]:
+    """All that colonists may use, near the base or not."""
+    return _have + _away
 
 
 def text(crafts: bool) -> str:

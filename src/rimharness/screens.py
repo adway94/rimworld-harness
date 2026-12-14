@@ -169,6 +169,13 @@ def turn_page(h: history.History, number: int, roster: dict[str, tuple[str, str]
         page.append("".join(f"{i}. {x}\n" for i, x in enumerate(t.priorities, 1)))
     if t.note:
         page.append(f"{t.note}\n", "grey62")
+    if t.needs:
+        title("MATERIALS", "for what was ordered and not built yet")
+        for n in t.needs:
+            short = n["have"] < n["need"]
+            page.append(f"{'◌' if short else '✔'} {n['item']} {n['have']} of {n['need']}"
+                        + (f" → {roster.get(n['owner'], (n['owner'], ''))[0] or 'nobody can get it here'}" if short else "") + "\n",
+                        "" if short else "grey62")
     if t.work:
         title("WHO CHANGED WORK")
         page.append("".join(f"{who}: {', '.join(f'{w} {n}' for w, n in types.items())}\n" for who, types in t.work.items()))

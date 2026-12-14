@@ -69,6 +69,7 @@ class Turn:
     interrupted: int = 0
     trouble: list[str] = field(default_factory=list)
     colony: dict[str, Any] = field(default_factory=dict)  # tick, date, people, food, wood when it began
+    needs: list[dict[str, Any]] = field(default_factory=list)  # item, need, have, owner of what is ordered
     player: list[str] = field(default_factory=list)  # the player's orders in force
     priorities: list[str] = field(default_factory=list)
     tasks: dict[str, str] = field(default_factory=dict)
@@ -146,6 +147,8 @@ class History:
             t.trouble.append(f"{e['answered']} of {e['team']} agents answered")
         elif kind == "colony":
             t.colony = {k: v for k, v in e.items() if k not in ("ts", "kind")}
+        elif kind == "supply":
+            t.needs = e.get("needs") or []
         elif kind == "goal":
             t.note = e.get("note") or ""
         elif kind in ("chief", "chief_error"):
