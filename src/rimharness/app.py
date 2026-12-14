@@ -23,7 +23,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.suggester import SuggestFromList
 from textual.widgets import Footer, Input, RichLog, Static
 
-from rimharness import agents, engine, games, guides, history, knowledge, models
+from rimharness import agents, engine, games, guides, help, history, knowledge, models
 from rimharness.goals import read_goal, write_goal
 from rimharness.screens import Editor, NewGame, Picker, Team, TurnView, game_rows, model_rows, run_rows, turn_rows
 
@@ -42,37 +42,6 @@ MODES = {
     "queue": ("waits for the next turn", PURPLE),
     "steer": ("adds to what the AI is doing, without discarding it", "#6cc3d5"),
     "interrupt": ("drops what the AI is doing and the previous orders, and does this now", "#ff8f5a"),
-}
-COMMANDS = {
-    "/play": "start a run on the chosen game (/play 10 = only 10 turns)",
-    "/stop": "stop the AI, save and leave the game paused",
-    "/games": "choose which game the AI plays",
-    "/game": "choose a game by name (/game My colony)",
-    "/new": "create a game (/new My colony)",
-    "/save": "save the open game under a new name and keep playing it (/save My colony)",
-    "/open": "open RimWorld",
-    "/pause": "hold the AI when this turn ends (or Esc)",
-    "/resume": "carry on after a pause (or Esc)",
-    "/model": "pick the model and server (or Ctrl+O)",
-    "/config": "edit the model servers and the settings of each model",
-    "/goal": "show the goal and its plan, or set it (/goal text)",
-    "/clear": "remove the goal",
-    "/turns": "review turn by turn what was asked, done and spent, in this run or an older one",
-    "/base": "draw the base as the AI sees it, and what it lacks",
-    "/agents": "turn agents on or off, edit them, add your own",
-    "/agent": "have the AI write a new agent (/agent keeps the animals fed)",
-    "/mode": "what Enter does: queue, steer or interrupt (or Shift+Tab)",
-    "/queue": "queue one order, whatever the mode (/queue text)",
-    "/steer": "steer with one order, whatever the mode (/steer text)",
-    "/interrupt": "interrupt with one order, whatever the mode (/interrupt text)",
-    "/push": "push the queue now (or Ctrl+S)",
-    "/edit": "fix a queued order (/edit 2; Up arrow = the last one)",
-    "/remove": "drop a queued order (/remove 2)",
-    "/search": "look up the game data and the guides (/search bed)",
-    "/language": "what the AI writes in: the game's language, or the one you say (/language Spanish, /language game)",
-    "/interval": "seconds the game runs between turns (/interval 60)",
-    "/help": "this help",
-    "/quit": "stop everything and close",
 }
 
 
@@ -146,15 +115,15 @@ class HarnessApp(App[None]):
             with VerticalScroll(id="side"):  # a Static clips and never scrolls; this one does
                 yield Static(id="side_text")
         yield Prompt(id="prompt", placeholder="Type an order. ?question, /help",
-                     suggester=SuggestFromList(COMMANDS, case_sensitive=False))
+                     suggester=SuggestFromList(help.COMMANDS, case_sensitive=False))
         yield Footer()
 
     def on_mount(self) -> None:
         self.query_one("#log").can_focus = False
         self.say(Text(LOGO, style=GOLD, no_wrap=True))
         self.say("An AI runs your colony and you talk to it. Pick a game with /games or create one with /new, then /play.")
-        self.say("Shift+Tab changes what Enter does with an order: queue, steer or interrupt. /help shows "
-                 "everything.\n", "grey62")
+        self.say("Shift+Tab changes what Enter does with an order: queue, steer or interrupt. /help explains every "
+                 "command.\n", "grey62")
         self.show_mode()
         self.query_one("#prompt").focus()
         self.set_interval(0.25, self.poll)
@@ -981,12 +950,14 @@ class HarnessApp(App[None]):
                 self.say(f"- Removed: {self.queue.pop(n - 1)['text']}", PURPLE)
                 self.sync()
         elif cmd == "/search":
-            for x in knowledge.search(arg, 5) or ["no results"]:
+            told = [f"{p.title}: {p.text}" for p in guides.search(arg, 2)]
+            for x in [*knowledge.search(arg, 5), *told] or ["no results"]:
                 self.say(f"  ⎿ {x}", "grey62")
-        elif cmd == "/interval" and num:
-            self.cfg["interval"] = num
-            engine.write_json(engine.CONFIG, self.cfg)
-            self.say(f"The game will run {num} s between turns, from the next run on.", "cyan")
+        elif cmd == "/interval":
+            if num:
+                self.cfg["interval"] = num
+                engine.write_json(engine.CONFIG, self.cfg)
+            self.say(f"The game runs {self.cfg['interval']} s between turns" + (", from the next run on." if num and self.run_ else "."), "cyan")
         elif cmd == "/language":
             if arg:
                 self.cfg["language"] = "" if arg.lower() in ("game", "auto", "default") else arg[:40].capitalize()
@@ -996,10 +967,12 @@ class HarnessApp(App[None]):
                      + (", from the next run on." if arg and self.run_ else ". Talk to it in any language."), "cyan")
         elif cmd == "/quit":
             self.action_quit_all()
+        elif cmd == "/help":
+            for x, style in help.lines(arg):
+                self.say(x, style)
         else:
-            for c, d in COMMANDS.items():
-                self.say(Text.assemble((f"  {c:<11}", "cyan"), d))
-            self.say(Text.assemble((f"  {'?question':<11}", "cyan"), "talk to the AI without giving it an order"))
+            near = help.like(cmd)
+            self.say(f"There is no {cmd}." + (f" Did you mean {near}?" if near else "") + " /help shows every command.", "yellow")
 
 
 def main() -> None:

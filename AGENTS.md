@@ -49,6 +49,7 @@ parallel → merge their actions → send them → run the game for `interval` s
 | `history.py` | Reads the files of a run into turns: times, tokens, orders. The live screen and `/turns` share it |
 | `supply.py` | What the ordered buildings still need, and the agent who gets it |
 | `stock.py` | What the colony really has, suggested reserves, and the `craft` action |
+| `help.py` | Every command by topic, for `/help` and for completing: a new command goes here and in the README |
 | `alerts.py` | The game's alerts: what each means, which agent answers it and which got solved |
 | `guides.py`, `guide.md`, `wiki.py` | How to play well: pieces of guides that fit the moment, answers to the agents' questions, and the wiki as the last resort |
 | `quests.py`, `knowledge.py` | Active quests; search index over the game's own data files |

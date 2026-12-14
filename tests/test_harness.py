@@ -18,13 +18,13 @@ from types import SimpleNamespace
 import httpx
 import pytest
 from rich.text import Text
-from textual.widgets import Static
+from textual.widgets import RichLog, Static
 
 from rimharness import (
-    agents, alerts, chief, control, engine, games, goals, guides, history, knowledge, layout, models, prompts, quests, screens,
+    agents, alerts, chief, control, engine, games, goals, guides, help, history, knowledge, layout, models, prompts, quests, screens,
     stock, supply, watch, wiki,
 )
-from rimharness.app import HarnessApp, Picker, model_rows
+from rimharness.app import MODES, HarnessApp, Picker, model_rows
 
 
 @pytest.fixture(autouse=True)
@@ -1436,3 +1436,30 @@ def test_the_ai_writes_in_the_language_of_the_game_unless_told(sandbox: Path) ->
             assert engine.language() == "Chinese Simplified"
 
     asyncio.run(go())
+
+
+def test_help_covers_every_command(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = (Path(engine.__file__).parent / "app.py").read_text(encoding="utf-8")
+    handled = set(re.findall(r'"(/[a-z]+)"', source[source.index("def command("):])) | {f"/{m}" for m in MODES}
+    assert handled == set(help.COMMANDS)  # one that is not explained, or explained and gone
+    readme = (Path(engine.__file__).parents[2] / "README.md").read_text(encoding="utf-8")
+    assert not [c for c in help.COMMANDS if f"`{c}" not in readme]
+
+    said = "\n".join(x for x, _ in help.lines())
+    assert all(c in said for c in help.COMMANDS) and "?question" in said
+    assert help.lines("/steer")[0][0].startswith("/steer: steer with one order") and len(help.lines("steer")) == 2
+    assert "Shift+Tab chooses" in help.lines("orders")[1][0] and help.lines("games")[0][0] == "GAMES"
+    assert help.lines("/games")[0][0].startswith("/games: choose") and "Ctrl+S" in str(help.lines("keys"))
+    assert "no help about 'dragons'" in help.lines("dragons")[0][0]
+
+    async def go() -> str:
+        app = HarnessApp()
+        async with app.run_test(size=(140, 50)) as pilot:
+            for s in ("/help watch", "/stear left", "/interval", "/interval 45"):
+                app.query_one("#prompt").value = s
+                await pilot.press("enter")
+            return "\n".join(line.text for line in app.query_one("#log", RichLog).lines)
+
+    text = asyncio.run(go())
+    assert "SEEING WHAT HAPPENS" in text and "Did you mean /steer?" in text and "runs 30 s between turns" in text
+    assert engine.load_config()["interval"] == 45

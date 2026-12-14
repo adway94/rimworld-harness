@@ -4,7 +4,24 @@ A terminal app where a team of AI agents runs your RimWorld colony while you wat
 steer them, in the spirit of Claude Code or opencode. Works with any OpenAI-compatible model server
 (llama.cpp, llama-swap, Ollama...).
 
-![RimWorld Harness](docs/screenshot.png)
+![A turn of an example colony: the chief, the plan, the alerts and the orders](docs/screenshot.png)
+
+You say what you want ("three bedrooms and a kitchen"), and the team plans it, gives the orders to the game and checks on the
+real colony that it happened. You can correct it at any moment, in your own words.
+
+## First steps
+
+Once it is [installed](#setup):
+
+1. Open RimWorld and leave it at the main menu, or type `/open`.
+2. `/model` shows the models of your server. Choose one.
+3. `/games` shows your saves, and `/new My colony` creates a colony. The AI plays on a copy, never on your save.
+4. `/goal three bedrooms and a kitchen` says what you are after. Without a goal, the colony survives and grows on its own.
+5. `/play` starts. Each turn the game pauses, the team thinks, gives its orders and the game runs for a while.
+6. Type an order whenever you want, such as `use stone for the kitchen`, or ask with `?why is nobody cooking`.
+7. `/turns` shows what was done in each turn, and `/stop` saves and leaves the game paused.
+
+`/help` explains the rest.
 
 ## How it works
 
@@ -36,6 +53,9 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   agent shows its time and the tokens it wrote. `/turns` lists the turns of this run or an older one, with times, tokens
   read and written, orders and score. Open one to see what mattered, what each agent asked and why the game refused an
   order, and press G to play on from it.
+
+  ![One turn in detail](docs/turn.png)
+
 - **Materials.** Everything ordered is priced with the game's own costs. What is missing becomes a task for the agent
   able to get it, with the place to cut, mine or make it, until the game shows the amount. The panel shows how it goes.
 - **It reacts to what happens.** While the game runs, the harness listens to its letters and messages and watches
@@ -67,7 +87,21 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   does; if less than half of the agents answer twice in a row, the run stops there and waits for you. The computer
   is kept awake meanwhile.
 
-Type `/help` in the app for every command, or `?question` to talk to the AI without giving it an order.
+## Commands
+
+Type what you want and press Enter to give an order, in any language, or `?question` to talk to the AI without giving one.
+`/help` lists every command, `/help orders` explains a topic and `/help /steer` a single command.
+
+| Topic | Commands |
+| --- | --- |
+| Playing | `/play`, `/stop`, `/pause` and `/resume` (Esc), `/interval`, `/quit` (Ctrl+Q) |
+| Giving orders | `/mode` (Shift+Tab), `/queue`, `/steer`, `/interrupt`, `/push` (Ctrl+S), `/edit` (Up), `/remove`, `/goal`, `/clear` |
+| Seeing what happens | `/turns`, `/base`, `/search` |
+| Games | `/games`, `/game`, `/new`, `/save`, `/open` |
+| The AI and its team | `/model` (Ctrl+O), `/config`, `/language`, `/agents`, `/agent`, `/help` |
+
+The AI writes in the language RimWorld is set to, so that names match the screen. `/language Spanish` changes it and
+`/language game` goes back.
 
 ## Requirements
 
@@ -89,9 +123,8 @@ RLE\.venv\Scripts\python -m pip install -e "RLE[felix,openai]" textual pytest
 .\rimworld-harness.cmd
 ```
 
-Open RimWorld at the main menu (or type `/open`), choose a model with `/model` and a game with `/games`, and type
-`/play`. Without a game chosen it starts a small test colony and keeps it as `Test colony (AI)`, where the next
-`/play` carries on.
+Then follow the [first steps](#first-steps). Without a game chosen, `/play` starts a small test colony and keeps it as
+`Test colony (AI)`, where the next `/play` carries on.
 
 ## Settings
 
