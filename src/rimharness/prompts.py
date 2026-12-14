@@ -45,6 +45,9 @@ def _extend(role: str) -> str:
             "If your role can carry one out, do it THIS turn unless it is already done, and say so in your "
             "summary. If it is impossible, say why:\n" + "\n".join(f"- <<<{o}>>>" for o in orders)
         )
+    if failed := goals.last_failures():
+        p.append("FAILED ORDERS FROM THE LAST TURN (the game refused them; do not repeat the same action on "
+                 "the same target: change the approach, or say why it is impossible):\n" + "\n".join(failed))
     found = knowledge.facts(BASICS) if role == "construction_planner" else []
     for o in orders[:3]:
         found += knowledge.search(o, 4)

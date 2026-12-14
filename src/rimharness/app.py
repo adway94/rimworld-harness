@@ -17,7 +17,7 @@ from rich.text import Text
 from textual import work
 from textual.app import App, ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal
+from textual.containers import Horizontal, VerticalScroll
 from textual.suggester import SuggestFromList
 from textual.widgets import Footer, Input, RichLog, Static
 
@@ -85,7 +85,8 @@ class HarnessApp(App[None]):
     CSS = """
     Screen { background: #14110f; }
     #log { width: 1fr; padding: 0 1; background: #14110f; scrollbar-size-vertical: 1; }
-    #side { width: 38; height: 100%; padding: 0 1; background: #1d1916; border-left: solid #5a4632; overflow-y: auto; }
+    #side { width: 38; height: 100%; padding: 0 1; background: #1d1916; border-left: solid #5a4632; }
+    #side_text { width: 100%; }
     #prompt { border: round #b5803f; background: #1d1916; }
     Footer { background: #1d1916; }
     ModalScreen { align: center middle; background: #14110f 60%; }
@@ -134,7 +135,8 @@ class HarnessApp(App[None]):
     def compose(self) -> ComposeResult:
         with Horizontal():
             yield RichLog(id="log", wrap=True, markup=False, highlight=False, max_lines=5000, min_width=20)
-            yield Static(id="side")
+            with VerticalScroll(id="side"):  # a Static clips and never scrolls; this one does
+                yield Static(id="side_text")
         yield Prompt(id="prompt", placeholder="Type an order. ?question, /help",
                      suggester=SuggestFromList(COMMANDS, case_sensitive=False))
         yield Footer()
@@ -209,7 +211,7 @@ class HarnessApp(App[None]):
             for o in self.active:
                 t.append(f"{o['text']} ")
                 t.append(f"({o['left']} turns)\n", "grey62")
-        self.query_one("#side", Static).update(t)
+        self.query_one("#side_text", Static).update(t)
 
     # ------------------------------------------------------------ what RLE tells us
 

@@ -25,6 +25,7 @@ ALIASES = {"woodlog": "wood", "componentindustrial": "components", "medicineindu
 
 _plan: dict[str, Any] = {"goal": "", "status": "active", "steps": [], "note": "", "tick": None}
 _last_turn: list[str] = []
+_failed: list[str] = []
 
 SYSTEM = """You are the planner of a RimWorld colony run by a team of AI agents. The player set a goal. Every turn \
 you keep a short plan for it and judge, from evidence, what is already done.
@@ -218,10 +219,24 @@ async def review(harness: Any, state: Any) -> None:
 def remember(step: Any, execution: Any) -> None:
     """Keep what the agents tried last turn, so the next plan reacts to it."""
     lines = [f"- {p.role}: {' '.join(p.summary.split())[:200]}" for p in step.proposals if p.role != "map_analyst"]
+    failed = []
     for o in execution.outcomes[:30]:
-        what = o.parameters.get("def_name") or o.parameters.get("type") or "" if o.parameters else ""
+        what = _what(o)
         lines.append(f"- order {o.action_type} {what}".rstrip() + (": sent" if o.success else f": FAILED, {o.error}"))
+        if not o.success:
+            failed.append(f"- order {o.action_type} {what}".rstrip()
+                          + f" FAILED: {' '.join(str(o.error).split())[:160]}")
     _last_turn[:] = lines
+    _failed[:] = failed[-8:]
+
+
+def _what(order: Any) -> str:
+    return str(order.parameters.get("def_name") or order.parameters.get("type") or "") if order.parameters else ""
+
+
+def last_failures() -> list[str]:
+    """The orders the game refused last turn, so the agents do not repeat them."""
+    return list(_failed)
 
 
 def for_agent(role: str) -> str:

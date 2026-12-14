@@ -10,8 +10,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
+from rich.text import Text
+from textual.widgets import Static
 
 from rimharness import agents, control, engine, games, goals, knowledge, prompts
 from rimharness.app import HarnessApp, Picker, model_rows
@@ -26,6 +29,8 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(games, "INDEX", tmp_path / "games.json")
     monkeypatch.setattr(games, "BACKUPS", tmp_path / "backups")
     goals._plan.update(goal="", status="active", steps=[], note="", tick=None)
+    goals._last_turn.clear()
+    goals._failed.clear()
     monkeypatch.setattr(engine, "CONFIG", tmp_path / "config.json")
     monkeypatch.setattr(engine, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(engine, "GAME", "http://127.0.0.1:9")
@@ -323,6 +328,37 @@ def test_every_call_from_thread_callback_is_a_plain_method() -> None:
                     and cb.attr in methods):
                 bad.append(ast.unparse(cb))
     assert not bad, f"call_from_thread only takes methods of the app, Textual cannot inspect others: {bad}"
+
+
+def test_the_side_panel_scrolls() -> None:
+    from textual.containers import ScrollableContainer
+
+    async def go() -> None:
+        app = HarnessApp()
+        async with app.run_test() as pilot:
+            side = app.query_one("#side")
+            assert isinstance(side, ScrollableContainer)
+            app.query_one("#side_text", Static).update(Text("\n".join(str(i) for i in range(400))))
+            await pilot.pause()
+            assert side.virtual_size.height > side.size.height
+            side.scroll_to(y=50, animate=False)
+            await pilot.pause()
+            assert side.scroll_offset.y == 50
+
+    asyncio.run(go())
+
+
+def test_failed_orders_come_back_to_every_agent() -> None:
+    step = SimpleNamespace(proposals=[SimpleNamespace(role="resource_manager", summary="cut wood")])
+    refused = SimpleNamespace(action_type="work_priority", parameters={"type": "Hauling"}, success=False,
+                              error="Cannot set priority for disabled work type Hauling on pawn Contreras")
+    goals.remember(step, SimpleNamespace(outcomes=[refused]))
+    assert goals.last_failures()
+    ext = prompts.extend("construction_planner")
+    assert "FAILED ORDERS" in ext and "Hauling" in ext
+    goals.remember(step, SimpleNamespace(outcomes=[
+        SimpleNamespace(action_type="blueprint", parameters=None, success=True, error="")]))
+    assert not goals.last_failures() and "FAILED ORDERS" not in prompts.extend("construction_planner")
 
 
 def test_names_reach_the_screen_through_textual(monkeypatch: pytest.MonkeyPatch) -> None:
