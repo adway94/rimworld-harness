@@ -19,6 +19,9 @@ URL = "https://rimworldwiki.com"
 FILE = DATA / "wiki.json"
 MOST = 700  # characters of an excerpt
 DAYS = 30  # that an excerpt is kept
+BUSY_S = 900  # without asking after the wiki says it gets too many requests
+
+_quiet_until = [0.0]
 
 
 def _kept() -> dict[str, dict[str, object]]:
@@ -42,25 +45,58 @@ def _paragraphs(page: str) -> list[str]:
     return [x for x in plain if len(x) > 60]
 
 
+def titles(question: str) -> list[str]:
+    """Page names that the question may hold, the longest first. The wiki's search only looks at names, and an agent
+    asks whole sentences."""
+    words = re.findall(r"[a-z0-9'-]+", re.sub(r"(?<=[a-z])(?=[A-Z])", " ", question).lower())
+    runs = [words[i:i + n] for n in (3, 2, 1) for i in range(len(words) - n + 1)]
+    single = [[*r[:-1], r[-1][:-1]] for r in runs if r[-1].endswith("s") and len(r[-1]) > 3]
+    known = [r for r in [*runs, *single] if len(r) > 1 or knowledge.words(r[0])]
+    return list(dict.fromkeys(" ".join(r).capitalize() for r in sorted(known, key=len, reverse=True)))[:50]
+
+
+def _page(question: str) -> tuple[str, str]:
+    """(page, the name in the question that led to it), in one request."""
+    wanted = titles(question)
+    found = _api(action="query", titles="|".join(wanted), redirects=1)["query"]
+    there = {p["title"] for p in found["pages"].values() if "missing" not in p and "invalid" not in p}
+    leads = {x["from"]: x["to"] for x in [*found.get("normalized", []), *found.get("redirects", [])]}
+    return next(((leads.get(t, t), t) for t in wanted if leads.get(t, t) in there), ("", ""))
+
+
+def kept(question: str) -> bool:
+    """Whether it was looked up already, so that it costs the wiki nothing."""
+    return " ".join(knowledge.words(question)) in _kept()
+
+
 def look_up(question: str) -> str:
     """"Page: excerpt (address)", or nothing. Never raises: the game goes on without the wiki."""
     asked = knowledge.words(question)
     key = " ".join(asked)
     if not asked or not engine.load_config()["wiki"]:
         return ""
-    kept = _kept()
-    if (old := kept.get(key)) and time.time() - float(old["at"]) < DAYS * 86400:  # type: ignore[arg-type]
+    saved = _kept()
+    if (old := saved.get(key)) and time.time() - float(old["at"]) < DAYS * 86400:  # type: ignore[arg-type]
         return str(old["text"])
+    if time.time() < _quiet_until[0]:
+        return ""
     try:
-        hits = _api(action="query", list="search", srsearch=question, srlimit=1)["query"]["search"]
         text = ""
-        if hits:
-            title = hits[0]["title"]
+        title, name = _page(question)
+        if title:
             told = _paragraphs(_api(action="parse", page=title, prop="text", redirects=1)["parse"]["text"]["*"])
-            best = sorted(range(len(told)), key=lambda i: (-len(set(asked) & set(knowledge.words(told[i]))), i))[:3]
+
+            def fit(i: int) -> int:  # words cut short, so that heal finds healing; the thing itself counts the most
+                return sum(w[:6] in told[i].lower() for w in asked) + 3 * (name.lower() in told[i].lower())
+
+            best = sorted(range(len(told)), key=lambda i: (-fit(i), i))[:2]
             excerpt = " ".join(told[i] for i in sorted(best))[:MOST].rsplit(" ", 1)[0]
             text = f"{title}: {excerpt} ({URL}/wiki/{title.replace(' ', '_')})" if excerpt else ""
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 429:
+            _quiet_until[0] = time.time() + BUSY_S
         return ""
-    engine.write_json(FILE, {**kept, key: {"text": text, "at": time.time()}})
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        return ""
+    engine.write_json(FILE, {**saved, key: {"text": text, "at": time.time()}})
     return text

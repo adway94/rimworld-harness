@@ -15,6 +15,7 @@ from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
 
+import httpx
 import pytest
 from rich.text import Text
 from textual.widgets import Static
@@ -1220,14 +1221,16 @@ def test_questions_go_to_the_game_the_guides_and_then_the_wiki(tmp_path: Path, m
 
     def api(**params: object) -> dict:
         asked.append(params)
-        if params["action"] == "query":
-            return {"query": {"search": [{"title": "Deep drill"}] if "drill" in str(params["srsearch"]) else []}}
+        if "titles" in params:
+            there = {"Deep drill", "Drill"} & set(str(params["titles"]).split("|"))
+            return {"query": {"pages": {"-1": {"title": "Nothing", "missing": ""}, **{str(i): {"title": x} for i, x in enumerate(there)}}}}
         return {"parse": {"text": {"*": "<table><p>" + "x " * 90 + "</p></table><p>Nothing about that here, only a long line of other matters.</p>"
                                         "<p>A <b>deep drill</b> digs metals from under the ground &amp; needs power to work.</p>"}}}
 
     monkeypatch.setattr(knowledge, "search", lambda q, n: [])
     monkeypatch.setattr(wiki, "FILE", tmp_path / "wiki.json")
     monkeypatch.setattr(wiki, "_api", api)
+    monkeypatch.setattr(wiki, "_quiet_until", [0.0])
     monkeypatch.setattr(engine, "CONFIG", tmp_path / "config.json")
     guides.ask("research_director", ["deep drill", "rice field"])
     guides.look_up(10)
@@ -1237,9 +1240,25 @@ def test_questions_go_to_the_game_the_guides_and_then_the_wiki(tmp_path: Path, m
     assert len(asked) == 2  # the guides know about rice: the wiki is not asked
     guides.look_up(10)
     assert guides.answers("research_director") == said  # the same turn, thought again
-    guides.ask("research_director", ["wiki: deep drill", "wiki: rice"])
+    guides.ask("research_director", ["wiki: deep drill", "wiki: rice", "wiki: how much to plant for rice?"])
     guides.look_up(11)
     assert len(asked) == 3 and "Deep_drill" in guides.answers("research_director")  # kept from before; rice was not
 
+    assert wiki.titles("does a DeepDrill need power")[:3] == ["Does a deep", "A deep drill", "Deep drill need"]
+    assert "Solar panel" in wiki.titles("solar panels or batteries") and len(wiki.titles("word " * 90)) <= 50
+    assert wiki.look_up("what does a DeepDrill need to work") and len(asked) == 5
+    for who in ("gravship", "centipede", "monolith"):
+        guides.ask(who, [f"wiki: {who} {thing}" for thing in ("engine", "armor", "cost")])
+    guides.look_up(12)
+    assert len(asked) == 5 + guides.PER_TURN
+
+    def busy(**params: object) -> dict:
+        asked.append(params)
+        raise httpx.HTTPStatusError("slow down", request=httpx.Request("GET", wiki.URL), response=httpx.Response(429))
+
+    monkeypatch.setattr(wiki, "_api", busy)
+    assert wiki.look_up("devilstrand") == wiki.look_up("beer") == "" and len(asked) == 6 + guides.PER_TURN  # it leaves the wiki in peace
+    monkeypatch.setattr(wiki, "_quiet_until", [0.0])
+
     engine.write_json(engine.CONFIG, {"wiki": False})
-    assert wiki.look_up("gravship") == "" and len(asked) == 3
+    assert wiki.look_up("gravship") == "" and len(asked) == 6 + guides.PER_TURN

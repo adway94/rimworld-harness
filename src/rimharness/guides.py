@@ -18,6 +18,7 @@ from rimharness import DATA, control, knowledge, wiki
 OWN = Path(__file__).with_name("guide.md")
 FOLDER = DATA / "guides"
 LONG = 900  # characters of a piece; longer sections are split
+PER_TURN = 4  # pages of the wiki, for the whole team: it is somebody else's server
 GOOD = 0.6  # of the words of a question that a piece must have to answer it
 
 # The guides are in English and the player may not be: what orders and tasks are usually about.
@@ -147,18 +148,22 @@ def look_up(tick: int) -> None:
         return
     _answered[:] = [tick]
     _answers.clear()
-    for role, asked in _questions.items():
-        _answers[role] = [(q, _answer(role, q)) for q in asked]
+    left = [PER_TURN]
+    for nth in range(3):  # everybody's first question before anybody's second
+        for role, asked in _questions.items():
+            if nth < len(asked):
+                _answers.setdefault(role, []).append((asked[nth], _answer(role, asked[nth], left)))
     _questions.clear()
 
 
-def _answer(role: str, question: str) -> list[str]:
+def _answer(role: str, question: str, left: list[int]) -> list[str]:
     to_wiki = question.lower().startswith("wiki")
     q = re.sub(r"(?i)^wiki\W*", "", question)
     out = knowledge.search(q, 2 if to_wiki else 4)
     told = search(q, 2, GOOD)
     out += [f"{p.title}: {p.text}" for p in told]
-    if to_wiki or not told:
+    if (not told or to_wiki and len(q.split()) <= 3) and (left[0] > 0 or wiki.kept(english(q))):
+        left[0] -= not wiki.kept(english(q))
         if found := wiki.look_up(english(q)):
             control.report("wiki", agent=role, question=q, found=found[:200])
             out.append(f"RimWorld wiki, {found}")

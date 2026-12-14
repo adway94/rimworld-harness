@@ -86,8 +86,9 @@ def _extend(role: str) -> str:
     p.append(
         "If you are unsure about an object, cost, recipe or research, or about how something is done well, do not guess: "
         'add an optional top-level key "questions": ["short keywords in English", ...] (max 3) next to "actions". The game '
-        "data, the guides and, when they do not know, the RimWorld wiki answer them next turn. Start one with "
-        '"wiki:" to ask the wiki directly.'
+        "data, the guides and, when they do not know, the RimWorld wiki answer them next turn. To ask "
+        'the wiki directly write "wiki:" and the name of one thing, in one to three words, such as "wiki: herbal medicine": it '
+        "finds pages by their name, not sentences. Ask only what would change your orders."
     )
     p.append(
         f'Write every "reason" and the "summary" in {engine.language()}. Keep JSON '
