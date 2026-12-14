@@ -163,6 +163,8 @@ def _answer(role: str, question: str, left: list[int]) -> list[str]:
     told = search(q, 2, GOOD)
     out += [f"{p.title}: {p.text}" for p in told]
     if (not told or to_wiki and len(q.split()) <= 3) and (left[0] > 0 or wiki.kept(english(q))):
+        if not q.isascii():  # not in English: the wiki would open any page with a word like it
+            return out
         left[0] -= not wiki.kept(english(q))
         if found := wiki.look_up(english(q)):
             control.report("wiki", agent=role, question=q, found=found[:200])

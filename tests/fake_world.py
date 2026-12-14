@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -54,6 +55,9 @@ class World:
         self.mute: set[str] = set()  # agents that get an error instead of an answer
         self.silence = 0  # how many more requests the model leaves unanswered
         self.ran_silent = 0  # times the game ran while the model was not answering
+        self.orders = dict(ORDERS)
+        self.events: list[tuple[str, Any]] = []  # what the game announces, as (kind, data)
+        self.creatures: dict[tuple[int, int], dict[str, Any]] = {}  # what things-at finds on a cell besides plans
         self.quiet = False  # the chief sees nothing to order
         self.farms: list[dict[str, Any]] = []
         self.bills: list[dict[str, Any]] = []  # of the only workbench, a campfire
@@ -76,6 +80,7 @@ class World:
             "/api/v1/buildings/recipes": [{"def_name": "CookMealSimpleBulk", "products": [{"thing_def": "MealSimple", "count": 4}]},
                                           {"def_name": "CookMealSimple", "products": [{"thing_def": "MealSimple", "count": 1}]}],
             "/api/v1/item/recipes": {"recipes": [{"produced_at": [{"def_name": "CraftingSpot"}]}]},
+            "/api/v1/pawns/inventory": {"items": [], "apparels": [], "equipment": []},
             "/api/v1/work-list": {"work": ["PlantCutting", "Doctor"]},
             "/api/v1/quests?map_id=0": {"active_quests": [
                 {"quest_def": "Beggars", "name": "Vagabonds", "state": "Ongoing", "expiry_hours": 8, "reward": [],
@@ -95,8 +100,25 @@ class World:
                 self.wfile.write(b)
 
             def do_GET(self) -> None:
+                if self.path == "/api/v1/events":
+                    return self.announce()
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
                 self.answer(*world.get(self.path, json.loads(raw) if raw else None))
+
+            def announce(self) -> None:
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                sent = 0
+                try:
+                    while True:
+                        for kind, data in world.events[sent:]:
+                            self.wfile.write(f"event: {kind}\ndata: {json.dumps(data)}\n\n".encode())
+                            sent += 1
+                        self.wfile.write(b": still here\n\n")
+                        time.sleep(0.1)
+                except OSError:
+                    pass  # the listener left
 
             def do_PUT(self) -> None:
                 self.do_POST()
@@ -125,8 +147,9 @@ class World:
             return 200, {"data": [{"id": "fake:1"}]}
         if path == "/api/v1/map/things-at":
             c = body["position"]
-            return 200, {"success": True, "data": [{"def_name": f"Blueprint_{d}"} for d, x, z in self.planned()
-                                                   if (x, z) == (c["x"], c["z"])]}
+            here = [self.creatures[at]] if (at := (c["x"], c["z"])) in self.creatures else []
+            return 200, {"success": True, "data": here + [{"def_name": f"Blueprint_{d}"} for d, x, z in self.planned()
+                                                          if (x, z) == at]}
         if path == "/api/v1/map/buildings?map_id=0":
             return 200, {"success": True, "data": self.built}
         if path.startswith("/api/v1/map/zone/growing?"):
@@ -189,7 +212,7 @@ class World:
             return None
         calm = {"quiet": True, "priorities": ["The rice grows"], "tasks": {}}
         plan = (calm if self.quiet else STEPS) if who == "chief" else {
-            "actions": ORDERS.get(who, [{"action_type": "no_action", "parameters": {}, "reason": "all good"}]),
+            "actions": self.orders.get(who, [{"action_type": "no_action", "parameters": {}, "reason": "all good"}]),
             "summary": f"{who} is on it.", "confidence": 0.8, "to_chief": f"{who} needs hands"}
         return {"id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": body["model"],
                 "choices": [{"index": 0, "finish_reason": "stop",

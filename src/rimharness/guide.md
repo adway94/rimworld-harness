@@ -67,6 +67,10 @@ Everyone who can fight needs a weapon at hand, the best shots with rifles. Prepa
 fight combat draft cover shoot raid attack enemy retreat
 Draft only during the fight and undraft right after: drafted people neither eat nor work. Stand behind cover and let them come; several shooting at the same target is better. Fighters with blades hold a door so that one enemy passes at a time. Wounded ones leave the line. Never send one alone.
 
+## Mad animals
+mad animal attack manhunter squirrel rat bite fight
+A mad animal chases people until it dies. Small ones, such as squirrels and rats, are easy: send one or two healthy people to attack it at once, with any blade at hand, and treat their wounds later. Leaving it alone is what kills colonies, since it bites one person after another, the wounded in bed too. Against big ones or a whole pack keep everyone inside with the doors closed, and shoot from behind them.
+
 ## Prisoners and new people
 prisoner prison jail recruit warden colonist capture population
 A prison is a closed room with a bed set for prisoners, away from weapons. Feed and heal them, and a warden with good social skill recruits them in time. More people is more work done, but every one needs a bed and 25 more cells of crops before arriving.

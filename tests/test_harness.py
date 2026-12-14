@@ -22,7 +22,7 @@ from textual.widgets import Static
 
 from rimharness import (
     agents, chief, control, engine, games, goals, guides, history, knowledge, layout, models, prompts, quests, screens,
-    stock, supply, wiki,
+    stock, supply, watch, wiki,
 )
 from rimharness.app import HarnessApp, Picker, model_rows
 
@@ -1178,13 +1178,32 @@ def test_what_is_not_researched_comes_back_with_the_project(monkeypatch: pytest.
     assert layout.locked("Battery") == []
 
 
-def test_a_quiet_turn_is_cut_by_what_is_new(monkeypatch: pytest.MonkeyPatch) -> None:
-    from rimharness import watch
+@pytest.fixture
+def watched(monkeypatch: pytest.MonkeyPatch) -> dict:
+    """What the game answers to the watch, starting from nothing known."""
+    from collections import deque
 
+    for name, value in (("_before", {}), ("_events", deque()), ("_news", []), ("_told", []), ("_said", {}), ("_turn", [0]),
+                        ("_targets", []), ("_attackers", {}), ("_kinds", {}), ("_people", []), ("_weapons", []), ("_listening", [None])):
+        monkeypatch.setattr(watch, name, value)
+    answers: dict = {"posts": []}
+
+    def game(method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
+        if method == "POST":
+            answers["posts"].append((path.rsplit("/", 1)[1], body))
+            return None
+        if path.endswith("things-at"):
+            return [t for t in answers["beasts"] if (t["position"]["x"], t["position"]["z"]) == (body["position"]["x"], body["position"]["z"])]
+        return answers[next(k for k in ("detailed", "colonists", "alerts", "inventory", "pawns", "things") if k in path)]
+
+    monkeypatch.setattr(engine, "game", game)
+    return answers
+
+
+def test_a_turn_is_cut_by_what_is_new(watched: dict) -> None:
     people = [{"name": "Ana", "health": 1.0, "hunger": 0.1}, {"name": "Leo", "health": 0.9, "hunger": 0.5}]
     alerts = [{"label": "Low food", "priority": "High"}]
-    monkeypatch.setattr(engine, "game", lambda m, path, *a: people if "colonists" in path else alerts)
-    monkeypatch.setattr(watch, "_before", {})
+    watched.update(colonists=people, alerts=alerts)
     assert watch.trouble() == ""  # it never had a first look
     watch.start()
     alerts.append({"label": "Colonists idle", "priority": "Medium"})
@@ -1196,8 +1215,94 @@ def test_a_quiet_turn_is_cut_by_what_is_new(monkeypatch: pytest.MonkeyPatch) -> 
     people[1].update(health=0.9, hunger=1)
     alerts.append({"label": "Raid", "priority": "Critical"})
     assert watch.trouble() == "Raid"
+    people[1]["health"] = 0.5
+    assert watch.trouble() == ""  # it ended a turn already: the fight goes on without stopping at every wound
     people.pop()
     assert watch.trouble() == "Leo is no longer with the colony"
+
+
+def test_what_the_game_announces(watched: dict) -> None:
+    def message(text: str, kind: str, **target: str) -> None:
+        watch._events.append(("message_received", {"message": {"text": text, "def": kind}, "targets": target}))
+
+    message("Game saved as: Home", "SilentInput")
+    message("Visitors are leaving.", "NeutralEvent")
+    assert watch.trouble() == ""
+    message("Critical alert: Colonist needs rescue", "ThreatBig", primaryLabel="Bob<color=#999>, Settler</color>", primaryPos="(128, 0, 126)")
+    assert watch.trouble() == "Critical alert: Colonist needs rescue (Bob, Settler) at x=128,z=126"
+    message("Critical alert: Colonist needs rescue", "ThreatBig", primaryLabel="Bob, Settler", primaryPos="(129, 0, 126)")
+    assert watch.trouble() == ""
+    for _ in range(watch.AGAIN):
+        watched.update(colonists=[], alerts=[])
+        watch.start()
+    message("Critical alert: Colonist needs rescue", "ThreatBig", primaryLabel="Bob, Settler", primaryPos="(129, 0, 126)")
+    assert "rescue" in watch.trouble()
+    assert "Visitors are leaving." in watch._news and not any("saved" in x for x in watch._news)
+
+
+def test_attackers_are_found_by_the_wounds_they_leave(watched: dict) -> None:
+    def beast(i: int, kind: str, x: int) -> dict:
+        return {"id": i, "thing_id": i, "health": 1, "def_name": kind, "label": kind.lower(), "categories": ["Animals"],
+                "position": {"x": x, "y": 0, "z": 10}}
+
+    def person(i: int, name: str, x: int, job: str, *wounds: dict) -> dict:
+        return {"colonist": {"id": i, "name": name, "health": 0.9, "position": {"x": x, "y": 0, "z": 10}},
+                "colonist_work_info": {"skills": [{"name": "Melee", "level": 5}], "current_job": job},
+                "colonist_medical_info": {"hediffs": list(wounds)}}
+
+    beasts = [beast(7, "Squirrel", 12), beast(8, "Squirrel", 30), beast(9, "Cat", 11)]
+    bite = {"source_def_name": "Squirrel", "age_ticks": 100}
+    knife = {"thing_id": 50, "label": "knife", "def_name": "MeleeWeapon_Knife", "categories": ["WeaponsMelee"], "position": {"x": 14, "z": 10}}
+    rifle = {"thing_id": 51, "label": "rifle", "def_name": "Gun_Rifle", "categories": ["WeaponsRanged"], "position": {"x": 15, "z": 10}}
+    watched.update(detailed=[person(1, "Ana", 10, "Sow"), person(2, "Leo", 40, "Wait_Combat")], pawns=beasts, beasts=beasts,
+                   things=[knife, rifle, {**rifle, "thing_id": 52, "is_forbidden": True}], inventory={"equipment": []})
+    watch._look(1000)
+    assert "STILL DRAFTED: Leo" in watch.text()
+    old = {"source_def_name": "Cat", "age_ticks": watch.FRESH + 1}
+    watched["detailed"][0] = person(1, "Ana", 10, "Sow", bite, old)
+    watch._look(2000)
+    said = watch.text()
+    assert "squirrel (target 7) at x=12,z=10, health 100%, wounded Ana just now" in said and "target 8" not in said and "cat" not in said
+    assert said.index("Ana (id 1)") < said.index("Leo (id 2)") and "Melee 5" in said
+    assert "knife (weapon 50, melee)" in said and "weapon 51, ranged" in said and "52" not in said
+
+    with pytest.raises(ValueError, match="Enemies now: squirrel 7"):
+        watch.attack({"colonist_id": "1", "target": "the squirrel"})
+    watched["pawns"] = [*beasts, {"id": 1, "position": {"x": 60, "z": 10}}]
+    watch.attack({"colonist_id": "1", "target": 7, "weapon": 50})
+    assert [(b["job_def"], b["target_thing_id"], b["queue"]) for _, b in watched["posts"]] == [("Equip", 50, False), ("AttackMelee", 7, True)]
+    watched["posts"].clear()
+    watched["inventory"] = {"equipment": [rifle]}
+    watch.attack({"colonist_id": "1", "target": 7})
+    assert watched["posts"] == [("status", {"pawn_id": 1, "is_drafted": True}), (
+        "job", {"pawn_id": 1, "job_def": "Goto", "queue": False, "target_position": {"x": 27, "y": 0, "z": 10}})]
+
+    beasts[0]["health"] = 0.05
+    watch._look(2100)
+    assert "health 5%" in watch.text()  # it may be running still
+    watch._look(2600)
+    assert "STANDING, AND STILL DRAFTED: Leo" in watch.text() and 7 in watch._attackers  # it fell where it was
+    beasts[0]["position"]["x"] = 13
+    watch._look(2700)
+    assert "squirrel (target 7) at x=13" in watch.text()
+
+    watch._events.append(("pawn_killed", {"pawn": {"id": 7}}))
+    watched.update(detailed=[person(1, "Ana", 10, "Sow")], pawns=beasts[1:])
+    watch._look(3000)
+    assert watch.text() == ""
+
+
+def test_a_raid_is_everybody_around_its_leader_but_not_the_animals(watched: dict) -> None:
+    def pawn(i: int, kind: str, x: int) -> dict:
+        return {"id": i, "thing_id": i, "def_name": kind, "label": f"{kind} {i}", "position": {"x": x, "z": 10},
+                "categories": ["Animals"] if kind == "Deer" else []}
+
+    there = [pawn(21, "Human", 50), pawn(22, "Human", 52), pawn(23, "Deer", 51), pawn(24, "Human", 120)]
+    watched.update(detailed=[], pawns=there, beasts=there, things=[], inventory={})
+    watch._events.append(("letter_received", {"letter": {"label": "Raid", "def": "ThreatBig"}, "targets": {
+        "primaryLabel": "Joe", "primaryDefName": "Human", "primaryPos": "(50, 0, 10)"}}))
+    watch._look(1000)
+    assert set(watch._attackers) == {21, 22} and "Raid (Joe) at x=50,z=10" in watch.happened()
 
 
 def test_guides_fit_the_moment_and_the_player_adds_their_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -1247,6 +1352,7 @@ def test_questions_go_to_the_game_the_guides_and_then_the_wiki(tmp_path: Path, m
     assert wiki.titles("does a DeepDrill need power")[:3] == ["Does a deep", "A deep drill", "Deep drill need"]
     assert "Solar panel" in wiki.titles("solar panels or batteries") and len(wiki.titles("word " * 90)) <= 50
     assert wiki.look_up("what does a DeepDrill need to work") and len(asked) == 5
+    guides.ask("chief", ["¿Dónde queda el taladro profundo?"])
     for who in ("gravship", "centipede", "monolith"):
         guides.ask(who, [f"wiki: {who} {thing}" for thing in ("engine", "armor", "cost")])
     guides.look_up(12)

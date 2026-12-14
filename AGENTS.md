@@ -39,7 +39,7 @@ parallel → merge their actions → send them → run the game for `interval` s
 | `games.py` | Choosing, creating, loading, saving; turn snapshots; why the game does not answer |
 | `agents.py` | The team: built-in agents, the ones in `data/agents/*.md`, reloading them between turns |
 | `chief.py` | The colony chief: priorities, one task per agent, and the only one that sets work priorities |
-| `watch.py` | Looks at the colony while a quiet turn runs, and ends it if something goes wrong |
+| `watch.py` | Listens to the game and ends a turn when something goes wrong; who attacks, and the `attack` action |
 | `goals.py` | The goal as steps, and the checks that measure them on the real game |
 | `control.py` | RLE side of orders, interruptions and pauses; never plays a failed turn |
 | `prompts.py` | What is added to every agent prompt: goal, orders, refused orders, game facts |
@@ -97,6 +97,10 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
   least important order won. Now 10 is the most urgent, and the prompt says so.
 - A new game has manual work priorities off: the game then ignores the numbers 1 to 4 and reports 3 for everything. So
   no order about who does what first had any effect. `games._with_priorities` turns them on when loading.
+- The mod counts only human enemies and its creatures have no name, and RLE reads every past incident as a threat with 0
+  enemies: a mad squirrel nearly killed a colony while the defense agent said all was calm. `watch.survey` replaces the
+  threats with the attackers that wounds and letters give away. Drafting somebody unarmed does not fight; `AttackMelee` does.
+- Loading saves many times in a row may bring the game down. Real checks load once or twice.
 - `give` creates the item in the receiver's hands; the stock does not go down. The mod has no real delivery.
 - Reasoning models spend tokens thinking: too low a `max_tokens` gives empty answers.
 - If the computer sleeps, the model connection dies. The turn is retried with the game paused, never

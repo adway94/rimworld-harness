@@ -341,3 +341,34 @@ def test_quiet_turns_ask_only_the_chief_and_an_alarm_ends_them(world: World) -> 
     assert said.count("☾ Quiet turn") == 2 and "⚠ Raid: the next turn starts now" in said
     assert app.history.turns[0].ran >= 4 > app.history.turns[1].ran and time.monotonic() - began < 120
     assert [len(t.orders) for t in app.history.turns][:2] == [0, 0]
+
+
+def test_a_mad_animal_ends_the_turn_and_gets_an_answer(world: World) -> None:
+    (games.SAVES / "Home.rws").write_text("x", encoding="utf-8")
+    engine.write_json(engine.CONFIG, {**engine.load_config(), "interval": 40})
+    squirrel = {"id": 900, "name": "Unknown", "health": 1.0, "position": {"x": 44, "y": 0, "z": 40}}
+    world.orders["defense_commander"] = [{"action_type": "attack", "target_colonist_id": "11", "priority": 10,
+                                          "reason": "it bites", "parameters": {"target": 900}}]
+    world.routes["/api/v1/map/pawns?map_id=0"] = world.routes["/api/v1/colonists"]
+    world.routes["/api/v1/colonists/detailed"] = [
+        {"colonist": c, "colonist_work_info": {"skills": [{"name": "Melee", "level": 6}], "current_job": "Sow"},
+         "colonist_medical_info": {"hediffs": []}} for c in world.routes["/api/v1/colonists"]]
+
+    def game(app: HarnessApp) -> None:
+        if app.turn == 1 and app.state.startswith("running") and not world.events:
+            world.routes["/api/v1/map/pawns?map_id=0"] = [*world.routes["/api/v1/colonists"], squirrel]
+            world.creatures[(44, 40)] = {"thing_id": 900, "def_name": "Squirrel", "label": "squirrel", "categories": ["Animals"]}
+            world.events.append(("letter_received", {"letter": {"label": "Mad animal", "def": "ThreatSmall"}, "targets": {
+                "primaryLabel": "Squirrel", "primaryDefName": "Squirrel", "primaryPos": "(43, 0, 40)"}}))
+
+    app, said, events = play(turns=2, each=game)
+    assert "⚠ Mad animal (Squirrel) at x=43,z=40: the next turn starts now" in said and not world.stray, said
+    assert app.history.turns[0].ran < 30
+    before, after = world.prompts("defense_commander")
+    assert "DANGER NOW. " not in before and "no_action" in before
+    assert "squirrel (target 900) at x=44,z=40" in after and "Melee 6" in after and "Mad animal (Squirrel)" in after
+    assert "DANGER NOW. " in world.prompts("chief")[1] and "DANGER NOW. " not in world.prompts("research_director")[1]
+    jobs = [b for path, b in world.posts if path == "/api/v1/pawn/job"]
+    assert jobs[-1] == {"pawn_id": 11, "job_def": "AttackMelee", "queue": False, "target_thing_id": 900}
+    refused = [e["data"] for e in events if e["event_type"] == "action_exec" and e["tick"] == 0 and not e["data"]["success"]]
+    assert any("attack needs a target" in str(r.get("error")) for r in refused)  # nobody to fight in the first turn

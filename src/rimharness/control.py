@@ -23,7 +23,7 @@ from typing import Any
 
 ORDER_TURNS = 3  # turns an order stays in front of the agents
 POLL_S = 0.25
-ALARM_S = 2  # between looks at the colony in a quiet turn
+ALARM_S = 2  # between looks at the colony while the game runs
 RETRY_S = (5, 10, 20, 40, 60)  # waits when no agent answers; the last one repeats
 _taken: set[int] = set()
 _active: list[dict[str, Any]] = []

@@ -38,8 +38,12 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   order, and press G to play on from it.
 - **Materials.** Everything ordered is priced with the game's own costs. What is missing becomes a task for the agent
   able to get it, with the place to cut, mine or make it, until the game shows the amount. The panel shows how it goes.
-- **Quiet turns.** When everybody has work and nothing is wrong, the chief may order nothing: the team is not asked, the
-  game runs four times longer, and the next turn starts at once if somebody is hurt, hungry or a serious alert appears.
+- **It reacts to what happens.** While the game runs, the harness listens to its letters and messages and watches
+  everybody's health. A raid, a mad animal, a wound or a serious alert stops the game and starts the next turn at once.
+  The chief and the defense agent then read who attacks and where, who can fight and which weapons lie around, and send
+  people to fight.
+- **Quiet turns.** When everybody has work and nothing is wrong, the chief may order nothing: the team is not asked and the
+  game runs four times longer, unless something happens.
 - **Crafting and reserves.** Agents order workbenches to make things, meals included: a fixed amount, or "keep 10 in
   stock". They see what the colony really has near the base and a suggested reserve, to know when to use it, when to
   make more and when an emergency justifies spending it.

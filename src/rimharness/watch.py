@@ -1,19 +1,109 @@
-"""Keeps an eye on the colony while a quiet turn runs, so that trouble does not wait for the next one."""
+"""Notices trouble: ends a running turn when something happens, and tells the team who is attacking.
+
+Three sources. The game announces its letters and messages as they come. Between turns the health, hunger and alerts of
+the colony are compared with how the turn began. And before the agents think, the wounds and the letters say who the
+attackers are: the mod counts only human enemies, so a mad squirrel could kill three people with "0 enemies" on every prompt.
+"""
 
 from __future__ import annotations
 
+import asyncio
+import json
+import logging
+import math
+import re
+import threading
+import time
+from collections import deque
 from typing import Any
 
 import httpx
 
 from rimharness import engine
 
+logger = logging.getLogger("rimharness")
 SERIOUS = ("high", "critical")
 HURT = 0.15  # of their health, lost since the turn began
 HUNGRY = 0.12  # of a full stomach
+URGENT = ("ThreatBig", "ThreatSmall", "Death", "PawnDeath")  # kinds of letters and messages that end the turn
+AGAIN = 3  # turns before the same news ends a turn again
+NEAR = 12  # cells around a letter's target where the rest of its group is
+FRESH = 10_000  # game ticks, 4 hours: older wounds do not say who attacks now
+DOWN = 0.3  # health under which one that stays where it was has fallen; the mod does not tell
+STILL = 300  # ticks
+FORGET = 60_000  # ticks without new signs after which an attacker is not one any more
 
 _before: dict[str, Any] = {}
+_events: deque[tuple[str, dict[str, Any]]] = deque(maxlen=300)
+_news: list[str] = []  # what happened since the last turn was thought
+_told: list[str] = []  # the same, as this turn's prompts say it
+_said: dict[str, int] = {}  # what ended a turn, and which
+_turn = [0]
+_targets: list[tuple[str, tuple[int, int]]] = []  # (kind, place) that the threats announced pointed at
+_attackers: dict[int, dict[str, Any]] = {}
+_kinds: dict[int, dict[str, Any]] = {}  # what each creature is; it never changes
+_people: list[dict[str, Any]] = []
+_weapons: list[dict[str, Any]] = []  # lying around
+_listening: list[threading.Thread] = []
 
+
+# ---------------------------------------------------------------- what the game announces
+
+def _listen() -> None:
+    while True:
+        try:
+            with httpx.stream("GET", f"{engine.GAME}/api/v1/events", timeout=httpx.Timeout(10, read=None), trust_env=False) as r:
+                kind = ""
+                for line in r.iter_lines():
+                    if line.startswith("event:"):
+                        kind = line[6:].strip()
+                    elif line.startswith("data:") and kind in ("letter_received", "message_received", "pawn_killed"):
+                        _events.append((kind, json.loads(line[5:])))
+        except (httpx.HTTPError, ValueError):
+            pass
+        time.sleep(5)
+
+
+def _plain(text: Any) -> str:
+    return " ".join(re.sub(r"<[^>]*>", "", str(text or "")).split())
+
+
+def _hear() -> str:
+    """Take what the game announced. Returns what cannot wait, if anything."""
+    urgent = ""
+    while _events:
+        kind, data = _events.popleft()
+        if kind == "pawn_killed":
+            _attackers.pop(int((data.get("pawn") or {}).get("id") or 0), None)
+            continue
+        said = data.get("letter") or data.get("message") or {}
+        sort, text = str(said.get("def")), _plain(said.get("label") or said.get("text"))
+        if not text or sort in ("SilentInput", "RejectInput", "CautionInput"):
+            continue
+        target = data.get("targets") or {}
+        place = re.findall(r"-?\d+", str(target.get("primaryPos") or ""))
+        at = (int(place[0]), int(place[2])) if len(place) == 3 else None
+        who = _plain(target.get("primaryLabel"))
+        line = text + (f" ({who})" if who and who.split(",")[0].lower() not in text.lower() else "") + (
+            f" at x={at[0]},z={at[1]}" if at else "")
+        if line not in _news:
+            _news.append(line)
+        if sort in ("ThreatBig", "ThreatSmall") and at and target.get("primaryDefName"):
+            _targets.append((str(target["primaryDefName"]), at))
+        if sort in URGENT and _new(f"{text} {who}"):
+            urgent = urgent or line
+    return urgent
+
+
+def _new(what: str) -> bool:
+    """Whether it did not end a turn lately. A fight goes on for turns: its first news is enough."""
+    if what in _said and _turn[0] - _said[what] < AGAIN:
+        return False
+    _said[what] = _turn[0]
+    return True
+
+
+# ---------------------------------------------------------------- while the game runs
 
 def _now() -> dict[str, Any]:
     people = {str(c["name"]): c for c in engine.game("GET", "/api/v1/colonists", 10) or []}
@@ -24,15 +114,19 @@ def _now() -> dict[str, Any]:
 
 
 def start() -> None:
+    """The game is about to run: remember how things are."""
+    _turn[0] += 1
     _before.clear()
     try:
         _before.update(_now())
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        pass  # without a first look the turn simply runs its time
+        pass  # without a first look only the game's own announcements count
 
 
 def trouble() -> str:
     """What went wrong since the turn started running, or nothing."""
+    if heard := _hear():
+        return heard
     if not _before:
         return ""
     try:
@@ -42,8 +136,177 @@ def trouble() -> str:
     if gone := _before["health"].keys() - now["health"].keys():
         return f"{', '.join(sorted(gone))} is no longer with the colony"
     for name, health in now["health"].items():
-        if health < _before["health"].get(name, 1) - HURT:
+        if health < _before["health"].get(name, 1) - HURT and _new(f"{name} is hurt"):
             return f"{name} is hurt"
-    if hungry := now["hungry"] - _before["hungry"]:
-        return f"{', '.join(sorted(hungry))} is starving"
-    return next(iter(sorted(now["alerts"] - _before["alerts"])), "")
+    for name in sorted(now["hungry"] - _before["hungry"]):
+        if _new(f"{name} is starving"):
+            return f"{name} is starving"
+    return next((a for a in sorted(now["alerts"] - _before["alerts"]) if _new(a)), "")
+
+
+# ---------------------------------------------------------------- who attacks
+
+def _at(thing: dict[str, Any]) -> tuple[int, int]:
+    return int(thing["position"]["x"]), int(thing["position"]["z"])
+
+
+def _kind(creature: dict[str, Any]) -> dict[str, Any]:
+    """Its def, name and whether it is an animal. The mod lists creatures without saying what they are."""
+    if (i := int(creature["id"])) not in _kinds:
+        x, z = _at(creature)
+        things = engine.game("GET", "/api/v1/map/things-at", 10, {"map_id": 0, "position": {"x": x, "y": 0, "z": z}}) or []
+        found = next((t for t in things if t.get("thing_id") == i), None)
+        if found is None:
+            return {}
+        _kinds[i] = {"def": str(found["def_name"]), "name": _plain(found["label"]), "animal": "Animals" in (found.get("categories") or [])}
+    return _kinds[i]
+
+
+def _look(tick: int) -> None:
+    if not _listening:
+        _listening.append(threading.Thread(target=_listen, daemon=True))
+        _listening[0].start()
+    _hear()
+    _told[:], _news[:] = _news[-12:], []
+    _people.clear()
+    _weapons.clear()
+    wounds: dict[str, tuple[int, str, tuple[int, int]]] = {}  # kind of attacker: (how old, who, where)
+    for raw in engine.game("GET", "/api/v1/colonists/detailed", 20) or []:
+        c, work = raw.get("colonist") or raw, raw.get("colonist_work_info") or {}
+        skills = {str(s.get("name")).lower(): s.get("level") for s in work.get("skills") or [] if isinstance(s, dict)}
+        _people.append({"id": int(c["id"]), "name": str(c["name"]), "health": float(c.get("health", 1)), "at": _at(c),
+                        "job": str(work.get("current_job") or ""), "skills": skills})
+        for h in (raw.get("colonist_medical_info") or {}).get("hediffs") or []:
+            kind, age = str(h.get("source_def_name") or ""), int(h.get("age_ticks") or 0)
+            if kind and age < FRESH and age < wounds.get(kind, (FRESH,))[0]:
+                wounds[kind] = (age, str(c["name"]), _at(c))
+    if not (wounds or _targets or _attackers):
+        return
+    ours = {p["id"] for p in _people}
+    others = {int(p["id"]): p for p in engine.game("GET", "/api/v1/map/pawns?map_id=0", 20) or [] if int(p["id"]) not in ours}
+
+    def around(place: tuple[int, int], most: float) -> list[int]:
+        away = {i: math.dist(_at(p), place) for i, p in others.items()}
+        return sorted((i for i, d in away.items() if d <= most), key=away.__getitem__)
+
+    for kind, place in _targets:
+        if any(math.dist(p["at"], place) < 2 for p in _people) and kind == "Human":
+            continue  # it is about one of ours
+        group = [(i, k) for i in around(place, 2 * NEAR)[:30] if (k := _kind(others[i]))]
+        leader = next((k for _, k in group if k["def"] == kind), None)
+        for i, k in group:
+            if leader and (k["def"] == kind if leader["animal"] else not k["animal"]):
+                _attackers.setdefault(i, {**k, "did": "", "seen": tick})
+    _targets.clear()
+    for kind, (age, who, place) in wounds.items():
+        if kind == "Human" or kind.startswith(("Gun_", "Bow_", "MeleeWeapon_")):
+            continue  # a person did it: the letter of the raid tells who
+        known = [i for i, a in _attackers.items() if a["def"] == kind and i in others]
+        found = known or [i for i in around(place, 40)[:25] if _kind(others[i]).get("def") == kind][:1]
+        for i in found:
+            _attackers.setdefault(i, {**_kinds[i], "seen": tick}).update(
+                did=f"wounded {who} {age / 2500:.0f} h ago" if age > 1250 else f"wounded {who} just now", seen=max(0, tick - age))
+    for i in list(_attackers):
+        if i not in others or tick - _attackers[i]["seen"] > FORGET:
+            del _attackers[i]
+        else:
+            a, at, health = _attackers[i], _at(others[i]), float(others[i].get("health", 1))
+            if at != a.get("at") or health > DOWN:
+                a["moved"] = tick
+            a.update(at=at, health=health, down=tick - a["moved"] > STILL)
+    if any(not a["down"] for a in _attackers.values()):
+        for p in _people:
+            held = (engine.game("GET", f"/api/v1/pawns/inventory?id={p['id']}", 10) or {}).get("equipment") or []
+            p["weapon"] = _weapon(held[0]) if held else None
+        center = next(a for a in _attackers.values() if not a["down"])["at"]
+        lying = [_weapon(t) for t in engine.game("GET", "/api/v1/map/things?map_id=0", 20) or [] if any(
+            str(c).startswith("Weapons") for c in t.get("categories") or []) and not t.get("is_forbidden")]
+        _weapons.extend(sorted(lying, key=lambda w: math.dist(w["at"], center))[:6])
+
+
+def _weapon(t: dict[str, Any]) -> dict[str, Any]:
+    return {"id": t["thing_id"], "name": _plain(t["label"]), "at": _at(t), "gun": "WeaponsRanged" in (t.get("categories") or [])}
+
+
+async def survey(state: Any) -> Any:
+    """Find who attacks. Returns the state with them as its threats: RLE reads every incident as a threat of 0 enemies."""
+    from rle.rimapi.schemas import ThreatData
+
+    try:
+        await asyncio.to_thread(_look, state.colony.tick)
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
+        logger.warning("could not look for danger", exc_info=True)
+    groups: dict[str, list[int]] = {}
+    for i, a in _standing():
+        groups.setdefault(a["def"], []).append(i)
+    return state.model_copy(update={"threats": [ThreatData(
+        threat_id=str(ids[0]), threat_type=f"{kind} attacking", faction=None, enemy_count=len(ids),
+        threat_level=min(1.0, 0.6 + 0.1 * len(ids))) for kind, ids in groups.items()]})
+
+
+def _standing() -> list[tuple[int, dict[str, Any]]]:
+    return [(i, a) for i, a in _attackers.items() if not a["down"]]
+
+
+def happened() -> str:
+    """What the game announced since the last turn, for a prompt."""
+    return "WHAT HAPPENED since the last turn:\n" + "\n".join(f"- {x}" for x in _told) if _told else ""
+
+
+def text() -> str:
+    """The danger and who can face it, for a prompt."""
+    drafted = [p["name"] for p in _people if p["job"] == "Wait_Combat"]
+    if not (enemies := _standing()):
+        return (f"NO ENEMY LEFT STANDING, AND STILL DRAFTED: {', '.join(drafted)}. They do not work, eat nor sleep until "
+                "draft with is_drafted false.") if drafted else ""
+
+    def near(at: tuple[int, int]) -> float:
+        return min(math.dist(at, a["at"]) for _, a in enemies)
+
+    said = [f"- {a['name']} (target {i}) at x={a['at'][0]},z={a['at'][1]}, health {a['health']:.0%}"
+            + (f", {a['did']}" if a["did"] else "") for i, a in enemies[:12]]
+    if len(enemies) > 12:
+        said.append(f"- and {len(enemies) - 12} more")
+    hands = [f"- {p['name']} (id {p['id']}), {near(p['at']):.0f} cells away: health {p['health']:.0%}, Melee "
+             f"{p['skills'].get('melee', '?')}, Shooting {p['skills'].get('shooting', '?')}, "
+             + (p["weapon"]["name"] if p.get("weapon") else "unarmed") + (f", doing {p['job']}" if p["job"] else "")
+             for p in sorted(_people, key=lambda p: near(p["at"]))]
+    arms = [f"- {w['name']} (weapon {w['id']}, {'ranged' if w['gun'] else 'melee'}) at x={w['at'][0]},z={w['at'][1]}" for w in _weapons]
+    return ("DANGER NOW. These attack the colony and do not stop by themselves; everything else can wait:\n" + "\n".join(said)
+            + "\nOUR PEOPLE, the closest first:\n" + "\n".join(hands)
+            + ("\nWEAPONS NOBODY HOLDS:\n" + "\n".join(arms) if arms else "")
+            + "\nattack is the order that fights: one for each fighter, with the target and, if unarmed, a weapon on the way. "
+              "Someone only drafted and unarmed stands still while the others are bitten. Keep the badly hurt out of it. Against a "
+              "strong group, wait for them drafted, with guns and behind walls.")
+
+
+# ---------------------------------------------------------------- fighting
+
+def attack(params: dict[str, Any]) -> None:
+    """Send a colonist against one enemy: hand to hand, or drafted and within range if they hold a gun."""
+    who, target = int(params["colonist_id"]), params.get("target") or params.get("target_thing_id") or params.get("target_id")
+    others = {int(p["id"]): p for p in engine.game("GET", "/api/v1/map/pawns?map_id=0", 20) or []}
+    if not str(target or "").strip().isdigit() or int(target) not in others:
+        raise ValueError(f"attack needs a target that is on the map; {target!r} is not. Enemies now: "
+                         + (", ".join(f"{a['name']} {i}" for i, a in _standing()) or "none known"))
+    target = int(target)
+    if weapon := params.get("weapon"):
+        _job(who, "Equip", int(weapon))
+    held = (engine.game("GET", f"/api/v1/pawns/inventory?id={who}", 10) or {}).get("equipment") or []
+    if held and not weapon and _weapon(held[0])["gun"]:
+        engine.game("POST", "/api/v1/pawn/edit/status", 10, {"pawn_id": who, "is_drafted": True})
+        me, it = _at(others[who]), _at(others[target])
+        if (far := math.dist(me, it)) > 20:  # within the range of almost any gun; drafted people shoot by themselves
+            x, z = (round(b + (a - b) * 15 / far) for a, b in zip(me, it, strict=True))
+            _job(who, "Goto", at=(x, z))
+        return
+    _job(who, "AttackMelee", target, queue=bool(weapon))
+
+
+def _job(who: int, job: str, thing: int | None = None, at: tuple[int, int] | None = None, queue: bool = False) -> None:
+    body: dict[str, Any] = {"pawn_id": who, "job_def": job, "queue": queue}
+    if thing is not None:
+        body["target_thing_id"] = thing
+    if at:
+        body["target_position"] = {"x": at[0], "y": 0, "z": at[1]}
+    engine.game("POST", "/api/v1/pawn/job", 10, body)

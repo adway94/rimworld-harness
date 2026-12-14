@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import agents, control, engine, goals, guides, knowledge, layout, quests, stock, supply
+from rimharness import agents, control, engine, goals, guides, knowledge, layout, quests, stock, supply, watch
 
 logger = logging.getLogger("rimharness")
 NAME = "colony_chief"
@@ -39,11 +39,12 @@ Reply with ONLY one JSON object:
 
 quiet: true when nobody needs a new order: people have work, food and beds, what was ordered is on its way with its \
 materials, and nothing is wrong. Then no agent is asked, the game runs longer, and it stops by itself if somebody is hurt, \
-hungry or attacked. It is a good turn, not a failure: orders for the sake of ordering only take people off their work. \
+hungry or attacked, as any turn does. It is a good turn, not a failure: orders for the sake of ordering only take people off their work. \
 Write in priorities what the colony is busy with, and tasks {}. false when there is something useful to order.
 
 priorities: 1 to 3, the most important first. Lives come first (someone shut in, starving, bleeding, attacked), then \
-the player's orders and goal, then growing. What something needs comes before it: gather the material before ordering \
+the player's orders and goal, then growing. With a DANGER NOW, defense_commander gets the first task: who attacks what, \
+with which weapon. What something needs comes before it: gather the material before ordering \
 the room, finish what is started before starting more. MATERIALS says what is short; the agent named there already has it \
 as a task, so give it the workers.
 
@@ -77,8 +78,9 @@ one means three separate bedrooms, a single room with three beds counts as one
   {"type": "days", "count": 10}                                    colony age in days
 - "measured" in the previous plan is the real result. If a step you believed done measures false, it is not done.
 - goal_met is true only when the whole goal, as the player wrote it, is achieved right now.
-- questions: up to 3 things you would play better knowing, such as how to face a danger or what something needs. The game \
-data, the guides or the RimWorld wiki answer them next turn. Usually [].
+- questions: up to 3 things about how the game works that you would play better knowing, such as "blood loss" or "winter \
+crops". Always 1 to 4 words in English, whatever language you write the rest in, and never about this colony: nobody but \
+you has its data. The game data, the guides or the RimWorld wiki answer them next turn. Usually [].
 - blocked is true only when no agent can move the goal forward; say in note what the player could do."""
 
 
@@ -125,6 +127,7 @@ def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now
                      + "\n".join(f"- <<<{o}>>>" for o in orders))
     parts += [f"AGENTS:\n{team}", f"COLONY NOW:\n{json.dumps(facts, ensure_ascii=False, default=str)}",
               f"WORK NOW:\n{_describe_work(state, now)}"]
+    parts[:0] = [x for x in (watch.text(), watch.happened()) if x]
     if problems := layout.problems():
         parts.append("PROBLEMS OF THE BASE:\n" + "\n".join(f"- {x}" for x in problems))
     parts += [x for x in (layout.text(False), supply.text(), stock.text(False)) if x]
@@ -154,7 +157,7 @@ def _moment(goal: str, orders: list[str], facts: dict[str, Any]) -> str:
     heat = facts.get("temperature")
     return " ".join([
         goal, *orders, *facts.get("alerts", ()), "first days start" if facts.get("day", 9) < 4 else "",
-        "raid enemy fight" if any(t["enemies"] for t in facts.get("threats", ())) else "",
+        "mad animal attack fight" if facts.get("threats") else "",
         "" if heat is None else "winter cold" if heat < 3 else "heat summer" if heat > 35 else ""])
 
 

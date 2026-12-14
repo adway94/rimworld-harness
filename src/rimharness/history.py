@@ -18,7 +18,7 @@ ACTIONS = {
     "work_priority": "work priorities", "blueprint": "build", "room": "build room", "growing_zone": "growing zone",
     "stockpile_zone": "stockpile", "designate_area": "designate", "research_target": "research",
     "time_assignment": "schedule", "bed_rest": "bed rest", "job_assign": "assign job", "give": "give item",
-    "demolish": "demolish room", "floor": "lay floor in",
+    "demolish": "demolish room", "attack": "attack", "equip": "take weapon", "floor": "lay floor in",
 }
 
 

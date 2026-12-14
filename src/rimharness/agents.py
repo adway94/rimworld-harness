@@ -30,7 +30,7 @@ FOLDER = DATA / "agents"
 ACTIONS = {
     "work_priority", "blueprint", "room", "growing_zone", "stockpile_zone", "designate_area", "draft", "move",
     "research_target", "research_stop", "job_assign", "time_assignment", "bed_rest", "tend", "toggle_power",
-    "give", "craft", "demolish", "floor", "no_action",
+    "give", "craft", "demolish", "floor", "attack", "equip", "no_action",
 }
 CRAFTERS = ("resource_manager", "medical_officer", "defense_commander")  # RLE's agents that may also order crafting
 SEES = ("colonists", "resources", "research", "threats", "weather", "power", "factions", "alerts", "structures",
@@ -38,7 +38,7 @@ SEES = ("colonists", "resources", "research", "threats", "weather", "power", "fa
 BUILTIN = {  # name -> (display name, color, description)
     "map_analyst": ("Map", "cyan", "Runs first and tells the others where to build, farm and mine."),
     "resource_manager": ("Resources", "green", "Food, farming, hauling, mining and storage."),
-    "defense_commander": ("Defense", "red", "Drafts and positions colonists against threats."),
+    "defense_commander": ("Defense", "red", "Arms colonists and sends them against whatever attacks."),
     "research_director": ("Research", "#b48eff", "Chooses research and who does it."),
     "social_overseer": ("Mood", "yellow", "Mood, recreation and schedules."),
     "construction_planner": ("Construction", "orange1", "Rooms, furniture, workbenches and repairs."),
@@ -75,6 +75,7 @@ def _classes() -> dict[str, Any]:
     from rle.harness.felix.agents import _ROLE_AGENTS
 
     _ROLE_AGENTS["construction_planner"].ALLOWED_ACTIONS |= {"demolish", "floor"}
+    _ROLE_AGENTS["defense_commander"].ALLOWED_ACTIONS |= {"attack", "equip"}
     for name in CRAFTERS:
         _ROLE_AGENTS[name].ALLOWED_ACTIONS = _ROLE_AGENTS[name].ALLOWED_ACTIONS | {"craft"}
     return dict(_ROLE_AGENTS)
