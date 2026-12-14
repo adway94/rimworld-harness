@@ -15,7 +15,7 @@ import pytest
 from fake_world import World
 from textual.widgets import RichLog
 
-from rimharness import HOME, agents, engine, games, goals, models
+from rimharness import HOME, agents, engine, games, goals, history, models
 from rimharness.app import HarnessApp
 
 pytestmark = pytest.mark.skipif(not (HOME / "RLE/scripts/run_scenario.py").exists(), reason="RLE is not installed")
@@ -111,6 +111,16 @@ def test_playing_turns_from_start_to_finish(world: World) -> None:
     assert "→ Construction: Put three beds inside" in said and "PlantCutting 1" in said
 
     assert "Plant_Corn" in world.prompts("chief")[0]  # what a field grows comes from another question to the game
+
+    # times and tokens: the screen, the files read again later and what the model said it spent all agree
+    again = history.load(next(engine.RUNS.iterdir()))
+    calls = sum(who not in ("", "warm_up") for who, _, _ in world.asked)
+    assert [t.number for t in again.turns] == [1, 2] and sum(t.read for t in again.turns) == 10 * calls
+    assert [(t.read, t.wrote, len(t.orders)) for t in again.turns] == [(t.read, t.wrote, len(t.orders)) for t in app.history.turns]
+    first = again.turns[0]
+    assert first.thought > 0 and first.ran >= 1 and again.hours(1) == 1 and len(first.colony["people"]) == 3
+    assert again.about == {"game": "Home", "save": "Home (AI)", "model": "fake:1"}
+    assert said.count("⏱ Thought") == 2 and "1.0 hours in the colony" in said
 
     # their orders reached the game
     sent = [x["def_name"] for b in world.blueprints for x in b["blueprint"]["buildings"]]

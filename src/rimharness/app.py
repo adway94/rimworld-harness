@@ -23,7 +23,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.suggester import SuggestFromList
 from textual.widgets import Footer, Input, RichLog, Static
 
-from rimharness import agents, engine, games, knowledge, models
+from rimharness import agents, engine, games, history, knowledge, models
 from rimharness.goals import read_goal, write_goal
 from rimharness.screens import Editor, NewGame, Picker, Team, game_rows, model_rows
 
@@ -36,12 +36,6 @@ LOGO = r"""
      ''--.....--''       H   A   R   N   E   S   S
         '-..-'
 """
-ACTIONS = {
-    "work_priority": "work priorities", "blueprint": "build", "room": "build room", "growing_zone": "growing zone",
-    "stockpile_zone": "stockpile", "designate_area": "designate", "research_target": "research",
-    "time_assignment": "schedule", "bed_rest": "bed rest", "job_assign": "assign job", "give": "give item",
-    "demolish": "demolish room", "floor": "lay floor in",
-}
 STEP_MARKS = {"done": ("✔", "green"), "doing": ("▸", "cyan"), "blocked": ("✖", "red"), "todo": ("·", "grey62")}
 
 MODES = {
@@ -100,6 +94,8 @@ class HarnessApp(App[None]):
     .modal OptionList { height: auto; max-height: 26; background: #1d1916; border: none; }
     .modal.wide { width: 110; }
     .modal TextArea { height: 26; }
+    #turn { height: auto; max-height: 100%; }
+    #turn_text { width: 100%; }
     .modal .hint { color: #8a8078; }
     .buttons { height: auto; align-horizontal: right; }
     """
@@ -129,6 +125,9 @@ class HarnessApp(App[None]):
         self.run_started = 0.0
         self.base: dict[str, Any] = {}  # the last look at the base
         self.plan: dict[str, Any] = {}
+        self.history = history.History()
+        self.seconds = 0.0  # how long the game runs this time
+        self.painted = 0  # the last second the clock was drawn
         self.roster = agents.look(agents.load())
         self.agents: dict[str, str] = {}
         self.names: dict[str, str] = {}
@@ -178,11 +177,17 @@ class HarnessApp(App[None]):
         t.append(f"{self.state}\n")
         if self.turn:
             total = int(self.run_.cfg["turns"]) if self.run_ else 0
-            t.append(f"Turn {self.turn}{f' of {total}' if total else ''}\n")
+            t.append(f"Turn {self.turn}{f' of {total}' if total else ''}{self.elapsed()}\n")
         if self.score:
             d = self.score - self.last_score
             arrow = (" ▲" if d > 0.005 else " ▼" if d < -0.005 else " =") if self.last_score else ""
             t.append(f"Score {self.score:.2f}{arrow}\n")
+        if now := self.history.turn(self.turn):
+            title("TOKENS")
+            for label, some in (("turn", [now]), ("run", self.history.turns)):
+                t.append(f"{label:<5}", "grey62")
+                t.append(f"read {history.amount(sum(x.read for x in some)):<8}"
+                         f"wrote {history.amount(sum(x.wrote for x in some))}\n")
         title("GAME")
         t.append(f"{self.cfg['game'] or games.TEST_TITLE}\n")
         title("MODEL")
@@ -207,7 +212,10 @@ class HarnessApp(App[None]):
             mark, style = {"done": ("✔ ", "green"), "failed": ("✖ ", "red"),
                            "thinking": ("◌ ", "cyan")}.get(s, ("· ", "grey62"))
             t.append(mark, style)
-            t.append(f"{name}\n", c if s else "grey62")
+            t.append(f"{name:<15.15}" if s in ("done", "failed") else name, c if s else "grey62")
+            if s in ("done", "failed") and now and (a := now.agents.get(role)):
+                t.append(f" {history.clock(a.seconds):>5} {history.amount(a.wrote):>6}", "grey62")
+            t.append("\n")
         title(f"QUEUE ({len(self.queue)})")
         for i, o in enumerate(self.queue, 1):
             t.append(f"{i}. {o['text']}\n")
@@ -228,11 +236,13 @@ class HarnessApp(App[None]):
         alive = self.run_.alive()  # checked before reading, so the last lines are never lost
         new = [e for tail in self.tails for e in tail.read()]
         for e in sorted(new, key=lambda e: float(e.get("ts") or e.get("timestamp") or 0)):
-            try:
-                self.on_report(e) if "kind" in e else self.on_rle_event(e)
-            except (KeyError, TypeError, ValueError):
-                continue
-        if new:
+            for take in (self.history.feed, self.on_report if "kind" in e else self.on_rle_event):
+                try:
+                    take(e)
+                except (KeyError, TypeError, ValueError):
+                    continue
+        if new or self.painted != int(time.time()):
+            self.painted = int(time.time())
             self.paint()
         if not alive and self.run_.proc is not None:
             code = self.run_.proc.returncode
@@ -261,6 +271,12 @@ class HarnessApp(App[None]):
             self.agents = dict.fromkeys(self.roster, "thinking")
         elif kind == "goal":
             self.on_goal(e)
+        elif kind == "colony":
+            if (before := self.history.turn(self.turn - 1)) and before.ran:
+                hours = self.history.hours(before.number)
+                self.say(f"⏱ The game ran {history.clock(before.ran)}"
+                         + (f", {hours:.1f} hours in the colony" if hours else "")
+                         + (f". Now it is {e['date']}." if e.get("date") else "."), "grey62")
         elif kind == "chief":
             self.on_chief(e)
         elif kind == "chief_error":
@@ -287,13 +303,24 @@ class HarnessApp(App[None]):
         elif kind == "interrupted":
             self.say("⚡ Turn interrupted: thinking again.", "bold yellow")
         elif kind == "running":
-            self.state = f"running {e['seconds']:.0f} s"
+            self.state, self.seconds = f"running {e['seconds']:.0f} s", e["seconds"]
             self.save_turn()
         elif kind == "paused":
             self.state = "paused (Esc to resume)"
             self.say("⏸ Paused. Esc or /resume to carry on.", "yellow")
         elif kind == "resumed":
             self.say("▶ Resumed.", "yellow")
+
+    def elapsed(self) -> str:
+        """The clock of the turn: how long it has been thinking, or how long until the next one."""
+        t = self.history.turn(self.turn)
+        if not self.run_ or not t:
+            return ""
+        if self.state.startswith("thinking"):
+            return f", {history.clock(time.time() - t.began)}"
+        if self.state.startswith("running") and t.released:
+            return f", next in {history.clock(t.released + self.seconds - time.time())}"
+        return ""
 
     def who_failed(self, e: dict[str, Any]) -> str:
         if not e["answered"]:
@@ -350,11 +377,7 @@ class HarnessApp(App[None]):
                                    (f"  {owner}{': ' + proof if proof else ''}", "grey62")))
 
     def describe(self, kind: str, params: dict[str, Any], who: object) -> str:
-        what = next((params[k] for k in ("def_name", "item", "lot", "room", "project", "plant_def", "type") if params.get(k)), "")
-        if kind == "craft":
-            what = f"{what}, keep {params['keep']}" if params.get("keep") is not None else f"{what} x{params.get('count') or 1}"
-        target = f" → {self.names.get(str(who), f'colonist {who}')}" if who else ""
-        return f"{ACTIONS.get(kind, kind)} {what}".strip() + target
+        return history.describe(kind, params, self.names.get(str(who), f"colonist {who}") if who else "")
 
     def on_rle_event(self, e: dict[str, Any]) -> None:
         d, kind, role = e.get("data") or {}, e["event_type"], str(e.get("agent"))
@@ -377,6 +400,11 @@ class HarnessApp(App[None]):
             self.say(f"  ✔ {s}" if d["success"] else f"  ✖ {s}: {d.get('error')}", "green" if d["success"] else "red")
         elif kind == "score":
             self.last_score, self.score = self.score, float(d["composite"])
+            if t := self.history.turn(self.turn):
+                slow = t.slowest()
+                self.say(f"⏱ Thought {history.clock(t.thought)}. Tokens: read {history.amount(t.read)}, wrote "
+                         f"{history.amount(t.wrote)}. Slowest: {self.roster.get(slow, (slow, ''))[0]} "
+                         f"{history.clock(t.agents[slow].seconds) if slow else ''}", "grey62")
 
     def on_plan(self, name: str, color: str, plan: Any) -> None:
         if not isinstance(plan, dict) or not plan.get("summary"):
@@ -495,6 +523,7 @@ class HarnessApp(App[None]):
         self.state, self.paused, self.pushes, self.loaded = "getting ready", False, 0, None
         self.turn, self.score, self.last_score = 0, 0.0, 0.0
         self.agents, self.active, self.recent, self.tails, self.plan = {}, [], [], [], {}
+        self.history = history.History()
         self.paint()
         self.prepare(self.run_)
 
@@ -536,6 +565,8 @@ class HarnessApp(App[None]):
             return
         self.loaded, self.run_started = loaded, time.time()
         run.dir.mkdir(parents=True, exist_ok=True)
+        self.history.about = {"game": loaded.title, "save": loaded.save_to, "model": run.cfg["model"]}
+        engine.write_json(run.dir / "run.json", self.history.about)
         self.sync()
         self.tails = [engine.Tail(run.dir / "events.jsonl"), engine.Tail(run.dir / "harness.jsonl")]
         run.start(parallel, loaded.population, loaded.day)

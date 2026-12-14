@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from typing import Any
 
 import httpx
@@ -175,14 +176,16 @@ def _lead(harness: Any, leads: bool) -> None:
             agent.ALLOWED_ACTIONS = rest
 
 
-async def _ask(harness: Any, prompt: str) -> tuple[Any, Any]:
-    """(answer, raw result). The answer is the reason, as text, when it is not valid JSON."""
+async def _ask(harness: Any, prompt: str, usage: dict[str, int]) -> tuple[Any, Any]:
+    """(answer, raw result). The answer is the reason, as text, when it is not valid JSON. `usage` adds up the tokens."""
     from rle.agents.json_repair import repair_json
 
     agent = harness.agents[0]
     result = await asyncio.wait_for(agent.provider.acomplete(
         agent._build_messages(SYSTEM, prompt), temperature=0.2, max_tokens=agent.max_tokens, **agent._provider_kwargs,
     ), harness._role_timeout_s)
+    for k in ("prompt_tokens", "completion_tokens"):
+        usage[k] = usage.get(k, 0) + int(result.usage.get(k) or 0)
     try:
         return json.loads(repair_json(result.content.split("</think>")[-1].strip())), result
     except ValueError as exc:
@@ -196,26 +199,28 @@ async def review(harness: Any, state: Any) -> Any:
     if _turn["key"] == key:  # an interrupted turn that changed nothing for the chief
         _lead(harness, True)
         return _turn["plan"]
+    began, usage = time.monotonic(), {}
     try:
         facts, now = await asyncio.gather(asyncio.to_thread(goals.gather, state), asyncio.to_thread(_work_now))
         goals.start(goal)
         from rle.agents.actions import Action, ActionPlan
 
         prompt = _prompt(goal, orders, state, facts, now)
-        answer, result = await _ask(harness, prompt)
+        answer, result = await _ask(harness, prompt, usage)
         try:
             work = adopt(answer, state, now)
         except ValueError as exc:  # once more, showing it what was wrong
             logger.warning("the chief's answer was no use (%s): %s", exc, result.content)
             answer, result = await _ask(harness, f"{prompt}\n\nYOUR PREVIOUS ANSWER WAS NO USE ({exc}):\n"
-                                                 f"{result.content[-6000:]}\n\nReply again with the whole JSON object.")
+                                                 f"{result.content[-6000:]}\n\nReply again with the whole JSON object.", usage)
             work = adopt(answer, state, now)
         plan = ActionPlan(role=NAME, tick=state.colony.tick, summary=" / ".join(_turn["priorities"]), actions=[
             Action(action_type="work_priority", target_colonist_id=cid, parameters=types, priority=8,
                    reason=_turn["priorities"][0]) for cid, types in work.items()])
     except Exception as exc:
         logger.warning("the chief did not lead this turn", exc_info=True)
-        control.report("chief_error", reason=_line(f"{type(exc).__name__}: {exc}", 200))
+        control.report("chief_error", reason=_line(f"{type(exc).__name__}: {exc}", 200), usage=usage,
+                       seconds=round(time.monotonic() - began, 1))
         _turn.update(key=None, priorities=[], tasks={}, plan=None)
         _lead(harness, False)
         return None
@@ -224,7 +229,8 @@ async def review(harness: Any, state: Any) -> Any:
     _lead(harness, True)
     names = {c.colonist_id: c.name for c in state.colonists}
     control.report("chief", priorities=_turn["priorities"], tasks=_turn["tasks"],
-                   work={names[cid]: types for cid, types in work.items()}, usage=result.usage, finish=result.finish_reason)
+                   work={names[cid]: types for cid, types in work.items()}, usage=usage,
+                   seconds=round(time.monotonic() - began, 1), finish=result.finish_reason)
     if goal:
         try:
             goals.adopt(answer, facts)

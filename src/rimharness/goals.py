@@ -46,6 +46,13 @@ def seal(goal: str) -> bool:
 
 # ---------------------------------------------------------------- measuring
 
+def date() -> str | None:
+    try:
+        return str(engine.game("GET", "/api/v1/datetime?map_id=0")["datetime"])
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return None
+
+
 def gather(state: Any) -> dict[str, Any]:
     """The facts a goal is judged on. `state` is RLE's GameState."""
     try:  # RLE's own list is capped, which would miscount a big base
@@ -54,14 +61,10 @@ def gather(state: Any) -> dict[str, Any]:
         buildings = Counter(str(b.get("def") or b.get("def_name") or "") for b in found)
     except (httpx.HTTPError, ValueError):
         buildings = Counter(s.def_name for s in state.map.structures)
-    try:
-        now = engine.game("GET", "/api/v1/datetime?map_id=0")["datetime"]
-    except (httpx.HTTPError, ValueError, KeyError, TypeError):
-        now = None
     r = state.resources
     stored = {k: getattr(r, k) for k in ("food", "medicine", "steel", "wood", "components", "silver")}
     return {
-        "day": state.colony.day, "date_and_hour": now,
+        "day": state.colony.day, "date_and_hour": date(),
         "colonists": [{
             "name": c.name, "health": round(c.health, 2), "mood": round(c.mood, 2), "job": c.current_job,
             "best_skills": dict(sorted(c.skills.items(), key=lambda x: -x[1])[:4]), "injuries": c.injuries[:4],
