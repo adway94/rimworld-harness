@@ -8,12 +8,12 @@ from rimharness.agents import refresh
 from rimharness.chief import review
 from rimharness.control import turn, wait
 from rimharness.goals import remember
-from rimharness.layout import building, room
+from rimharness.layout import building, marked, room
 from rimharness.prompts import extend, receive
 from rimharness.sites import place
 from rimharness.stock import available, craft
 
-__all__ = ["available", "building", "craft", "demolish", "extend", "floor", "place", "receive", "refresh", "remember", "review", "room", "survey", "turn", "wait"]
+__all__ = ["available", "building", "craft", "demolish", "extend", "floor", "marked", "place", "receive", "refresh", "remember", "review", "room", "survey", "turn", "wait"]
 
 
 async def survey(state: Any) -> Any:

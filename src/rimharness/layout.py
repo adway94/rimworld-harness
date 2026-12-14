@@ -9,6 +9,7 @@ own build menu does, and whoever is shut in gets a way out.
 from __future__ import annotations
 
 import asyncio
+import itertools
 import json
 import logging
 import math
@@ -54,6 +55,8 @@ GUIDE = """HOW A BASE WORKS (a guide, adapt it):
 
 _built: dict[Cell, str] = {}  # def name of what stands on each cell
 _plans: dict[Cell, str] = {}  # ordered, not built yet
+_leaving: set[Cell] = set()  # walls and doors marked to come down
+_unwanted: set[Cell] = set()  # plans of a demolished room that could not be erased yet
 _stuff: dict[Cell, str] = {}  # what the AI asked each plan to be made of
 _rock: set[Cell] = set()
 _floors: set[Cell] = set()
@@ -61,7 +64,7 @@ _laying: dict[Cell, str] = {}  # floors ordered, not laid yet
 _scanned: list[bool] = []  # whether this run looked for plans of its own already
 _people: dict[str, Cell] = {}
 _blocks: list[tuple[int, int, int]] = []  # x, z, columns: two rows of lots with a hall between
-_seen: dict[str, Any] = {"rooms": [], "problems": [], "drawing": ""}
+_seen: dict[str, Any] = {"rooms": [], "problems": [], "drawing": "", "loose": []}
 
 
 # ---------------------------------------------------------------- geometry
@@ -100,9 +103,14 @@ def _corner(r: sites.Rect, c: Cell) -> bool:
     return c[0] in (r[0], r[2]) and c[1] in (r[1], r[3])
 
 
+def _to_be() -> dict[Cell, str]:
+    """What will stand once every order is done."""
+    return {c: d for c, d in _built.items() if c not in _leaving} | {c: d for c, d in _plans.items() if c not in _unwanted}
+
+
 def _walls(planned: bool) -> tuple[set[Cell], set[Cell]]:
     """(cells nobody can cross, doors), as they stand or as they will once every order is built."""
-    cells = {**_built, **_plans} if planned else _built
+    cells = _to_be() if planned else _built
     doors = {c for c, d in cells.items() if DOOR.search(d)}
     return {c for c, d in cells.items() if d == "Wall"} | _rock - doors, doors
 
@@ -213,6 +221,8 @@ def _read(center: Cell) -> None:
     _stuff.clear()
     _stuff.update({(x, z): stuff[0] for x, z, _, *stuff in saved.get("plans", []) if stuff})
     waiting = {(x, z): d for x, z, d, *_ in saved.get("plans", []) if _built.get((x, z)) != d and (x, z) not in frames}
+    _leaving.clear()
+    _leaving.update({(x, z) for x, z in saved.get("leaving", []) if _barrier(_built.get((x, z), ""))} - waiting.keys())
     asked = list(waiting)[:CHECKED]
     walls = [c for c, n in _built.items() if _barrier(n) and math.dist(c, center) <= NEAR]
     if walls and not _scanned:  # plans of an earlier run, or the player's
@@ -228,6 +238,13 @@ def _read(center: Cell) -> None:
     _laying.update(laying)
     _plans.clear()
     _plans.update({c: d for c, d in {**waiting, **there}.items() if d} | frames)
+    _unwanted.clear()
+    _unwanted.update((x, z) for x, z in saved.get("unwanted", []))
+    for c in list(_unwanted):  # whatever was in the way may be gone, or somebody built it meanwhile
+        if c not in _plans or _cancel(c):
+            _unwanted.discard(c)
+        if c not in _plans and _barrier(_built.get(c, "")):
+            _mark([c], "Deconstruct")
 
 
 def _map() -> list[Any]:
@@ -253,7 +270,7 @@ def _kept() -> list[dict[str, Any]]:
 def _save() -> None:
     others = [m for m in _kept() if not _same(m["map"])][-19:]
     engine.write_json(FILE, [*others, {"map": _map(), "blocks": _blocks, "plans": [[*c, d, material(c)] for c, d in _plans.items()],
-                                 "floors": [[*c, d] for c, d in _laying.items()]}])
+                                 "floors": [[*c, d] for c, d in _laying.items()], "leaving": sorted(_leaving), "unwanted": sorted(_unwanted)}])
 
 
 def plans() -> list[tuple[Cell, str]]:
@@ -291,7 +308,7 @@ def _review(center: Cell) -> None:
     outside = _flood(rim, closed | doors, window)
     reached = _flood(rim, closed, window)
     names = {(r[0] + 1, r[1] + 1, r[2] - 1, r[3] - 1): n for n, r, _ in _lots()}
-    everything, rooms, problems = {**_built, **_plans}, [], []
+    everything, rooms, problems = _to_be(), [], []
     left = {n for c in (*(c for c in closed if c not in _rock), *doors) for n in _sides(c)} - closed - doors - outside
     left &= set(sites._cells(window))
     while left:
@@ -311,6 +328,8 @@ def _review(center: Cell) -> None:
             fix = _way_out(cells, reached, closed)
             problems.append(f"{_where(room)} has no way in, not even once it is finished: " + _door_at(fix))
     rooms.sort(key=lambda r: ("-" in r["name"], r["name"]))
+    useful = set().union(*(r["ring"] for r in rooms))
+    loose = {c for c, d in everything.items() if d == "Wall" and math.dist(c, center) <= NEAR / 2} - useful
 
     now_closed, _ = _walls(planned=False)
     now = _flood(rim, now_closed, window)
@@ -323,7 +342,21 @@ def _review(center: Cell) -> None:
         problems.insert(0, f"{name} IS SHUT IN at x={c[0]},z={c[1]} and will starve: " + (
             f"the door ordered at x={soon[0][0]},z={soon[0][1]} lets them out, Construction=1 for them." if soon
             else _door_at(_way_out(cage, now, now_closed)) + " Construction=1 for them."))
-    _seen.update(rooms=rooms, problems=problems, drawing=_draw(center))
+    _seen.update(rooms=rooms, problems=problems, drawing=_draw(center), loose=_rows(loose))
+
+
+def _rows(cells: set[Cell]) -> list[str]:
+    """Cells told as straight rows, the longest first."""
+    out, left = [], set(cells)
+    while left:
+        x, z = min(left)
+        across = list(itertools.takewhile(left.__contains__, ((x + i, z) for i in range(len(left)))))
+        up = list(itertools.takewhile(left.__contains__, ((x, z + i) for i in range(len(left)))))
+        row = max(across, up, key=len)
+        left -= set(row)
+        (x1, z1), (x2, z2) = row[0], row[-1]
+        out.append((len(row), f"x1={x1},z1={z1},x2={x2},z2={z2}"))
+    return [text for _, text in sorted(out, reverse=True)]
 
 
 def _door_at(c: Cell | None) -> str:
@@ -393,7 +426,7 @@ def _draw(center: Cell) -> str:
     for c, d in cells.items():
         mark = "#" if d == "Wall" else "D" if DOOR.search(d) else "b" if "Bed" in d or d == "SleepingSpot" else "o"
         grid[c] = {"#": "+", "D": "d"}.get(mark, mark) if c in _plans else mark
-    grid |= dict.fromkeys(_people.values(), "@")
+    grid |= dict.fromkeys(_leaving, "x") | dict.fromkeys(_people.values(), "@")
     ruler = "".join(str(x // 10 % 10) if x % 10 == 0 else " " for x in range(x1, x2 + 1))
     return "\n".join([
         f"x from {x1} to {x2}; the digits on top mark x = {x1 + -x1 % 10}, {x1 + -x1 % 10 + 10}...", f"     {ruler}",
@@ -420,8 +453,10 @@ def room(params: dict[str, Any]) -> dict[str, Any]:
         if params.get("door_x") is not None and params.get("door_z") is not None:
             asked = int(params["door_x"]), int(params["door_z"])
     edge = _edge(rect)
+    _mark([c for c in edge if c in _leaving], "Remove-all")  # a wall about to come down stays, or it would leave a gap
+    _unwanted.difference_update(edge)
     closed, doors = _walls(planned=True)
-    there = {**_built, **_plans}
+    there = _to_be()
 
     def beyond(c: Cell) -> tuple[Cell, Cell]:
         """The cells a door at c joins: the one inside and the one outside."""
@@ -459,7 +494,7 @@ def building(params: dict[str, Any]) -> None:
     """Check a single building the way the game's own build menu does, because the mod skips it."""
     name, at = str(params.get("def_name") or "Wall"), (int(params["x"]), int(params["z"]))
     size, turn = _size(name), int(params.get("rotation") or 0)
-    cells, there = footprint(*at, size, turn), {**_built, **_plans}
+    cells, there = footprint(*at, size, turn), _to_be()
     if not IN_WALLS.search(name):
         for c in cells:
             if c in there and not re.search(r"Conduit", there[c]):
@@ -468,6 +503,8 @@ def building(params: dict[str, Any]) -> None:
                     f". Free spot: x={free[0]},z={free[1]}, rotation {turn}" if free else ", and there is no room around it"))
     if _barrier(name) or not IN_WALLS.search(name):
         _plans.update(dict.fromkeys(cells, name))
+        _leaving.difference_update(cells)
+        _unwanted.difference_update(cells)
         _stuff.update(dict.fromkeys(cells, str(params.get("stuff_def") or "")))
         _save()
 
@@ -502,20 +539,44 @@ def demolish(params: dict[str, Any]) -> None:
     others = set().union(*(r["cells"] for r in _seen["rooms"] if not r["cells"] & cells))
     mine = {c for c in around if not any((c[0] + dx, c[1] + dz) in others for dx in (-1, 0, 1) for dz in (-1, 0, 1))}
     standing = [c for c in mine if _barrier(_built.get(c, ""))]
-    for x, z in sorted(standing):
-        at = {"x": x, "y": 0, "z": z}
-        engine.game("POST", "/api/v1/order/designate/area", 10, {"map_id": 0, "type": "Deconstruct", "point_a": at, "point_b": at})
-    cancelled = [c for c in mine if c in _plans and c not in _built and _cancel(c)]
-    if not standing and not cancelled:
+    _mark(sorted(standing), "Deconstruct")
+    ordered = [c for c in mine if c in _plans and c not in _built]
+    _unwanted.update(c for c in ordered if not _cancel(c))
+    if not standing and not ordered:
         raise ValueError(f"every wall of {name} is shared with another room, or there is nothing to remove")
+    _seen["rooms"] = [r for r in _seen["rooms"] if not r["cells"] & cells]  # its neighbor may go this same turn
+    _save()
+
+
+def _mark(cells: list[Cell], order: str) -> None:
+    """Mark walls to come down, or take the mark away."""
+    for x, z in cells:
+        at = {"x": x, "y": 0, "z": z}
+        engine.game("POST", "/api/v1/order/designate/area", 10, {"map_id": 0, "type": order, "point_a": at, "point_b": at})
+    marked({"type": order}, set(cells))
+
+
+def marked(params: dict[str, Any], cells: set[Cell] | None = None) -> None:
+    """Remember an order on an area that brings walls down: the game does not tell which ones are marked."""
+    kind = str(params.get("type") or "").lower()
+    if kind not in ("deconstruct", "remove-all"):
+        return
+    if cells is None:
+        x, z = int(params.get("x1", params.get("x", 0))), int(params.get("z1", params.get("z", 0)))
+        x2, z2 = int(params.get("x2", x)), int(params.get("z2", z))
+        cells = set(sites._cells((min(x, x2), min(z, z2), max(x, x2), max(z, z2))))
+    if kind == "deconstruct":
+        _leaving.update(c for c in cells if _barrier(_built.get(c, "")))
+    else:
+        _leaving.difference_update(cells)
     _save()
 
 
 def _cancel(c: Cell) -> bool:
     """Erase a plan. The mod erases all there is on the cell, people included: only where there is nothing else."""
     there = _things_at(c)
-    if not any(n.startswith(PLAN) for n in there) or any(
-            "Tree" in n or not n.startswith((PLAN, "Plant_", "Filth")) for n in there):
+    if not any(n.startswith((PLAN, "Frame_")) for n in there) or any(
+            "Tree" in n or not n.startswith((PLAN, "Frame_", "Plant_", "Filth")) for n in there):
         return False
     at = {"x": c[0], "y": 0, "z": c[1]}
     engine.game("POST", "/api/v1/map/destroy/rect", 10, {"map_id": 0, "point_a": at, "point_b": at})
@@ -551,7 +612,7 @@ def _look(center: Cell) -> None:
 
 async def survey(state: Any) -> Any:
     """Look at the base before the agents think. Returns the state without its long list of sound walls."""
-    _seen.update(rooms=[], problems=[], drawing="")
+    _seen.update(rooms=[], problems=[], drawing="", loose=[])
     terrain = state.map.terrain
     if not terrain:
         return state
@@ -582,13 +643,18 @@ def text(builds: bool) -> str:
         p.append("PROBLEMS, solve these first:\n" + "\n".join(f"- {x}" for x in wrong))
     if rooms := [_state_of(r) for r in _seen["rooms"][:20]]:
         p.append("ROOMS:\n" + "\n".join(rooms))
+    if _leaving:
+        p.append(f"COMING DOWN: {len(_leaving)} walls and doors of demolished rooms, when somebody on Construction gets to them.")
+    if builds and _seen["loose"]:
+        p.append("LOOSE WALLS, part of no room. Use them, or take them away with designate_area Deconstruct and get material "
+                 f"back: {'; '.join(_seen['loose'][:6])}.")
     if builds:
         free = [f"- {n}: inside x={r[0] + 1}..{r[2] - 1}, z={r[1] + 1}..{r[3] - 1}, door x={d[0]},z={d[1]}"
                 for n, r, d in _lots() if _free(r, d)]
         if free:
             p.append('FREE LOTS, 5x5 inside, on both sides of a hall. The action room with {"lot": "' + free[0][2:4]
                      + '", "stuff_def": "WoodLog"} builds one whole, with about 140 of its material, less when it shares walls:\n' + "\n".join(free))
-        p.append("DRAWING, north up (# wall, D door, + and d the same but not built yet, b bed, o other furniture, "
+        p.append("DRAWING, north up (# wall, D door, + and d the same but not built yet, b bed, o other furniture, x coming down, "
                  "^ rock, @ colonist, A1 free lot):\n" + _seen["drawing"])
         p.append(GUIDE)
     return "\n".join(p)

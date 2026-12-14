@@ -838,8 +838,60 @@ def test_demolishing_keeps_what_others_need(monkeypatch: pytest.MonkeyPatch) -> 
     layout.demolish({"room": "A6"})
     assert len(world.removed) == 23 and {w for w, _, _ in world.removed} == {"destroy"}  # never on top of a person
     assert next(iter(planned)) not in {(x, z) for _, x, z in world.removed}
-    with pytest.raises(ValueError, match="no room X1. Rooms: A1"):
+    with pytest.raises(ValueError, match="no room X1. Rooms: A2"):
         layout.demolish({"room": "X1"})
+
+
+
+def test_neighbors_that_go_leave_no_wall_behind_and_no_gap(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Ground(monkeypatch)
+    layout._look((60, 60))
+    for lot in ("A1", "A2", "A3"):
+        world.order(lot=lot)
+    world.build()
+    layout._look((60, 60))
+    lots = {n: set(layout._edge(r)) for n, r, _ in layout._lots()}
+    layout.demolish({"room": "A1"})
+    layout._look((60, 60))  # the next turn its walls still stand, and nobody took them down yet
+    assert "COMING DOWN: 17 walls" in layout.text(True) and "A1 (inside" not in layout.text(True)
+    layout.demolish({"room": "A2"})
+    gone = {(x, z) for _, x, z in world.removed}
+    assert gone == (lots["A1"] | lots["A2"]) - lots["A3"]  # the wall they shared goes too, the one of A3 stays
+
+    world.removed.clear()
+    with pytest.raises(ValueError, match="nothing to add"):  # its walls only lose the mark: no need to build them again
+        layout.room({"lot": "A2"})
+    stay = {(x, z) for _, x, z in world.removed}
+    assert stay == lots["A2"] - lots["A3"] and not layout._leaving & lots["A2"]
+    layout._look((60, 60))
+    assert "A2 (inside" in layout.text(True) and "A3 (inside" in layout.text(True)
+    world.stands = [s for s in world.stands if s[1:] not in gone - stay]
+    layout._look((60, 60))
+    assert not layout._leaving and "COMING DOWN" not in layout.text(True) and "LOOSE" not in layout.text(True)
+
+    layout.marked({"type": "Deconstruct", "x1": 0, "z1": 0, "x2": 119, "z2": 119})  # an agent's own order counts too
+    assert layout._leaving == lots["A2"] | lots["A3"]
+    layout.marked({"type": "remove-all", "x1": 0, "z1": 0, "x2": 119, "z2": 119})
+    world.stands += [("Wall", 62, z) for z in range(58, 61)]
+    layout._look((60, 60))
+    assert not layout._leaving and "get material back: x1=62,z1=58,x2=62,z2=60." in layout.text(True)
+
+
+def test_a_plan_that_could_not_be_erased_goes_later(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Ground(monkeypatch)
+    layout._look((60, 60))
+    planned = world.order(lot="A1")
+    busy, built = sorted(planned)[:2]
+    world.extra |= {busy: "WoodLog", built: "Human"}
+    layout._look((60, 60))
+    layout.demolish({"room": "A1"})
+    assert len(world.removed) == 22 and layout._unwanted == {busy, built}
+    world.plans = {busy: "Wall"}
+    world.stands = [("Wall", *built)]
+    world.extra, world.removed = {}, []
+    layout._look((60, 60))
+    assert sorted(world.removed) == [("designate", *built), ("destroy", *busy)] and not layout._unwanted
+    assert layout._leaving == {built} and not layout._plans and "A1 (inside" not in layout.text(True)
 
 
 def test_floors_come_last(monkeypatch: pytest.MonkeyPatch) -> None:

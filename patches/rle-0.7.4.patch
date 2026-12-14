@@ -24,7 +24,7 @@ index 95ecc80..457eb72 100644
              f"\nReconciling billed cost for {len(generation_ids)} generations "
              "against OpenRouter...",
 diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
-index eea9783..00eb87e 100644
+index eea9783..e3f30af 100644
 --- a/src/rle/harness/felix/agents/base_role.py
 +++ b/src/rle/harness/felix/agents/base_role.py
 @@ -5,6 +5,8 @@ from __future__ import annotations
@@ -72,7 +72,7 @@ index eea9783..00eb87e 100644
 -    "\"x1\": int, \"z1\": int, \"x2\": int, \"z2\": int}.\n"
 +    "- designate_area: params: {\"type\": \"Harvest\", "
 +    "\"x1\": int, \"z1\": int, \"x2\": int, \"z2\": int}. type is Harvest (cuts trees for WoodLog, "
-+    "picks berries and ripe crops), Mine (rock and ore, never wood), Deconstruct or Hunt.\n"
++    "picks berries and ripe crops), Mine (rock and ore, never wood), Deconstruct, Hunt, or Remove-all (takes those marks away).\n"
      "- draft: Draft/undraft colonist. params: {\"is_drafted\": true/false}. "
      "target_colonist_id required.\n"
      "- move: Move colonist. params: {\"x\": int, \"z\": int}. "
@@ -423,7 +423,7 @@ index ff51497..4fbf648 100644
          kwargs["base_url"] = base_url
      return cls(**kwargs)  # type: ignore[arg-type]  # subclasses accept kwargs
 diff --git a/src/rle/orchestration/action_executor.py b/src/rle/orchestration/action_executor.py
-index 2649a3f..fd0dd26 100644
+index 2649a3f..2e2f06a 100644
 --- a/src/rle/orchestration/action_executor.py
 +++ b/src/rle/orchestration/action_executor.py
 @@ -2,6 +2,7 @@
@@ -572,7 +572,16 @@ index 2649a3f..fd0dd26 100644
  
      async def _h_designate_area(self, cid: str, params: dict[str, Any]) -> None:
          x1 = params.get("x1", params.get("x", 0))
-@@ -407,6 +415,42 @@ class ActionExecutor:
+@@ -346,6 +354,8 @@ class ActionExecutor:
+             x2=x2,
+             z2=z2,
+         )
++        if own := _own():  # local change: it keeps track of the walls marked to come down
++            own.marked(params)
+ 
+     async def _h_toggle_power(self, cid: str, params: dict[str, Any]) -> None:
+         building_id = params.get("building_id")
+@@ -407,6 +417,42 @@ class ActionExecutor:
              x1=x1, z1=z1, x2=x2, z2=z2,
          )
  
@@ -615,7 +624,7 @@ index 2649a3f..fd0dd26 100644
  
  # String-keyed handler map (matches WRITE_CATALOG keys).
  _SPECIALIZED_HANDLERS: dict[str, Any] = {
-@@ -418,6 +462,7 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -418,6 +464,7 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "bed_rest": ActionExecutor._h_bed_rest,
      "tend": ActionExecutor._h_tend,
      "blueprint": ActionExecutor._h_blueprint,
@@ -623,7 +632,7 @@ index 2649a3f..fd0dd26 100644
      "growing_zone": ActionExecutor._h_growing_zone,
      "stockpile_zone": ActionExecutor._h_stockpile_zone,
      "designate_area": ActionExecutor._h_designate_area,
-@@ -427,4 +472,8 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -427,4 +474,8 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "equip": ActionExecutor._h_equip,
      "repair_rect": ActionExecutor._h_repair_rect,
      "destroy_rect": ActionExecutor._h_destroy_rect,
