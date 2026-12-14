@@ -23,6 +23,7 @@ from typing import Any
 
 ORDER_TURNS = 3  # turns an order stays in front of the agents
 POLL_S = 0.25
+ALARM_S = 2  # between looks at the colony in a quiet turn
 RETRY_S = (5, 10, 20, 40, 60)  # waits when no agent answers; the last one repeats
 _taken: set[int] = set()
 _active: list[dict[str, Any]] = []
@@ -151,13 +152,19 @@ async def _hold(number: int, who: dict[str, Any]) -> None:
     report("resumed")
 
 
-async def wait(seconds: float, pause_game: Callable[[], Awaitable[Any]]) -> None:
-    """The game runs between turns. Anything but a queued order cuts the wait; a pause holds it."""
+async def wait(seconds: float, pause_game: Callable[[], Awaitable[Any]], alarm: Callable[[], str] | None = None) -> None:
+    """The game runs between turns. Anything but a queued order cuts the wait, and so does an alarm; a pause holds it."""
     report("running", seconds=0 if _hurry else seconds)
     end = time.monotonic() + (0 if _hurry else seconds)
+    look = time.monotonic() + ALARM_S
     while (time.monotonic() < end and not _read().get("paused") and not _pushed()
            and not _new("interrupt", "steer")):
         await asyncio.sleep(POLL_S)
+        if alarm and time.monotonic() >= look:
+            if reason := await asyncio.to_thread(alarm):
+                report("alarm", reason=reason)
+                break
+            look = time.monotonic() + ALARM_S
     if _read().get("paused"):
         await pause_game()
         report("paused")

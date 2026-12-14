@@ -54,6 +54,7 @@ class World:
         self.mute: set[str] = set()  # agents that get an error instead of an answer
         self.silence = 0  # how many more requests the model leaves unanswered
         self.ran_silent = 0  # times the game ran while the model was not answering
+        self.quiet = False  # the chief sees nothing to order
         self.farms: list[dict[str, Any]] = []
         self.bills: list[dict[str, Any]] = []  # of the only workbench, a campfire
         people = [{**c, "id": 11 + i, "colonist_id": str(11 + i)}
@@ -186,7 +187,8 @@ class World:
                 self.stray.append(text[:300])
         if who in self.mute:
             return None
-        plan = STEPS if who == "chief" else {
+        calm = {"quiet": True, "priorities": ["The rice grows"], "tasks": {}}
+        plan = (calm if self.quiet else STEPS) if who == "chief" else {
             "actions": ORDERS.get(who, [{"action_type": "no_action", "parameters": {}, "reason": "all good"}]),
             "summary": f"{who} is on it.", "confidence": 0.8, "to_chief": f"{who} needs hands"}
         return {"id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": body["model"],

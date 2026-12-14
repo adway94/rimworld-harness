@@ -273,7 +273,7 @@ index cba891b..228cf10 100644
              "work_priority Construction=1."
          )
 diff --git a/src/rle/harness/felix/harness.py b/src/rle/harness/felix/harness.py
-index 8b494f1..1543451 100644
+index 8b494f1..8aa6198 100644
 --- a/src/rle/harness/felix/harness.py
 +++ b/src/rle/harness/felix/harness.py
 @@ -10,7 +10,9 @@ feedback, helix visualisation, generation-id / token accounting.
@@ -339,32 +339,49 @@ index 8b494f1..1543451 100644
          # Route previous tick's messages to agent spokes + broadcast phase changes
          messages_before = self.hub.total_messages_processed
          self.spoke_manager.process_all_messages()
-@@ -151,10 +183,22 @@ class FelixHarness(BaseHarness):
+@@ -151,10 +183,26 @@ class FelixHarness(BaseHarness):
          plans: list[ActionPlan] = []
  
          # MapAnalyst deliberates FIRST (sequential, timeout-wrapped)
-+        # Local change: the colony chief thinks next to it, before the role agents.
-+        first: list[Any] = []
-         if self._map_analyst:
+-        if self._map_analyst:
 -            ma_agent, ma_plan = await self._deliberate_agent_with_timeout(
-+            first.append(self._deliberate_agent_with_timeout(
-                 self._map_analyst, state, macro_time, tick,
+-                self._map_analyst, state, macro_time, tick,
 -            )
-+            ))
-+        if own is not None:
-+            first.append(own.review(self, state))
-+        if os.environ.get("RLE_MAX_PARALLEL") == "1":
-+            done = [await job for job in first]
++        # Local change: the colony chief thinks next to it, before the role agents.
++        # After a quiet turn it goes first: if this one is quiet too, nobody else is asked.
++        async def analyse() -> Any:
++            if self._map_analyst and not (own is not None and own.quiet()):
++                return await self._deliberate_agent_with_timeout(
++                    self._map_analyst, state, macro_time, tick,
++                )
++            return None
++
++        if own is None:
++            led, seen = None, await analyse()
++        elif os.environ.get("RLE_MAX_PARALLEL") == "1" or own.quiet():
++            led = await own.review(self, state)
++            seen = await analyse()
 +        else:
-+            done = list(await asyncio.gather(*first))
-+        if own is not None and done[-1] is not None:
-+            plans.append(done[-1])  # the colony chief's: who works on what
-+        if self._map_analyst:
-+            ma_agent, ma_plan = done[0]
++            seen, led = await asyncio.gather(analyse(), own.review(self, state))
++        if led is not None:
++            plans.append(led)  # the colony chief's: who works on what
++        if seen is not None:
++            ma_agent, ma_plan = seen
              if ma_plan is not None:
                  plans.append(ma_plan)
                  self._update_visualizer_agent(ma_agent, ma_plan, macro_time)
-@@ -216,6 +260,8 @@ class FelixHarness(BaseHarness):
+@@ -169,7 +217,9 @@ class FelixHarness(BaseHarness):
+             if spoke and spoke.has_pending_messages():
+                 agents_with_messages.add(ra.agent_id)
+ 
+-        if self._parallel:
++        if own is not None and own.quiet():  # local change: nothing to order this turn
++            results = []
++        elif self._parallel:
+             results = await self._deliberate_parallel(state, macro_time, tick)
+         else:
+             results = await self._deliberate_sequential(state, macro_time, tick)
+@@ -216,6 +266,8 @@ class FelixHarness(BaseHarness):
          self, tick: int, state: GameState, step: StepResult,
          execution: ExecutionResult, score: ScoreSnapshot | None,
      ) -> None:
@@ -373,7 +390,7 @@ index 8b494f1..1543451 100644
          # Surface per-action errors back to agents so they can avoid
          # re-proposing the same invalid action next tick.
          failed_outcomes = [o for o in execution.outcomes if not o.success and o.error]
-@@ -307,10 +353,18 @@ class FelixHarness(BaseHarness):
+@@ -307,10 +359,18 @@ class FelixHarness(BaseHarness):
      async def _deliberate_parallel(
          self, state: GameState, macro_time: float, tick: int,
      ) -> list[tuple[RimWorldRoleAgent, ActionPlan | None]]:

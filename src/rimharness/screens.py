@@ -95,7 +95,7 @@ def turn_rows(h: history.History) -> list[Row]:
         rows.append((Text.assemble(
             f"{t.number:>4} {clock(t.thought):>8} {clock(t.ran) if t.ran else "-":>5} {amount(t.read):>8} {amount(t.wrote):>7}  ",
             (f"✔{t.accepted:<3}", "green"), (f"✖{refused:<3}" if refused else "    ", "red"), f"{t.score:>5.2f}  " if t.score else "       ",
-            ((t.priorities or t.trouble or [""])[0][:44], "grey62")), t.number))
+            ("☾ " if t.quiet else "", "cyan"), ((t.priorities or t.trouble or [""])[0][:44], "grey62")), t.number))
     return rows
 
 
@@ -158,6 +158,8 @@ def turn_page(h: history.History, number: int, roster: dict[str, tuple[str, str]
         page.append("Colony: " + f"{len(people)} colonists, " + ", ".join(
             f"{k} {t.colony.get(k, 0):.0f}" + (f" → {after[k]:.0f}" if after is not t.colony and k in after else "")
             for k in ("food", "wood")) + ".\n")
+    if t.quiet:
+        page.append("☾ Quiet turn: the chief saw nothing to order, and the colony went on with its work.\n", "cyan")
     for x in t.trouble:
         page.append(f"✖ {x}\n", "red")
     page.append("G plays on from this turn, on a copy.\n" if can_go else "", "cyan")

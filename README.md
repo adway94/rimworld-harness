@@ -38,6 +38,8 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   order, and press G to play on from it.
 - **Materials.** Everything ordered is priced with the game's own costs. What is missing becomes a task for the agent
   able to get it, with the place to cut, mine or make it, until the game shows the amount. The panel shows how it goes.
+- **Quiet turns.** When everybody has work and nothing is wrong, the chief may order nothing: the team is not asked, the
+  game runs four times longer, and the next turn starts at once if somebody is hurt, hungry or a serious alert appears.
 - **Crafting and reserves.** Agents order workbenches to make things, meals included: a fixed amount, or "keep 10 in
   stock". They see what the colony really has near the base and a suggested reserve, to know when to use it, when to
   make more and when an emergency justifies spending it.

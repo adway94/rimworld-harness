@@ -279,6 +279,8 @@ class HarnessApp(App[None]):
             self.agents = dict.fromkeys(self.roster, "thinking")
         elif kind == "goal":
             self.on_goal(e)
+        elif kind == "alarm":
+            self.say(f"⚠ {e['reason']}: the next turn starts now", "bold yellow")
         elif kind == "supply":
             self.on_supply(e["needs"])
         elif kind == "colony":
@@ -352,6 +354,9 @@ class HarnessApp(App[None]):
         """What matters this turn, who does what and which colonists change work."""
         self.agents["colony_chief"] = "done"
         name, color = self.roster["colony_chief"]
+        if e.get("quiet"):
+            self.agents = {r: s if s != "thinking" else "" for r, s in self.agents.items()}
+            self.say("☾ Quiet turn: nothing to order. The colony goes on with its work and the game runs longer.", "cyan")
         self.say(Text.assemble((f"{name}  ", color), "; ".join(f"{i}. {x}" for i, x in enumerate(e["priorities"], 1))))
         for role, (title, c) in self.roster.items():
             if task := e["tasks"].get(role):

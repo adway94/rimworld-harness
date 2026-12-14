@@ -321,3 +321,23 @@ def test_nothing_the_agents_need_is_left_out_of_the_run_folder(world: World) -> 
     run._log.close()
     scenario = json.loads((run.dir / "scenario.yaml").read_text(encoding="utf-8"))
     assert "save_name" not in scenario and "a-key-for-someone-else" not in started[0][-1]
+
+
+def test_quiet_turns_ask_only_the_chief_and_an_alarm_ends_them(world: World) -> None:
+    (games.SAVES / "Home.rws").write_text("x", encoding="utf-8")
+    world.quiet = True
+
+    def player(app: HarnessApp) -> None:
+        if app.turn == 2 and app.state.startswith("running"):
+            world.routes["/api/v1/ui/alerts?map_id=0"] = [{"label": "Raid", "priority": "Critical"}]
+            world.quiet = False
+
+    began = time.monotonic()
+    app, said, _ = play(turns=3, each=player)
+    assert "with error" not in said and "not answering" not in said and not world.stray, said
+    # turn 1: the analyst looks at the map next to the chief. Turn 2: the chief alone. Turn 3: everybody
+    assert [len(world.prompts(w)) for w in ("chief", "map_analyst", "construction_planner")] == [3, 2, 1]
+    assert [t.quiet for t in app.history.turns] == [True, True, False]
+    assert said.count("☾ Quiet turn") == 2 and "⚠ Raid: the next turn starts now" in said
+    assert app.history.turns[0].ran >= 4 > app.history.turns[1].ran and time.monotonic() - began < 120
+    assert [len(t.orders) for t in app.history.turns][:2] == [0, 0]

@@ -1170,3 +1170,25 @@ def test_what_is_not_researched_comes_back_with_the_project(monkeypatch: pytest.
     layout.building({"def_name": "Battery", "x": 12, "z": 10})
     layout._researched.clear()  # the game did not say: it is not for us to refuse
     assert layout.locked("Battery") == []
+
+
+def test_a_quiet_turn_is_cut_by_what_is_new(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import watch
+
+    people = [{"name": "Ana", "health": 1.0, "hunger": 0.1}, {"name": "Leo", "health": 0.9, "hunger": 0.5}]
+    alerts = [{"label": "Low food", "priority": "High"}]
+    monkeypatch.setattr(engine, "game", lambda m, path, *a: people if "colonists" in path else alerts)
+    monkeypatch.setattr(watch, "_before", {})
+    assert watch.trouble() == ""  # it never had a first look
+    watch.start()
+    alerts.append({"label": "Colonists idle", "priority": "Medium"})
+    assert watch.trouble() == ""  # what was there already, or is minor, does not count
+    people[1]["hunger"] = 0.05
+    assert watch.trouble() == "Leo is starving"
+    people[1]["health"] = 0.5
+    assert watch.trouble() == "Leo is hurt"
+    people[1].update(health=0.9, hunger=1)
+    alerts.append({"label": "Raid", "priority": "Critical"})
+    assert watch.trouble() == "Raid"
+    people.pop()
+    assert watch.trouble() == "Leo is no longer with the colony"

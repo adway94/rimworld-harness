@@ -25,6 +25,8 @@ ACTIONS = {
 def describe(kind: str, params: dict[str, Any], who: str = "") -> str:
     """An order in a few words; `who` is the colonist it is for."""
     what = next((params[k] for k in ("def_name", "item", "lot", "room", "project", "plant_def", "type") if params.get(k)), "")
+    if kind == "floor" and params.get("room") and params.get("def_name"):
+        what = f"{params['room']}: {params['def_name']}"
     if kind == "craft":
         what = f"{what}, keep {params['keep']}" if params.get("keep") is not None else f"{what} x{params.get('count') or 1}"
     return f"{ACTIONS.get(kind, kind)} {what}".strip() + (f" → {who}" if who else "")
@@ -67,6 +69,7 @@ class Turn:
     released: float = 0  # the game started running
     ran: float = 0
     interrupted: int = 0
+    quiet: bool = False  # the chief saw nothing to order
     trouble: list[str] = field(default_factory=list)
     colony: dict[str, Any] = field(default_factory=dict)  # tick, date, people, food, wood when it began
     needs: list[dict[str, Any]] = field(default_factory=list)  # item, need, have, owner of what is ordered
@@ -145,6 +148,8 @@ class History:
             t.interrupted += 1
         elif kind == "silent":
             t.trouble.append(f"{e['answered']} of {e['team']} agents answered")
+        elif kind == "alarm":
+            t.trouble.append(e["reason"])
         elif kind == "colony":
             t.colony = {k: v for k, v in e.items() if k not in ("ts", "kind")}
         elif kind == "supply":
@@ -157,6 +162,7 @@ class History:
             a.read += int(usage.get("prompt_tokens") or 0)
             a.wrote += int(usage.get("completion_tokens") or 0)
             a.failed = e.get("reason") or ""
+            t.quiet = bool(e.get("quiet"))
             t.priorities, t.tasks, t.work = e.get("priorities") or [], e.get("tasks") or {}, e.get("work") or {}
 
     def _event(self, kind: str, ts: float, e: dict[str, Any]) -> None:

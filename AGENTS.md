@@ -39,6 +39,7 @@ parallel → merge their actions → send them → run the game for `interval` s
 | `games.py` | Choosing, creating, loading, saving; turn snapshots; why the game does not answer |
 | `agents.py` | The team: built-in agents, the ones in `data/agents/*.md`, reloading them between turns |
 | `chief.py` | The colony chief: priorities, one task per agent, and the only one that sets work priorities |
+| `watch.py` | Looks at the colony while a quiet turn runs, and ends it if something goes wrong |
 | `goals.py` | The goal as steps, and the checks that measure them on the real game |
 | `control.py` | RLE side of orders, interruptions and pauses; never plays a failed turn |
 | `prompts.py` | What is added to every agent prompt: goal, orders, refused orders, game facts |

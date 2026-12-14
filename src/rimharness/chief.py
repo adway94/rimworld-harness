@@ -24,18 +24,23 @@ WORK = ("Firefighter", "Patient", "Doctor", "PatientBedRest", "BasicWorker", "Wa
         "Construction", "Growing", "Mining", "PlantCutting", "Smithing", "Tailoring", "Art", "Crafting", "Hauling",
         "Cleaning", "Research")
 
-_turn: dict[str, Any] = {"key": None, "priorities": [], "tasks": {}, "plan": None}
+_turn: dict[str, Any] = {"key": None, "priorities": [], "tasks": {}, "plan": None, "quiet": False}
 _notes: dict[str, str] = {}  # what the agents told the chief last turn
 
 SYSTEM = """You are the chief of a RimWorld colony run by a team of AI agents. Every turn you decide what matters now, \
 give each agent one task and set what each colonist works on. The agents turn your tasks into orders.
 
 Reply with ONLY one JSON object:
-{"priorities": ["<what the colony needs now>"], "tasks": {"<agent name>": "<its task this turn>" or null}, \
+{"quiet": true|false, "priorities": ["<what the colony needs now>"], "tasks": {"<agent name>": "<its task this turn>" or null}, \
 "work": {"<colonist name>": {"<WorkType>": <1-4>}}, \
 "steps": [{"text": "<concrete outcome>", "owner": "<agent name>", "status": "todo|doing|done|blocked", \
 "check": {...} or null, "evidence": "<what in the data shows its status>"}], "goal_met": true|false, \
 "blocked": true|false, "note": "<one or two sentences for the player: progress, or what blocks it>"}
+
+quiet: true when nobody needs a new order: people have work, food and beds, what was ordered is on its way with its \
+materials, and nothing is wrong. Then no agent is asked, the game runs longer, and it stops by itself if somebody is hurt, \
+hungry or attacked. It is a good turn, not a failure: orders for the sake of ordering only take people off their work. \
+Write in priorities what the colony is busy with, and tasks {}. false when there is something useful to order.
 
 priorities: 1 to 3, the most important first. Lives come first (someone shut in, starving, bleeding, attacked), then \
 the player's orders and goal, then growing. What something needs comes before it: gather the material before ordering \
@@ -151,9 +156,11 @@ def adopt(answer: Any, state: Any, now: dict[str, dict[str, int]]) -> dict[str, 
     raw = answer.get("priorities")
     priorities = [x for p in (raw if isinstance(raw, list) else [raw]) if (x := _line(p, 200))][:3]
     tasks = answer.get("tasks")
-    if not priorities or not isinstance(tasks, dict):
+    quiet = answer.get("quiet") is True and not (isinstance(tasks, dict) and any(tasks.values()))
+    if not priorities or not (quiet or isinstance(tasks, dict)):
         raise ValueError("the chief gave no priorities or no tasks")
-    _turn.update(priorities=priorities, tasks={str(k): _line(v, 400) for k, v in tasks.items()})
+    tasks = tasks if isinstance(tasks, dict) else {}
+    _turn.update(quiet=quiet, priorities=priorities, tasks={str(k): _line(v, 400) for k, v in tasks.items()})
     people = {key.lower(): c.colonist_id for c in state.colonists for key in (c.colonist_id, c.name)}
     work: dict[str, dict[str, int]] = {}
     given = answer.get("work")
@@ -193,6 +200,11 @@ async def _ask(harness: Any, prompt: str, usage: dict[str, int]) -> tuple[Any, A
         return f"not valid JSON: {exc}", result
 
 
+def quiet() -> bool:
+    """Whether the chief left the colony to its work, in its last decision."""
+    return bool(_turn["quiet"])
+
+
 async def review(harness: Any, state: Any) -> Any:
     """Think the turn. Returns the chief's plan for RLE, or None. Never raises: the team can play without it."""
     goal, orders = goals.read_goal(), control.orders(NAME)
@@ -222,14 +234,14 @@ async def review(harness: Any, state: Any) -> Any:
         logger.warning("the chief did not lead this turn", exc_info=True)
         control.report("chief_error", reason=_line(f"{type(exc).__name__}: {exc}", 200), usage=usage,
                        seconds=round(time.monotonic() - began, 1))
-        _turn.update(key=None, priorities=[], tasks={}, plan=None)
+        _turn.update(key=None, priorities=[], tasks={}, plan=None, quiet=False)
         _lead(harness, False)
         return None
     _turn.update(key=key, plan=plan)
     _notes.clear()
     _lead(harness, True)
     names = {c.colonist_id: c.name for c in state.colonists}
-    control.report("chief", priorities=_turn["priorities"], tasks=_turn["tasks"],
+    control.report("chief", quiet=quiet(), priorities=_turn["priorities"], tasks=_turn["tasks"],
                    work={names[cid]: types for cid, types in work.items()}, usage=usage,
                    seconds=round(time.monotonic() - began, 1), finish=result.finish_reason)
     if goal:
