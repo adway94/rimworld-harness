@@ -24,7 +24,7 @@ index 95ecc80..457eb72 100644
              f"\nReconciling billed cost for {len(generation_ids)} generations "
              "against OpenRouter...",
 diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
-index eea9783..c3b2d58 100644
+index eea9783..8be3306 100644
 --- a/src/rle/harness/felix/agents/base_role.py
 +++ b/src/rle/harness/felix/agents/base_role.py
 @@ -5,6 +5,8 @@ from __future__ import annotations
@@ -76,6 +76,15 @@ index eea9783..c3b2d58 100644
      "- draft: Draft/undraft colonist. params: {\"is_drafted\": true/false}. "
      "target_colonist_id required.\n"
      "- move: Move colonist. params: {\"x\": int, \"z\": int}. "
+@@ -71,7 +87,7 @@ _SHARED_SYSTEM_PREFIX = (
+     "- job_assign: Assign job directly. params: {\"job_def\": \"Sow\"}. "
+     "target_colonist_id required.\n"
+     "- time_assignment: Set schedule. params: {\"hours\": [18,19,20], "
+-    "\"assignment\": \"Joy\"}. target_colonist_id required.\n"
++    "\"assignment\": \"Joy\"}. assignment is Anything, Work, Joy, Sleep or Meditate. target_colonist_id required.\n"
+     "- bed_rest: Assign bed rest. target_colonist_id required.\n"
+     "- tend: Have a living doctor tend a living patient. "
+     "params: {\"doctor_pawn_id\": int}. target_colonist_id = patient. "
 @@ -81,11 +97,9 @@ _SHARED_SYSTEM_PREFIX = (
      "- no_action: Do nothing (use when colonists are already productive).\n\n"
      "RULES:\n"
@@ -91,7 +100,39 @@ index eea9783..c3b2d58 100644
      "- target_colonist_id MUST be a valid colonist_id from the state.\n"
      "- CRITICAL: Propose work_priority actions for EVERY colonist, not just one. "
      "Each colonist needs their own work_priority action with their colonist_id. "
-@@ -112,34 +126,46 @@ _RESPONSE_FORMAT_REMINDER = (
+@@ -100,6 +114,31 @@ _SHARED_SYSTEM_PREFIX = (
+     "- Respond ONLY with valid JSON.\n\n"
+ )
+ 
++# Local change: what changes for the team while the harness's colony chief leads the turn.
++_LED = (
++    ("- work_priority: Set colonist work priority. params: {\"<WorkType>\": <1-4>}. "
++     "target_colonist_id required. "
++     "VALID WORK TYPES: Firefighter, Patient, Doctor, PatientBedRest, "
++     "BasicWorker, Warden, Handling, Cooking, Hunting, Construction, "
++     "Growing, Mining, PlantCutting, Smithing, Tailoring, Art, Crafting, "
++     "Hauling, Cleaning, Research. Use EXACTLY these names.\n", ""),
++    ("- CRITICAL: Propose work_priority actions for EVERY colonist, not just one. "
++     "Each colonist needs their own work_priority action with their colonist_id. "
++     "If there are 3 colonists, propose at least 3 work_priority actions.\n"
++     "- Use colonist SKILLS to assign work: highest Plants→Growing=1, "
++     "highest Construction→Construction=1, highest Intellectual→Research=1.\n",
++     "- The colony chief sets what every colonist works on. If your task needs someone on a kind of work, or the "
++     "chief missed something urgent, add an optional top-level key \"to_chief\": \"<one sentence>\".\n"),
++    ("- Idle colonists (GotoWander, Wait_Wander, Wait_MaintainPosture) NEED "
++     "work_priority assignments immediately.\n"
++     "- Propose 5-15 actions per tick. Be proactive.\n",
++     "- Propose the actions your task needs and no filler; few and right beats many.\n"),
++    ("- work_priority for EVERY colonist: best Plants→Growing=1, "
++     "best Construction→Construction=1, best Intellectual→Research=1\n", ""),
++    ("- Do NOT propose no_action — the colony needs EVERYTHING.\n", ""),
++    (" Check colonist Construction skill — assign best builder via work_priority Construction=1.", ""),
++)
++
+ # Trailing reminder appended to every user prompt. Frontier models served
+ # through chat harnesses (Claude Code persona via claude -p) drift into
+ # markdown reports when the schema demand sits ~8KB back in the system
+@@ -112,34 +151,46 @@ _RESPONSE_FORMAT_REMINDER = (
  # Tick-specific bootstrap playbook injected when day < 3.
  # Uses MAP_SUMMARY coordinates — agents must copy them exactly.
  _BOOTSTRAP_PLAYBOOK = (
@@ -146,7 +187,7 @@ index eea9783..c3b2d58 100644
  class RimWorldRoleAgent(LLMAgent):
      """Base class for RLE role agents.
  
-@@ -173,7 +199,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -173,7 +224,8 @@ class RimWorldRoleAgent(LLMAgent):
              velocity=velocity,
              agent_type=self.ROLE_NAME,
              temperature_range=temperature_range or self.TEMPERATURE_RANGE,
@@ -156,7 +197,7 @@ index eea9783..c3b2d58 100644
              token_budget=token_budget,
          )
          self._last_action_plan: ActionPlan | None = None
-@@ -412,7 +439,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -412,7 +464,8 @@ class RimWorldRoleAgent(LLMAgent):
      @staticmethod
      def _build_map_summary(state: GameState) -> str | None:
          """Compact map summary shared by every agent (core builder, see rle.harness.brief)."""
@@ -166,7 +207,17 @@ index eea9783..c3b2d58 100644
  
      def build_task(
          self,
-@@ -510,6 +538,7 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -492,6 +545,9 @@ class RimWorldRoleAgent(LLMAgent):
+         early_game = _BOOTSTRAP_PLAYBOOK if day < 3 else ""
+ 
+         system_prompt = _SHARED_SYSTEM_PREFIX + early_game + phase_block + role_block
++        if "work_priority" not in self.ALLOWED_ACTIONS and _rimharness() and self.ROLE_NAME != "map_analyst":
++            for old, new in _LED:  # local change
++                system_prompt = system_prompt.replace(old, new)
+ 
+         parts = []
+         # Disable thinking for local models (e.g. Qwen3.5 thinking mode)
+@@ -510,6 +566,7 @@ class RimWorldRoleAgent(LLMAgent):
          allowed = ", ".join(sorted(self.ALLOWED_ACTIONS))
          user_prompt = (
              "\n".join(parts)
@@ -174,7 +225,7 @@ index eea9783..c3b2d58 100644
              + _RESPONSE_FORMAT_REMINDER
              + f" Valid action_type values for this role: {allowed}."
          )
-@@ -550,6 +579,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -550,6 +607,9 @@ class RimWorldRoleAgent(LLMAgent):
                  f'"actions" must be a list, got {type(data["actions"]).__name__}',
              )
  
@@ -220,7 +271,7 @@ index cba891b..228cf10 100644
              "work_priority Construction=1."
          )
 diff --git a/src/rle/harness/felix/harness.py b/src/rle/harness/felix/harness.py
-index 8b494f1..eac8c3d 100644
+index 8b494f1..1543451 100644
 --- a/src/rle/harness/felix/harness.py
 +++ b/src/rle/harness/felix/harness.py
 @@ -10,7 +10,9 @@ feedback, helix visualisation, generation-id / token accounting.
@@ -286,11 +337,11 @@ index 8b494f1..eac8c3d 100644
          # Route previous tick's messages to agent spokes + broadcast phase changes
          messages_before = self.hub.total_messages_processed
          self.spoke_manager.process_all_messages()
-@@ -151,10 +183,20 @@ class FelixHarness(BaseHarness):
+@@ -151,10 +183,22 @@ class FelixHarness(BaseHarness):
          plans: list[ActionPlan] = []
  
          # MapAnalyst deliberates FIRST (sequential, timeout-wrapped)
-+        # Local change: the player's goal is reviewed next to it, before the role agents.
++        # Local change: the colony chief thinks next to it, before the role agents.
 +        first: list[Any] = []
          if self._map_analyst:
 -            ma_agent, ma_plan = await self._deliberate_agent_with_timeout(
@@ -304,12 +355,14 @@ index 8b494f1..eac8c3d 100644
 +            done = [await job for job in first]
 +        else:
 +            done = list(await asyncio.gather(*first))
++        if own is not None and done[-1] is not None:
++            plans.append(done[-1])  # the colony chief's: who works on what
 +        if self._map_analyst:
 +            ma_agent, ma_plan = done[0]
              if ma_plan is not None:
                  plans.append(ma_plan)
                  self._update_visualizer_agent(ma_agent, ma_plan, macro_time)
-@@ -216,6 +258,8 @@ class FelixHarness(BaseHarness):
+@@ -216,6 +260,8 @@ class FelixHarness(BaseHarness):
          self, tick: int, state: GameState, step: StepResult,
          execution: ExecutionResult, score: ScoreSnapshot | None,
      ) -> None:
@@ -318,7 +371,7 @@ index 8b494f1..eac8c3d 100644
          # Surface per-action errors back to agents so they can avoid
          # re-proposing the same invalid action next tick.
          failed_outcomes = [o for o in execution.outcomes if not o.success and o.error]
-@@ -307,10 +351,18 @@ class FelixHarness(BaseHarness):
+@@ -307,10 +353,18 @@ class FelixHarness(BaseHarness):
      async def _deliberate_parallel(
          self, state: GameState, macro_time: float, tick: int,
      ) -> list[tuple[RimWorldRoleAgent, ActionPlan | None]]:

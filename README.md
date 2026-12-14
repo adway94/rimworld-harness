@@ -8,8 +8,9 @@ steer them, in the spirit of Claude Code or opencode. Works with any OpenAI-comp
 
 ## How it works
 
-Each turn the game pauses, the agents (map, resources, defense, research, mood, construction, medical, quests)
-read the colony and propose actions, the proposals are merged and sent to the game, and the game runs for a
+Each turn the game pauses and the colony chief decides what matters now, gives each agent one task and sets what every
+colonist works on. The agents (map, resources, defense, research, mood, construction, medical, quests) read the colony
+and propose actions for their task, or none when there is nothing to do; the proposals are merged and sent to the game, and the game runs for a
 while until the next turn. The harness makes playing easier, it does not referee: agents get free places to build
 and farm and where the trees are, as suggestions, and when the game refuses an order they get its reason.
 

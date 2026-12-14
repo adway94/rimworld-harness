@@ -261,6 +261,11 @@ class HarnessApp(App[None]):
             self.agents = dict.fromkeys(self.roster, "thinking")
         elif kind == "goal":
             self.on_goal(e)
+        elif kind == "chief":
+            self.on_chief(e)
+        elif kind == "chief_error":
+            self.agents["colony_chief"] = "failed"
+            self.say(f"Chief  did not answer, so each agent decides on its own this turn ({e['reason']})", "red")
         elif kind == "base":
             for p in e["problems"]:
                 if p.split(":")[0] not in self.base.get("told", ()):  # once each, not every turn
@@ -305,6 +310,17 @@ class HarnessApp(App[None]):
                 engine.list_models({srv.name: srv})
             except engine.Problem as exc:
                 self.call_from_thread(self.say, f"✖ {exc}", "red")
+
+    def on_chief(self, e: dict[str, Any]) -> None:
+        """What matters this turn, who does what and which colonists change work."""
+        self.agents["colony_chief"] = "done"
+        name, color = self.roster["colony_chief"]
+        self.say(Text.assemble((f"{name}  ", color), "; ".join(f"{i}. {x}" for i, x in enumerate(e["priorities"], 1))))
+        for role, (title, c) in self.roster.items():
+            if task := e["tasks"].get(role):
+                self.say(Text.assemble((f"  → {title}: ", c), (task, "grey62")))
+        for who, types in e["work"].items():
+            self.say(f"  ⚒ {who}: {', '.join(f'{w} {n}' for w, n in types.items())}", "grey62")
 
     def on_goal(self, e: dict[str, Any]) -> None:
         before = self.plan if self.plan.get("goal") == e["goal"] else {"steps": [], "status": ""}

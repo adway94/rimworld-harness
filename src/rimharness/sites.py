@@ -143,3 +143,18 @@ def place(summary: str | None) -> str | None:
         return summary
     kept = [x for x in summary.splitlines() if not x.startswith(("SHELTER SITE", "FARM SITE", "STOCKPILE SITE"))]
     return "\n".join([kept[0], *_lines, *kept[1:]] if kept else _lines)
+
+
+def _crop(zone: Any) -> Any:
+    try:
+        told = engine.game("GET", f"/api/v1/map/zone/growing?map_id=0&zone_id={zone.zone_id}", 10)
+        return zone.model_copy(update={"plant_def": told["plant_def_name"]})
+    except (httpx.HTTPError, ValueError, KeyError, TypeError):
+        return zone
+
+
+async def crops(state: Any) -> Any:
+    """The state with what each field grows. The list of zones leaves it out, and the AI made the same field again."""
+    zones = [await asyncio.to_thread(_crop, z) if "growing" in z.zone_type.lower() and not z.plant_def else z
+             for z in state.map.zones]
+    return state.model_copy(update={"map": state.map.model_copy(update={"zones": zones})})

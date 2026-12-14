@@ -5,8 +5,9 @@ from typing import Any
 
 from rimharness import layout, sites, stock
 from rimharness.agents import refresh
+from rimharness.chief import review
 from rimharness.control import turn, wait
-from rimharness.goals import remember, review
+from rimharness.goals import remember
 from rimharness.layout import building, room
 from rimharness.prompts import extend, receive
 from rimharness.sites import place
@@ -17,7 +18,7 @@ __all__ = ["available", "building", "craft", "demolish", "extend", "floor", "pla
 
 async def survey(state: Any) -> Any:
     """Look at the base, the map and the stock before the agents think. Returns the state with what was found."""
-    state = await layout.survey(state)
+    state = await sites.crops(await layout.survey(state))
     await sites.survey(state, layout.reserved(), layout.free_lots())
     return await stock.survey(state)
 

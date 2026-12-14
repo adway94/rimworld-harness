@@ -16,7 +16,8 @@ import shutil
 import threading
 import time
 import xml.etree.ElementTree as ET
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -39,6 +40,7 @@ STORYTELLERS = {"Cassandra Classic": "Cassandra", "Phoebe Chillax": "Phoebe", "R
 DIFFICULTIES = {"Peaceful": "Peaceful", "Community builder": "Easy", "Adventure story": "Medium",
                 "Strive to survive": "Rough", "Blood and dust": "Hard", "Losing is fun": "Extreme"}
 TURN_SAVE = re.compile(r"^(?P<base>.+) t(?P<turn>\d+)$")
+LOADING = "(rimharness loading)"  # ends the name of a copy that lives only while it loads
 Say = Callable[[str], None]
 
 
@@ -246,6 +248,28 @@ def _unforbid() -> None:
         engine.game("POST", "/api/v1/things/set-forbidden", 20, {"thing_ids": ids, "map_id": 0, "forbidden": False})
 
 
+@contextmanager
+def _with_priorities(name: str) -> Iterator[str]:
+    """The save to load: the same one, or a passing copy of it with manual work priorities on.
+
+    With them off, as in any new game, RimWorld ignores the numbers 1 to 4 and reports every job as 3, so the AI could
+    not decide what each colonist does first. The mod has no switch for it.
+    """
+    for left in SAVES.glob(f"*{LOADING}.rws"):  # the app was killed while loading
+        left.unlink(missing_ok=True)
+    data = _file(name).read_bytes()
+    on, off = b"<useWorkPriorities>True</useWorkPriorities>", b"<useWorkPriorities>False</useWorkPriorities>"
+    if on in data or b"<playSettings>" not in data:
+        yield name
+        return
+    copy = _file(f"{name} {LOADING}")
+    copy.write_bytes(data.replace(off, on, 1) if off in data else data.replace(b"<playSettings>", b"<playSettings>" + on, 1))
+    try:
+        yield copy.stem
+    finally:
+        copy.unlink(missing_ok=True)
+
+
 def load(name: str, say: Say, stop: threading.Event) -> Loaded:
     """Load a game for the AI; "" is the test colony."""
     if name:
@@ -265,9 +289,10 @@ def load(name: str, say: Say, stop: threading.Event) -> Loaded:
             SAVES.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, _file(TEST))
         say("Loading the test colony...")
-    _post("/api/v1/game/load", {"file_name": name or TEST, "check_version": False, "skip_mod_mismatch": True,
-                                "wait_for_completion": True}, stop, f"load '{name or TEST_TITLE}'")
-    population, day = _settled(stop)
+    with _with_priorities(name or TEST) as file:
+        _post("/api/v1/game/load", {"file_name": file, "check_version": False, "skip_mod_mismatch": True,
+                                    "wait_for_completion": True}, stop, f"load '{name or TEST_TITLE}'")
+        population, day = _settled(stop)
     engine.pause_game()
     if not name:
         _unforbid()

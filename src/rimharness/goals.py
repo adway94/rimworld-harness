@@ -1,59 +1,27 @@
-"""The standing goal: broken into steps, reviewed every turn, and proven against the game.
+"""The standing goal: broken into steps and proven against the game.
 
-A planner call runs at the start of each turn, next to the map analysis. It splits the goal into steps,
-each with an owner and, whenever possible, a check that this module measures on real game data. The model
-proposes; a step with a check is done only when the game says so.
+The colony chief (chief.py) reviews the steps every turn. Each has an owner and, whenever possible, a check that this
+module measures on real game data. The model proposes; a step with a check is done only when the game says so.
 """
 
 from __future__ import annotations
 
-import asyncio
-import json
-import logging
 from collections import Counter
 from typing import Any
 
 import httpx
 
-from rimharness import DATA, agents, control, engine, knowledge, quests
+from rimharness import DATA, control, engine
 
-logger = logging.getLogger("rimharness")
 GOAL = DATA / "goal.txt"
 MAX_STEPS = 8
 STATUSES = ("todo", "doing", "done", "blocked")
 ALIASES = {"woodlog": "wood", "componentindustrial": "components", "medicineindustrial": "medicine"}
 
-_plan: dict[str, Any] = {"goal": "", "status": "active", "steps": [], "note": "", "tick": None}
+_plan: dict[str, Any] = {"goal": "", "status": "active", "steps": [], "note": ""}
 _last_turn: list[str] = []
 _failed: dict[str, int] = {}  # refused order -> turns it is still remembered
 REMEMBER_TURNS = 6
-
-SYSTEM = """You are the planner of a RimWorld colony run by a team of AI agents. The player set a goal. Every turn \
-you keep a short plan for it and judge, from evidence, what is already done.
-
-Reply with ONLY one JSON object:
-{"steps": [{"text": "<concrete outcome>", "owner": "<agent name>", "status": "todo|doing|done|blocked", \
-"check": {...} or null, "evidence": "<what in the data shows its status>"}], "goal_met": true|false, \
-"blocked": true|false, "note": "<one or two sentences for the player: progress, or what blocks it>"}
-
-Rules:
-- 1 to 8 steps, in the order they must happen. Each is an outcome someone can verify, not an activity.
-- Include what the goal silently needs (materials, research, skills), but nothing unrelated to the goal.
-- Keep the steps and wording of the previous plan unless something changed. If a step keeps failing, change the \
-approach instead of repeating it.
-- owner must be one of the listed agents, the one whose actions can achieve the step.
-- Give every step a check when one of these fits; the harness measures it and its result overrules you:
-  {"type": "building", "defs": ["Bed", "DoubleBed"], "count": 3}   finished buildings, any of those def names
-  {"type": "room", "beds": 1, "size": 9, "count": 3}               enclosed rooms with at least that each; this \
-one means three separate bedrooms, a single room with three beds counts as one
-  {"type": "resource", "name": "WoodLog", "count": 200}            stored amount
-  {"type": "zone", "zone": "growing", "plant": "Plant_Rice", "cells": 25}
-  {"type": "research", "project": "Electricity"}                   finished project
-  {"type": "colonists", "count": 4}
-  {"type": "days", "count": 10}                                    colony age in days
-- "measured" in the previous plan is the real result. If a step you believed done measures false, it is not done.
-- goal_met is true only when the whole goal, as the player wrote it, is achieved right now.
-- blocked is true only when no agent can move it forward; say in note what the player could do."""
 
 
 def read_goal() -> str:
@@ -99,6 +67,7 @@ def gather(state: Any) -> dict[str, Any]:
         "enclosed_rooms": [{"role": x.role, "size": x.size, "beds": x.bed_count} for x in state.map.rooms
                            if x.size > 1][:30],  # the game also calls a one-cell gap between walls a room
         "zones": [{"type": z.zone_type, "cells": z.cell_count, "plant": z.plant_def} for z in state.map.zones][:30],
+        "crops_sown": getattr(state.map.farm_summary, "planted_cells", None),  # a new field is sown little by little
         "research": {"current": state.research.current_project, "progress": state.research.progress,
                      "finished": list(state.research.completed)},
         "threats": [{"type": t.threat_type, "enemies": t.enemy_count} for t in state.threats],
@@ -155,7 +124,7 @@ def measure(check: Any, facts: dict[str, Any]) -> tuple[bool | None, str]:
 # ---------------------------------------------------------------- planning
 
 def adopt(answer: Any, facts: dict[str, Any]) -> None:
-    """Take the planner's answer, letting the measurements overrule it."""
+    """Take the steps of the chief's answer, letting the measurements overrule it."""
     raw = answer.get("steps") if isinstance(answer, dict) else None
     steps: list[dict[str, Any]] = []
     for s in raw[:MAX_STEPS] if isinstance(raw, list) else []:
@@ -173,7 +142,7 @@ def adopt(answer: Any, facts: dict[str, Any]) -> None:
             "check": s.get("check") if met is not None else None, "measured": found, "evidence": evidence,
         })
     if not steps:
-        raise ValueError("the planner returned no steps")
+        raise ValueError("the chief returned no steps")
     finished = all(s["status"] == "done" for s in steps)
     _plan.update(
         steps=steps, note=" ".join(str(answer.get("note") or "").split())[:400],
@@ -182,51 +151,26 @@ def adopt(answer: Any, facts: dict[str, Any]) -> None:
     )
 
 
-def _prompt(goal: str, facts: dict[str, Any]) -> str:
-    team = "\n".join(f"- {a.name}: {a.description} Actions: {', '.join(sorted(a.actions))}"
-                     for a in agents.load() if a.enabled and a.name != "map_analyst")
-    parts = [f"PLAYER'S GOAL:\n<<<{goal}>>>", f"AGENTS:\n{team}",
-             f"COLONY NOW:\n{json.dumps(facts, ensure_ascii=False, default=str)}"]
-    known = knowledge.search(goal, 6)
-    if known:
-        parts.append("GAME FACTS (exact def names):\n" + "\n".join(f"- {k}" for k in known))
-    if asking := quests.active():
-        parts.append("ACTIVE QUESTS (the quest_runner owns them; give a step to it when one needs them):\n"
-                     + "\n".join(f"- {q['name']}: {q['description'][:200]}" for q in asking))
-    if _plan["steps"]:
-        before = [{**s, "measured": measure(s["check"], facts)[1] or None} for s in _plan["steps"]]
-        parts.append(f"PREVIOUS PLAN:\n{json.dumps(before, ensure_ascii=False)}")
-    if _last_turn:
-        parts.append("LAST TURN:\n" + "\n".join(_last_turn))
-    parts.append(f"Write text, evidence and note in {engine.language()}. Reply with ONLY the JSON object.")
-    return "\n\n".join(parts)
-
-
-async def review(harness: Any, state: Any) -> None:
-    """Update the plan. Never raises: without a planner the agents still have the goal."""
-    goal = read_goal()
+def start(goal: str) -> None:
+    """A new goal begins without a plan."""
     if goal != _plan["goal"]:
-        _plan.update(goal=goal, status="active", steps=[], note="", tick=None)
-    if not goal or _plan["status"] == "done" or _plan["tick"] == state.colony.tick:
-        return
-    try:
-        facts = await asyncio.to_thread(gather, state)
-        agent = harness.agents[0]
-        result = await asyncio.wait_for(agent.provider.acomplete(
-            agent._build_messages(SYSTEM, _prompt(goal, facts)), temperature=0.2, max_tokens=agent.max_tokens,
-            **agent._provider_kwargs,
-        ), harness._role_timeout_s)
-        from rle.agents.json_repair import repair_json
+        _plan.update(goal=goal, status="active", steps=[], note="")
 
-        adopt(json.loads(repair_json(result.content.split("</think>")[-1].strip())), facts)
-    except Exception as exc:
-        logger.warning("goal review failed", exc_info=True)
-        control.report("goal_error", reason=f"{type(exc).__name__}: {exc}"[:200])
-        return
-    _plan["tick"] = state.colony.tick  # an interrupted turn does not need to plan again
+
+def previous(facts: dict[str, Any]) -> list[dict[str, Any]]:
+    """The plan so far, measured now."""
+    return [{**s, "measured": measure(s["check"], facts)[1] or None} for s in _plan["steps"]]
+
+
+def publish(goal: str) -> None:
+    """Show the plan to the player, and consume the goal once it is met."""
     consumed = seal(goal) if _plan["status"] == "done" else False
     control.report("goal", goal=goal, status=_plan["status"], note=_plan["note"], consumed=consumed, steps=[
         {k: s[k] for k in ("text", "owner", "status", "measured", "evidence")} for s in _plan["steps"]])
+
+
+def last_turn() -> list[str]:
+    return _last_turn
 
 
 def remember(step: Any, execution: Any) -> None:

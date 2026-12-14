@@ -547,13 +547,17 @@ def free_lots() -> list[str]:
     return [n for n, r, d in _lots() if _free(r, d)]
 
 
+def problems() -> list[str]:
+    return list(_seen["problems"][:8])
+
+
 def text(builds: bool, wood: int = 0) -> str:
     """The base in the prompt of an agent: everything for those who build, only the rooms for the others."""
     if not _seen["drawing"]:
         return ""
     p = ["BASE PLAN, reviewed this turn with what stands and what is ordered:"]
-    if _seen["problems"] and builds:
-        p.append("PROBLEMS, solve these first:\n" + "\n".join(f"- {x}" for x in _seen["problems"][:8]))
+    if builds and (wrong := problems()):
+        p.append("PROBLEMS, solve these first:\n" + "\n".join(f"- {x}" for x in wrong))
     rooms_left, cells_left, need = _bill()
     if need > wood:
         p.append(f"WOOD FIRST: {cells_left} walls and doors are ordered in {rooms_left} rooms. They need about {need} WoodLog and "

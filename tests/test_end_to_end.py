@@ -39,7 +39,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
             (games, "BACKUPS", data / "backups"), (engine, "another_run", lambda: False)):
         monkeypatch.setattr(module, name, value)
     games.SAVES.mkdir()
-    roles = {"You are the planner of a RimWorld colony": "planner", "NIGHT-WATCH": "night_watch"}
+    roles = {"You are the chief of a RimWorld colony": "chief", "NIGHT-WATCH": "night_watch"}
     roles |= {a.instructions.strip()[:80]: a.name for a in agents.load()}
     w = World(games.SAVES, roles)
     monkeypatch.setattr(engine, "GAME", w.url)
@@ -85,7 +85,8 @@ def play(*typed: str, turns: int, each: Callable[[HarnessApp], None] = lambda ap
 
 
 def test_playing_turns_from_start_to_finish(world: World) -> None:
-    (games.SAVES / "Home.rws").write_text("<gameVersion>1.7.0</gameVersion>", encoding="utf-8")
+    home = "<gameVersion>1.7.0</gameVersion><playSettings></playSettings>"
+    (games.SAVES / "Home.rws").write_text(home, encoding="utf-8")
     (games.SAVES / "Autosave-1.rws").write_text("mine", encoding="utf-8")
     assert agents.save_text(OWN) == []
     app, said, events = play("/goal three beds", "keep the door shut", turns=2)
@@ -100,6 +101,16 @@ def test_playing_turns_from_start_to_finish(world: World) -> None:
     # the order reached them, and the quest reached the agent in charge of quests
     assert all("keep the door shut" in p for p in world.prompts("construction_planner"))
     assert "Vagabonds" in world.prompts("quest_runner")[0]
+
+    # the chief led: everyone got its task, it alone set the work, and it heard from the agents
+    told, idle = world.prompts("construction_planner")[0], world.prompts("social_overseer")[0]
+    assert "YOUR TASK: Put three beds inside" in told and "nothing this turn" in idle and "Put three beds inside" in idle
+    assert "best Plants" not in told and "VALID WORK TYPES" not in told and "to_chief" in told
+    assert "Valid action_type values for this role: blueprint" in told and "work_priority" not in told.split("Valid action_type")[1]
+    assert "resource_manager needs hands" in world.prompts("chief")[1] and "WORK NOW" in world.prompts("chief")[0]
+    assert "→ Construction: Put three beds inside" in said and "PlantCutting 1" in said
+
+    assert "Plant_Corn" in world.prompts("chief")[0]  # what a field grows comes from another question to the game
 
     # their orders reached the game
     sent = [x["def_name"] for b in world.blueprints for x in b["blueprint"]["buildings"]]
@@ -145,6 +156,11 @@ def test_playing_turns_from_start_to_finish(world: World) -> None:
     # the player's saves are intact and the AI kept its own
     names = {p.stem for p in games.SAVES.glob("*.rws")}
     assert {"Home", "Home (AI)", "Home (AI) t1"} <= names
+    assert (games.SAVES / "Home.rws").read_text(encoding="utf-8") == home
+
+    # it was loaded through a passing copy that turns manual work priorities on
+    assert [b["file_name"] for path, b in world.posts if path == "/api/v1/game/load"] == [f"Home {games.LOADING}"]
+    assert not [n for n in names if games.LOADING in n]
     assert app.cfg["game"] == "Home (AI)"
     assert [p.read_text(encoding="utf-8") for p in games.BACKUPS.glob("*.rws")] == ["mine"]
     assert not [b for path, b in world.posts if "game/save" in path and b["file_name"] == "Home"]
@@ -155,7 +171,7 @@ def test_a_silent_model_holds_the_game_until_it_answers(world: World, monkeypatc
     (games.SAVES / "Home.rws").write_text("x", encoding="utf-8")
     awake: list[bool] = []
     monkeypatch.setattr(engine, "keep_awake", awake.append)
-    world.silence = 2 * (len(agents.load()) + 1)  # two whole attempts: the team and the planner
+    world.silence = 2 * (len(agents.load()) + 1)  # two whole attempts: the team and the chief
     app, said, _ = play("/goal three beds", turns=2)
     assert said.count("The model is not answering") >= 1 and "with error" not in said, said
     assert world.silence == 0 and world.ran_silent == 0
@@ -177,8 +193,19 @@ def test_a_turn_most_agents_failed_is_not_played(world: World) -> None:
 
     app, said, _ = play(turns=1, each=player)
     assert stops == [2], said  # tried again once by itself, then left it to the player
-    assert f"Only 2 of {len(team)} agents answered" in said and "■ Stopped" in said and "with error" not in said
+    assert f"Only 3 of {len(team) + 1} agents answered" in said  # the chief is one of them
+    assert "■ Stopped" in said and "with error" not in said
     assert world.ran_silent == 0 and app.turn == 1 and len(world.prompts(team[0])) == 3
+
+
+def test_without_a_chief_the_team_plays_on_its_own(world: World) -> None:
+    (games.SAVES / "Home.rws").write_text("x", encoding="utf-8")
+    world.mute = {"chief"}
+    _, said, _ = play(turns=1)
+    assert "each agent decides on its own this turn" in said and "with error" not in said, said
+    told = world.prompts("resource_manager")[0]
+    assert "VALID WORK TYPES" in told and "COLONY CHIEF decided" not in told
+    assert any("PlantCutting" in json.dumps(b) for _, b in world.posts)  # resource_manager's own order
 
 
 def test_a_team_changed_before_the_run_plays(world: World) -> None:

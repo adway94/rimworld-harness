@@ -18,7 +18,7 @@ import pytest
 from rich.text import Text
 from textual.widgets import Static
 
-from rimharness import agents, control, engine, games, goals, knowledge, layout, models, prompts, quests
+from rimharness import agents, chief, control, engine, games, goals, knowledge, layout, models, prompts, quests
 from rimharness.app import HarnessApp, Picker, model_rows
 
 
@@ -31,7 +31,9 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(games, "SAVES", tmp_path / "saves")
     monkeypatch.setattr(games, "INDEX", tmp_path / "games.json")
     monkeypatch.setattr(games, "BACKUPS", tmp_path / "backups")
-    goals._plan.update(goal="", status="active", steps=[], note="", tick=None)
+    goals._plan.update(goal="", status="active", steps=[], note="")
+    chief._turn.update(key=None, priorities=[], tasks={}, plan=None)
+    chief._notes.clear()
     goals._last_turn.clear()
     goals._failed.clear()
     monkeypatch.setattr(engine, "CONFIG", tmp_path / "config.json")
@@ -444,7 +446,7 @@ def test_a_met_goal_is_consumed() -> None:
     goals.write_goal("a wooden cabin")
     assert goals.seal("a wooden cabin") and goals.read_goal() == ""
     assert not goals.seal("a wooden cabin")  # nothing to consume twice
-    goals.write_goal("a stone castle")  # the player changed it while the planner was thinking
+    goals.write_goal("a stone castle")  # the player changed it while the chief was thinking
     assert not goals.seal("a wooden cabin") and goals.read_goal() == "a stone castle"
 
 
@@ -895,3 +897,73 @@ def test_the_urgent_order_wins_a_conflict() -> None:
     assert work.parameters == {"Construction": 1, "Growing": 1}
     assert [a.parameters["def_name"] for a in merged.actions if a.action_type == "blueprint"] == ["Door", "Wall"]
     assert "10 = most urgent" in _ACTION_PLAN_SCHEMA_EXAMPLE
+
+
+class Crew:
+    """A harness with one agent that answers as the chief."""
+
+    _role_timeout_s = 5
+
+    def __init__(self, answer: str) -> None:
+        class Role:
+            ALLOWED_ACTIONS = {"work_priority", "craft", "no_action"}
+
+        async def acomplete(messages: str, **_: object) -> SimpleNamespace:
+            self.asked.append(messages)
+            return SimpleNamespace(content=answer, usage={"prompt_tokens": 9}, finish_reason="stop")
+
+        self.asked: list[str] = []
+        self._role_agents = [Role(), Role()]
+        self.agents = [SimpleNamespace(provider=SimpleNamespace(acomplete=acomplete), max_tokens=9, _provider_kwargs={},
+                                       _build_messages=lambda system, user: user)]
+
+
+def lead(monkeypatch: pytest.MonkeyPatch, answer: str, now: dict[str, dict[str, int]]) -> tuple[Crew, SimpleNamespace]:
+    monkeypatch.setattr(goals, "gather", lambda state: FACTS)
+    monkeypatch.setattr(chief, "_work_now", lambda: now)
+    monkeypatch.setattr(quests, "active", list)
+    people = [SimpleNamespace(colonist_id="7", name="Bob", skills={"Plants": 8}), SimpleNamespace(colonist_id="8", name="Ana", skills={})]
+    return Crew(answer), SimpleNamespace(colony=SimpleNamespace(tick=1), colonists=people)
+
+
+def test_the_chief_sends_only_the_work_that_changes(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    answer = json.dumps({"priorities": ["wood"], "tasks": {"resource_manager": "Cut 10 trees", "quest_runner": None}, "work": {
+        "bob": {"PlantCutting": 1, "Hauling": 3}, "8": {"Cooking": 1}, "Nobody": {"Mining": 1}}})
+    crew, state = lead(monkeypatch, answer, {"7": {"PlantCutting": 3, "Hauling": 3}, "8": {"Cooking": 1}})
+    plan = asyncio.run(chief.review(crew, state))
+    assert [(a.target_colonist_id, a.parameters) for a in plan.actions] == [("7", {"PlantCutting": 1})]
+    assert all(a.ALLOWED_ACTIONS == {"craft", "no_action"} for a in crew._role_agents)
+    assert "Can't do: Firefighter" in crew.asked[0] and "Ana: skills none. Set to 1: Cooking" in crew.asked[0]
+    assert "YOUR TASK: Cut 10 trees" in prompts.extend("resource_manager")
+    assert "nothing this turn" in prompts.extend("quest_runner") and "CHIEF" not in prompts.extend("map_analyst")
+    assert asyncio.run(chief.review(crew, state)) is plan and len(crew.asked) == 1  # thinking again, nothing new for it
+    control._active.append({"id": 1, "text": "hide", "left": 2})
+    asyncio.run(chief.review(crew, state))
+    assert len(crew.asked) == 2 and "<<<hide>>>" in crew.asked[1] and "1. wood" not in crew.asked[1]
+
+
+def test_without_a_chief_everyone_sets_work_again(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    good = json.dumps({"priorities": ["wood"], "tasks": {}})
+    crew, state = lead(monkeypatch, good, {})
+    asyncio.run(chief.review(crew, state))
+    assert "work_priority" not in crew._role_agents[0].ALLOWED_ACTIONS
+    bad, state = lead(monkeypatch, "I would rather not", {})
+    bad._role_agents, state.colony.tick = crew._role_agents, 2
+    assert asyncio.run(chief.review(bad, state)) is None
+    assert "work_priority" in crew._role_agents[0].ALLOWED_ACTIONS and "CHIEF" not in prompts.extend("resource_manager")
+    assert kinds(sandbox) == ["chief", "chief_error"]
+    assert len(bad.asked) == 2 and "YOUR PREVIOUS ANSWER WAS NO USE" in bad.asked[1] and "I would rather not" in bad.asked[1]
+
+
+@pytest.mark.parametrize(("text", "expected"), [
+    ("<playSettings>\n<a/>", "<playSettings><useWorkPriorities>True</useWorkPriorities>\n<a/>"),
+    ("<playSettings><useWorkPriorities>False</useWorkPriorities>", "<playSettings><useWorkPriorities>True</useWorkPriorities>"),
+    ("<playSettings><useWorkPriorities>True</useWorkPriorities>", None),
+])
+def test_manual_priorities_are_on_without_touching_the_save(sandbox: Path, text: str, expected: str | None) -> None:
+    games.SAVES.mkdir()
+    (games.SAVES / "Mine.rws").write_bytes(text.encode())
+    with games._with_priorities("Mine") as name:
+        assert (name != "Mine") == bool(expected)
+        assert (games.SAVES / f"{name}.rws").read_bytes().decode() == (expected or text)
+    assert [(p.name, p.read_bytes().decode()) for p in games.SAVES.iterdir()] == [("Mine.rws", text)]

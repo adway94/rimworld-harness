@@ -112,7 +112,7 @@ async def turn(think: Callable[[], Awaitable[Any]], number: int) -> Any:
                 if task.done() or _pushed() or _new("interrupt"):
                     break
                 if steered := _new("steer"):
-                    late = bool(_started - {"map_analyst"})
+                    late = bool(_started - {"map_analyst", "colony_chief"})
                     _hurry = _hurry or late
                     _take(steered, late)
         except asyncio.CancelledError:

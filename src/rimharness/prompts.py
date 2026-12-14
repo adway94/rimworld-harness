@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from rimharness import agents, control, engine, goals, knowledge, layout, quests, stock
+from rimharness import agents, chief, control, engine, goals, knowledge, layout, quests, stock
 
 logger = logging.getLogger("rimharness")
 MAX_FACTS = 7000  # characters per agent: about 2K tokens
@@ -45,6 +45,8 @@ def _extend(role: str) -> str:
             "If your role can carry one out, do it THIS turn unless it is already done, and say so in your "
             "summary. If it is impossible, say why:\n" + "\n".join(f"- <<<{o}>>>" for o in orders)
         )
+    if led := chief.for_agent(role):
+        p.append(led)
     if role == "quest_runner" and (asking := quests.active()):
         p.append("ACTIVE QUESTS (the game is asking these right now):" + "".join(
             f"\n- {q['name']} [{q['type']}] state {q['state']}"
@@ -92,7 +94,8 @@ def _extend(role: str) -> str:
 
 
 def receive(role: str, plan: dict[str, Any]) -> None:
-    """Keep the questions of an agent so its next prompt answers them."""
+    """Keep the questions of an agent so its next prompt answers them, and what it tells the chief."""
+    chief.listen(role, plan)
     asked = plan.get("questions")
     asked = asked if isinstance(asked, list) else []
     _questions[role] = [str(x).strip()[:120] for x in asked if str(x).strip()][:3]

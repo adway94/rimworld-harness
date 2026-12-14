@@ -1,0 +1,257 @@
+"""The colony chief: decides what matters this turn, who does what and what each colonist works on.
+
+One model call at the start of each turn, next to the map analysis and before the rest of the team. It keeps the
+plan for the player's goal (goals.py measures it) and is the only one that sets work priorities: with five agents
+setting them at once, colonists got a different plan every turn. If it does not answer, the agents decide on
+their own for that turn, work priorities included.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import logging
+from typing import Any
+
+import httpx
+
+from rimharness import agents, control, engine, goals, knowledge, layout, quests, stock
+
+logger = logging.getLogger("rimharness")
+NAME = "colony_chief"
+WORK = ("Firefighter", "Patient", "Doctor", "PatientBedRest", "BasicWorker", "Warden", "Handling", "Cooking", "Hunting",
+        "Construction", "Growing", "Mining", "PlantCutting", "Smithing", "Tailoring", "Art", "Crafting", "Hauling",
+        "Cleaning", "Research")
+
+_turn: dict[str, Any] = {"key": None, "priorities": [], "tasks": {}, "plan": None}
+_notes: dict[str, str] = {}  # what the agents told the chief last turn
+
+SYSTEM = """You are the chief of a RimWorld colony run by a team of AI agents. Every turn you decide what matters now, \
+give each agent one task and set what each colonist works on. The agents turn your tasks into orders.
+
+Reply with ONLY one JSON object:
+{"priorities": ["<what the colony needs now>"], "tasks": {"<agent name>": "<its task this turn>" or null}, \
+"work": {"<colonist name>": {"<WorkType>": <1-4>}}, \
+"steps": [{"text": "<concrete outcome>", "owner": "<agent name>", "status": "todo|doing|done|blocked", \
+"check": {...} or null, "evidence": "<what in the data shows its status>"}], "goal_met": true|false, \
+"blocked": true|false, "note": "<one or two sentences for the player: progress, or what blocks it>"}
+
+priorities: 1 to 3, the most important first. Lives come first (someone shut in, starving, bleeding, attacked), then \
+the player's orders and goal, then growing. What something needs comes before it: gather the wood before ordering the \
+room, finish what is started before starting more.
+
+tasks: one concrete sentence per agent, within its actions, with the result you expect and how much. Never the same job \
+to two agents. null when an agent has nothing useful to do this turn: that is normal and saves time.
+
+work: the work of the colonists, which only you decide. 1 is done first, 4 last. Colonists take the lowest number that \
+has something to do.
+- Read WORK NOW and write only what has to change. Leave out the colonists who are fine: someone who changes job every \
+turn finishes nothing.
+- Cover what your tasks need. Trees need PlantCutting, walls and floors Construction, carrying Hauling, meals Cooking, \
+crops Growing, ore Mining.
+- Give each job to who does it best and can do it, and few 1s each. Keep someone on Cooking and on Doctor.
+- bed_rest (medical_officer) stops all the work of that colonist: it is for the bleeding, the sick and the badly hurt. Old age conditions such as Alzheimer's or a bad back do not heal in bed.
+- <WorkType> is one of WORK_TYPES.
+
+steps: the plan for the player's goal; [] when there is no goal.
+- 1 to 8, in the order they must happen. Each is an outcome someone can verify, not an activity.
+- Include what the goal silently needs (materials, research, skills), but nothing unrelated to the goal.
+- Keep the steps and wording of the previous plan unless something changed. If a step keeps failing, change the \
+approach instead of repeating it.
+- owner must be one of the listed agents, the one whose actions can achieve the step.
+- Give every step a check when one of these fits; the harness measures it and its result overrules you:
+  {"type": "building", "defs": ["Bed", "DoubleBed"], "count": 3}   finished buildings, any of those def names
+  {"type": "room", "beds": 1, "size": 9, "count": 3}               enclosed rooms with at least that each; this \
+one means three separate bedrooms, a single room with three beds counts as one
+  {"type": "resource", "name": "WoodLog", "count": 200}            stored amount
+  {"type": "zone", "zone": "growing", "plant": "Plant_Rice", "cells": 25}
+  {"type": "research", "project": "Electricity"}                   finished project
+  {"type": "colonists", "count": 4}
+  {"type": "days", "count": 10}                                    colony age in days
+- "measured" in the previous plan is the real result. If a step you believed done measures false, it is not done.
+- goal_met is true only when the whole goal, as the player wrote it, is achieved right now.
+- blocked is true only when no agent can move the goal forward; say in note what the player could do."""
+
+
+SYSTEM = SYSTEM.replace("WORK_TYPES", ", ".join(WORK))
+
+
+# ---------------------------------------------------------------- what the chief reads
+
+def _work_now() -> dict[str, dict[str, int]]:
+    """{colonist id: {work type: priority}} as the game has it. A type that is missing is one they can't do."""
+    try:
+        found = engine.game("GET", "/api/v1/colonists/detailed", 10)
+    except (httpx.HTTPError, ValueError):
+        return {}
+    out = {}
+    for c in found if isinstance(found, list) else []:
+        set_ = (c.get("colonist_work_info") or {}).get("work_priorities") or []
+        out[str((c.get("colonist") or {}).get("id"))] = {
+            str(w["work_type"]): int(w.get("priority") or 0) for w in set_ if not w.get("is_totally_disabled")}
+    return out
+
+
+def _describe_work(state: Any, now: dict[str, dict[str, int]]) -> str:
+    lines = []
+    for c in state.colonists:
+        skills = ", ".join(f"{k} {v}" for k, v in sorted(c.skills.items(), key=lambda x: -x[1]) if v)
+        line = f"- {c.name}: skills {skills or 'none'}."
+        if mine := now.get(c.colonist_id):
+            levels = [f"{n}: {', '.join(w for w, v in mine.items() if v == n)}" for n in (1, 2, 4, 0) if n in mine.values()]
+            line += f" Set to {'; '.join(levels)}; the rest at 3." if levels else " Everything at 3."
+            if cannot := [w for w in WORK if w not in mine]:
+                line += f" Can't do: {', '.join(cannot)}."
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now: dict[str, dict[str, int]]) -> str:
+    team = "\n".join(f"- {a.name}: {a.description} Actions: {', '.join(sorted(a.actions - {'work_priority', 'no_action'}))}"
+                     for a in agents.load() if a.enabled and a.name != "map_analyst")
+    parts = [f"PLAYER'S GOAL:\n<<<{goal}>>>" if goal else
+             "The player set no goal: keep everyone alive, fed, housed and in good spirits, and make the colony grow."]
+    if orders:
+        parts.append("PLAYER'S DIRECT ORDERS (newest first; they win over the goal):\n"
+                     + "\n".join(f"- <<<{o}>>>" for o in orders))
+    parts += [f"AGENTS:\n{team}", f"COLONY NOW:\n{json.dumps(facts, ensure_ascii=False, default=str)}",
+              f"WORK NOW:\n{_describe_work(state, now)}"]
+    if problems := layout.problems():
+        parts.append("PROBLEMS OF THE BASE:\n" + "\n".join(f"- {x}" for x in problems))
+    parts += [x for x in (layout.text(False, stock.have("WoodLog")), stock.text(False)) if x]
+    if goal and (known := knowledge.search(goal, 6)):
+        parts.append("GAME FACTS (exact def names):\n" + "\n".join(f"- {k}" for k in known))
+    if asking := quests.active():
+        parts.append("ACTIVE QUESTS (the quest_runner handles them):\n"
+                     + "\n".join(f"- {q['name']}: {q['description'][:200]}" for q in asking))
+    if steps := goals.previous(facts):
+        parts.append(f"PREVIOUS PLAN FOR THE GOAL:\n{json.dumps(steps, ensure_ascii=False)}")
+    if _turn["priorities"]:
+        parts.append("YOUR PRIORITIES LAST TURN:\n" + "\n".join(f"- {x}" for x in _turn["priorities"]))
+    if _notes:
+        parts.append("WHAT THE AGENTS TELL YOU:\n" + "\n".join(f"- {who}: {x}" for who, x in _notes.items()))
+    if last := goals.last_turn():
+        parts.append("LAST TURN:\n" + "\n".join(last))
+    parts.append(f"Write priorities, tasks, text, evidence and note in {engine.language()}. Reply with ONLY the JSON object.")
+    return "\n\n".join(parts)
+
+
+# ---------------------------------------------------------------- what it decides
+
+def _line(x: Any, most: int) -> str:
+    return " ".join(str(x or "").split())[:most]
+
+
+def adopt(answer: Any, state: Any, now: dict[str, dict[str, int]]) -> dict[str, dict[str, int]]:
+    """Take the priorities, tasks and work of the answer. Returns the work that changes, by colonist id."""
+    if not isinstance(answer, dict):
+        raise ValueError(answer if isinstance(answer, str) else "it is not a JSON object")
+    raw = answer.get("priorities")
+    priorities = [x for p in (raw if isinstance(raw, list) else [raw]) if (x := _line(p, 200))][:3]
+    tasks = answer.get("tasks")
+    if not priorities or not isinstance(tasks, dict):
+        raise ValueError("the chief gave no priorities or no tasks")
+    _turn.update(priorities=priorities, tasks={str(k): _line(v, 400) for k, v in tasks.items()})
+    people = {key.lower(): c.colonist_id for c in state.colonists for key in (c.colonist_id, c.name)}
+    work: dict[str, dict[str, int]] = {}
+    given = answer.get("work")
+    for who, types in given.items() if isinstance(given, dict) else []:
+        cid = people.get(str(who).strip().lower())
+        if cid is None or not isinstance(types, dict):
+            continue
+        changes = {str(w): int(n) for w, n in types.items() if isinstance(n, int) and not isinstance(n, bool)
+                   and now.get(cid, {}).get(str(w)) != n}
+        if changes:
+            work[cid] = changes
+    return work
+
+
+def _lead(harness: Any, leads: bool) -> None:
+    """While the chief leads, nobody else sets work priorities; without it, everyone who could does again."""
+    for agent in harness._role_agents:
+        agent.__dict__.pop("ALLOWED_ACTIONS", None)
+        rest = set(agent.ALLOWED_ACTIONS) - {"work_priority"}
+        if leads:
+            agent.ALLOWED_ACTIONS = rest
+
+
+async def _ask(harness: Any, prompt: str) -> tuple[Any, Any]:
+    """(answer, raw result). The answer is the reason, as text, when it is not valid JSON."""
+    from rle.agents.json_repair import repair_json
+
+    agent = harness.agents[0]
+    result = await asyncio.wait_for(agent.provider.acomplete(
+        agent._build_messages(SYSTEM, prompt), temperature=0.2, max_tokens=agent.max_tokens, **agent._provider_kwargs,
+    ), harness._role_timeout_s)
+    try:
+        return json.loads(repair_json(result.content.split("</think>")[-1].strip())), result
+    except ValueError as exc:
+        return f"not valid JSON: {exc}", result
+
+
+async def review(harness: Any, state: Any) -> Any:
+    """Think the turn. Returns the chief's plan for RLE, or None. Never raises: the team can play without it."""
+    goal, orders = goals.read_goal(), control.orders(NAME)
+    key = (state.colony.tick, goal, tuple(orders))
+    if _turn["key"] == key:  # an interrupted turn that changed nothing for the chief
+        _lead(harness, True)
+        return _turn["plan"]
+    try:
+        facts, now = await asyncio.gather(asyncio.to_thread(goals.gather, state), asyncio.to_thread(_work_now))
+        goals.start(goal)
+        from rle.agents.actions import Action, ActionPlan
+
+        prompt = _prompt(goal, orders, state, facts, now)
+        answer, result = await _ask(harness, prompt)
+        try:
+            work = adopt(answer, state, now)
+        except ValueError as exc:  # once more, showing it what was wrong
+            logger.warning("the chief's answer was no use (%s): %s", exc, result.content)
+            answer, result = await _ask(harness, f"{prompt}\n\nYOUR PREVIOUS ANSWER WAS NO USE ({exc}):\n"
+                                                 f"{result.content[-6000:]}\n\nReply again with the whole JSON object.")
+            work = adopt(answer, state, now)
+        plan = ActionPlan(role=NAME, tick=state.colony.tick, summary=" / ".join(_turn["priorities"]), actions=[
+            Action(action_type="work_priority", target_colonist_id=cid, parameters=types, priority=8,
+                   reason=_turn["priorities"][0]) for cid, types in work.items()])
+    except Exception as exc:
+        logger.warning("the chief did not lead this turn", exc_info=True)
+        control.report("chief_error", reason=_line(f"{type(exc).__name__}: {exc}", 200))
+        _turn.update(key=None, priorities=[], tasks={}, plan=None)
+        _lead(harness, False)
+        return None
+    _turn.update(key=key, plan=plan)
+    _notes.clear()
+    _lead(harness, True)
+    names = {c.colonist_id: c.name for c in state.colonists}
+    control.report("chief", priorities=_turn["priorities"], tasks=_turn["tasks"],
+                   work={names[cid]: types for cid, types in work.items()}, usage=result.usage, finish=result.finish_reason)
+    if goal:
+        try:
+            goals.adopt(answer, facts)
+        except ValueError as exc:
+            control.report("goal_error", reason=str(exc))
+        else:
+            goals.publish(goal)
+    return plan
+
+
+# ---------------------------------------------------------------- the rest of the team
+
+def for_agent(role: str) -> str:
+    """The chief's decisions, as one agent reads them."""
+    if not _turn["priorities"] or role == "map_analyst":
+        return ""
+    task = _turn["tasks"].get(role)
+    others = "\n".join(f"- {who}: {x}" for who, x in _turn["tasks"].items() if x and who != role)
+    return ("THE COLONY CHIEF decided this turn:\nPRIORITIES:\n"
+            + "\n".join(f"{i}. {x}" for i, x in enumerate(_turn["priorities"], 1))
+            + (f"\nYOUR TASK: {task}\nDo it with your actions. Add something else only if it serves these priorities and is "
+               "nobody else's task." if task else
+               "\nYOUR TASK: nothing this turn. Answer no_action, unless you see an emergency the chief missed.")
+            + (f"\nTHE OTHERS' TASKS, leave them to them:\n{others}" if others else ""))
+
+
+def listen(role: str, plan: dict[str, Any]) -> None:
+    """Keep what an agent wants the chief to know, for its next turn."""
+    if said := _line(plan.get("to_chief"), 250):
+        _notes[role] = said

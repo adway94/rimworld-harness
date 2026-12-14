@@ -164,7 +164,7 @@ def load() -> list[Agent]:
 def look(team: list[Agent]) -> dict[str, tuple[str, str]]:
     """{name: (title, color)} for the screen."""
     own = [a.name for a in team if not a.builtin]
-    return {a.name: (a.title, BUILTIN[a.name][1] if a.builtin
+    return {"colony_chief": ("Chief", "bold magenta")} | {a.name: (a.title, BUILTIN[a.name][1] if a.builtin
                      else (a.color or COLORS[own.index(a.name) % len(COLORS)]))
             for a in team if a.enabled}
 

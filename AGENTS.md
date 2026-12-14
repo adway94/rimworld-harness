@@ -15,6 +15,7 @@ sets goals. Read [README.md](README.md) for what it does for the player; this fi
 - **Help the model play; never referee.** The harness gives it eyes (data, sites, game facts), hands (actions) and
   memory (goal, refused orders). What is possible is the game's call: send the order and pass its answer back. Do not
   add rules, limits or checks the game does not have, and word hints as hints.
+- **One commit per finished card**, starting with its number: `HARN-20: Give the team a chief`.
 - Keep it small: no new dependency or layer without a real need.
 
 ## How a turn works
@@ -27,7 +28,7 @@ app.py ── starts ──> RLE process (run_scenario.py, harness "felix", patc
                                                └─> RIMAPI mod (HTTP, port 8765) ──> RimWorld
 ```
 
-Pause the game → read the colony → `survey` the base, free sites and stock → map analyst and goal planner → the other agents in
+Pause the game → read the colony → `survey` the base, free sites and stock → map analyst and colony chief → the other agents in
 parallel → merge their actions → send them → run the game for `interval` seconds → repeat.
 
 | File | Role |
@@ -37,6 +38,7 @@ parallel → merge their actions → send them → run the game for `interval` s
 | `models.py` | `data/models.toml`: servers and per-model settings |
 | `games.py` | Choosing, creating, loading, saving; turn snapshots; why the game does not answer |
 | `agents.py` | The team: built-in agents, the ones in `data/agents/*.md`, reloading them between turns |
+| `chief.py` | The colony chief: priorities, one task per agent, and the only one that sets work priorities |
 | `goals.py` | The goal as steps, and the checks that measure them on the real game |
 | `control.py` | RLE side of orders, interruptions and pauses; never plays a failed turn |
 | `prompts.py` | What is added to every agent prompt: goal, orders, refused orders, game facts |
@@ -81,6 +83,8 @@ No test may touch `data/`, the real saves, the real game or a real model: patch 
 - `map/destroy/rect` erases everything on a cell, people included. Only `layout._cancel` uses it, after looking.
 - RLE took priority 1 as the most urgent and never told the model, which wrote 10 on emergencies: in every conflict the
   least important order won. Now 10 is the most urgent, and the prompt says so.
+- A new game has manual work priorities off: the game then ignores the numbers 1 to 4 and reports 3 for everything. So
+  no order about who does what first had any effect. `games._with_priorities` turns them on when loading.
 - `give` creates the item in the receiver's hands; the stock does not go down. The mod has no real delivery.
 - Reasoning models spend tokens thinking: too low a `max_tokens` gives empty answers.
 - If the computer sleeps, the model connection dies. The turn is retried with the game paused, never

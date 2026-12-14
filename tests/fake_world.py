@@ -29,7 +29,9 @@ ORDERS = {  # what each kind of agent proposes; the rest only talk
         {"action_type": "craft", "target_colonist_id": None, "priority": 4, "reason": "hunting",
          "parameters": {"item": "Bow_Short"}}],
 }
-STEPS = {"steps": [{"text": "Three beds stand", "owner": "construction_planner", "status": "done", "evidence": "sure",
+STEPS = {"priorities": ["Wood, then beds"], "work": {"11": {"PlantCutting": 1}},
+         "tasks": {"construction_planner": "Put three beds inside", "social_overseer": None},
+         "steps": [{"text": "Three beds stand", "owner": "construction_planner", "status": "done", "evidence": "sure",
                     "check": {"type": "building", "defs": ["Bed"], "count": 3}}],
          "goal_met": True, "blocked": False, "note": "Beds first."}
 
@@ -59,6 +61,7 @@ class World:
         self.routes = {
             **MOCK_ROUTES, "/api/v1/version": {"rim_world_version": "1.7.0", "mod_version": "2.0.0"},
             "/api/v1/colonists": [{**c, "position": {"x": 40 + i, "y": 0, "z": 40}} for i, c in enumerate(people)],
+            "/api/v1/map/zones?map_id=0": {"zones": [{"id": 4, "type": "Zone_Growing", "label": "Growing zone 1", "cells_count": 25}], "areas": []},
             "/api/v1/colonists/detailed": people, "/api/v1/ui/windows": [],
             "/api/v1/map/terrain?map_id=0": {"width": 80, "height": 80, "palette": ["Soil", "WaterShallow"],
                                              "grid": [80 * 5, 1, 80 * 75, 0], "floor_palette": [], "floor_grid": []},
@@ -125,6 +128,8 @@ class World:
                                                    if (x, z) == (c["x"], c["z"])]}
         if path == "/api/v1/map/buildings?map_id=0":
             return 200, {"success": True, "data": self.built}
+        if path.startswith("/api/v1/map/zone/growing?"):
+            return 200, {"success": True, "data": {"plant_def_name": "Plant_Corn"}}
         if path.startswith("/api/v1/buildings/bills"):
             return 200, {"success": True, "data": self.bills}
         if path == "/api/v1/game/state":
@@ -181,9 +186,9 @@ class World:
                 self.stray.append(text[:300])
         if who in self.mute:
             return None
-        plan = STEPS if who == "planner" else {
+        plan = STEPS if who == "chief" else {
             "actions": ORDERS.get(who, [{"action_type": "no_action", "parameters": {}, "reason": "all good"}]),
-            "summary": f"{who} is on it.", "confidence": 0.8}
+            "summary": f"{who} is on it.", "confidence": 0.8, "to_chief": f"{who} needs hands"}
         return {"id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": body["model"],
                 "choices": [{"index": 0, "finish_reason": "stop",
                              "message": {"role": "assistant", "content": json.dumps(plan)}}],
