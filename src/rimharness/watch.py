@@ -22,7 +22,7 @@ import httpx
 from rimharness import engine
 
 logger = logging.getLogger("rimharness")
-SERIOUS = ("high", "critical")
+SERIOUS = ("critical",)  # alerts that end a turn; low food or a bad mood can wait for the next one
 HURT = 0.15  # of their health, lost since the turn began
 HUNGRY = 0.12  # of a full stomach
 URGENT = ("ThreatBig", "ThreatSmall", "Death", "PawnDeath")  # kinds of letters and messages that end the turn
@@ -214,18 +214,30 @@ def _look(tick: int) -> None:
             if at != a.get("at") or health > DOWN:
                 a["moved"] = tick
             a.update(at=at, health=health, down=tick - a["moved"] > STILL)
-    if any(not a["down"] for a in _attackers.values()):
-        for p in _people:
-            held = (engine.game("GET", f"/api/v1/pawns/inventory?id={p['id']}", 10) or {}).get("equipment") or []
-            p["weapon"] = _weapon(held[0]) if held else None
-        center = next(a for a in _attackers.values() if not a["down"])["at"]
-        lying = [_weapon(t) for t in engine.game("GET", "/api/v1/map/things?map_id=0", 20) or [] if any(
-            str(c).startswith("Weapons") for c in t.get("categories") or []) and not t.get("is_forbidden")]
-        _weapons.extend(sorted(lying, key=lambda w: math.dist(w["at"], center))[:6])
+
+
+def _arms() -> None:
+    """What each one holds, and the weapons and armor that lie around."""
+    for p in _people:
+        held = (engine.game("GET", f"/api/v1/pawns/inventory?id={p['id']}", 10) or {}).get("equipment") or []
+        p["weapon"] = _weapon(held[0]) if held else None
+    places = [a["at"] for _, a in _standing()] or [p["at"] for p in _people]
+    lying = [_weapon(t) for t in _lying()]
+    _weapons.extend(sorted(lying, key=lambda w: min(math.dist(w["at"], at) for at in places))[:10] if places else [])
+
+
+def _lying() -> list[dict[str, Any]]:
+    return [t for t in engine.game("GET", "/api/v1/map/things?map_id=0", 20) or [] if not t.get("is_forbidden") and (
+        _wearable(t) or any(str(c).startswith("Weapons") for c in t.get("categories") or []))]
+
+
+def _wearable(t: dict[str, Any]) -> bool:
+    return str(t.get("def_name")).startswith("Apparel_")
 
 
 def _weapon(t: dict[str, Any]) -> dict[str, Any]:
-    return {"id": t["thing_id"], "name": _plain(t["label"]), "at": _at(t), "gun": "WeaponsRanged" in (t.get("categories") or [])}
+    return {"id": t["thing_id"], "name": _plain(t["label"]), "at": _at(t), "gun": "WeaponsRanged" in (t.get("categories") or []),
+            "wear": _wearable(t)}
 
 
 async def survey(state: Any) -> Any:
@@ -234,6 +246,7 @@ async def survey(state: Any) -> Any:
 
     try:
         await asyncio.to_thread(_look, state.colony.tick)
+        await asyncio.to_thread(_arms)
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         logger.warning("could not look for danger", exc_info=True)
     groups: dict[str, list[int]] = {}
@@ -271,16 +284,43 @@ def text() -> str:
              f"{p['skills'].get('melee', '?')}, Shooting {p['skills'].get('shooting', '?')}, "
              + (p["weapon"]["name"] if p.get("weapon") else "unarmed") + (f", doing {p['job']}" if p["job"] else "")
              for p in sorted(_people, key=lambda p: near(p["at"]))]
-    arms = [f"- {w['name']} (weapon {w['id']}, {'ranged' if w['gun'] else 'melee'}) at x={w['at'][0]},z={w['at'][1]}" for w in _weapons]
     return ("DANGER NOW. These attack the colony and do not stop by themselves; everything else can wait:\n" + "\n".join(said)
             + "\nOUR PEOPLE, the closest first:\n" + "\n".join(hands)
-            + ("\nWEAPONS NOBODY HOLDS:\n" + "\n".join(arms) if arms else "")
+            + _rack()
             + "\nattack is the order that fights: one for each fighter, with the target and, if unarmed, a weapon on the way. "
               "Someone only drafted and unarmed stands still while the others are bitten. Keep the badly hurt out of it. Against a "
               "strong group, wait for them drafted, with guns and behind walls.")
 
 
+def _rack() -> str:
+    return "\nWEAPONS AND ARMOR NOBODY HOLDS:\n" + "\n".join(
+        f"- {w['name']} (weapon {w['id']}, {'armor' if w['wear'] else 'ranged' if w['gun'] else 'melee'}) at x={w['at'][0]},z={w['at'][1]}"
+        for w in _weapons) if _weapons else ""
+
+
+def armory() -> str:
+    """Who is armed and with what, for the agent that hands out weapons while nothing happens."""
+    if _standing() or not _weapons:
+        return ""
+    return ("WHO IS ARMED: " + "; ".join(f"{p['name']} (id {p['id']}, Melee {p['skills'].get('melee', '?')}, Shooting "
+                                         f"{p['skills'].get('shooting', '?')}): {p['weapon']['name'] if p.get('weapon') else 'unarmed'}"
+                                         for p in _people) + "." + _rack() + "\nOrder equip to have somebody take one.")
+
+
 # ---------------------------------------------------------------- fighting
+
+def equip(params: dict[str, Any]) -> None:
+    """Have a colonist take a weapon or put armor on: by its number or by its name, the closest of those."""
+    who, wanted = int(params["colonist_id"]), str(params.get("weapon") or params.get("thing_id") or params.get("def_name") or "").strip()
+    there = next((_at(p) for p in engine.game("GET", "/api/v1/colonists", 10) or [] if int(p["id"]) == who), (0, 0))
+    lying = sorted(_lying(), key=lambda t: math.dist(_at(t), there))
+    found = next((t for t in lying if wanted and (wanted == str(t["thing_id"]) or wanted.lower() in (
+        str(t["def_name"]).lower(), _plain(t["label"]).split(" (")[0].lower()))), None)
+    if found is None:
+        raise ValueError(f"nobody can take {wanted or 'that'}: it does not lie anywhere. There are: "
+                         + (", ".join(f"{t['def_name']} {t['thing_id']}" for t in lying[:10]) or "no weapons"))
+    _job(who, "Wear" if _wearable(found) else "Equip", int(found["thing_id"]))
+
 
 def attack(params: dict[str, Any]) -> None:
     """Send a colonist against one enemy: hand to hand, or drafted and within range if they hold a gun."""
@@ -291,7 +331,7 @@ def attack(params: dict[str, Any]) -> None:
                          + (", ".join(f"{a['name']} {i}" for i, a in _standing()) or "none known"))
     target = int(target)
     if weapon := params.get("weapon"):
-        _job(who, "Equip", int(weapon))
+        equip({"colonist_id": who, "weapon": weapon})
     held = (engine.game("GET", f"/api/v1/pawns/inventory?id={who}", 10) or {}).get("equipment") or []
     if held and not weapon and _weapon(held[0])["gun"]:
         engine.game("POST", "/api/v1/pawn/edit/status", 10, {"pawn_id": who, "is_drafted": True})

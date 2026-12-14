@@ -1206,7 +1206,7 @@ def test_a_turn_is_cut_by_what_is_new(watched: dict) -> None:
     watched.update(colonists=people, alerts=alerts)
     assert watch.trouble() == ""  # it never had a first look
     watch.start()
-    alerts.append({"label": "Colonists idle", "priority": "Medium"})
+    alerts.append({"label": "Low medicine", "priority": "High"})
     assert watch.trouble() == ""  # what was there already, or is minor, does not count
     people[1]["hunger"] = 0.05
     assert watch.trouble() == "Leo is starving"
@@ -1255,12 +1255,20 @@ def test_attackers_are_found_by_the_wounds_they_leave(watched: dict) -> None:
     knife = {"thing_id": 50, "label": "knife", "def_name": "MeleeWeapon_Knife", "categories": ["WeaponsMelee"], "position": {"x": 14, "z": 10}}
     rifle = {"thing_id": 51, "label": "rifle", "def_name": "Gun_Rifle", "categories": ["WeaponsRanged"], "position": {"x": 15, "z": 10}}
     watched.update(detailed=[person(1, "Ana", 10, "Sow"), person(2, "Leo", 40, "Wait_Combat")], pawns=beasts, beasts=beasts,
-                   things=[knife, rifle, {**rifle, "thing_id": 52, "is_forbidden": True}], inventory={"equipment": []})
-    watch._look(1000)
+                   things=[knife, rifle, {**rifle, "thing_id": 52, "is_forbidden": True}], inventory={"equipment": []},
+                   colonists=[{"id": 1, "position": {"x": 10, "z": 10}}])
+
+    def look(tick: int) -> None:
+        watch._look(tick)
+        watch._arms()
+
+    look(1000)
+    assert "Ana (id 1, Melee 5, Shooting ?): unarmed" in watch.armory() and "knife (weapon 50, melee)" in watch.armory()
     assert "STILL DRAFTED: Leo" in watch.text()
     old = {"source_def_name": "Cat", "age_ticks": watch.FRESH + 1}
     watched["detailed"][0] = person(1, "Ana", 10, "Sow", bite, old)
-    watch._look(2000)
+    look(2000)
+    assert watch.armory() == ""  # the danger says it already
     said = watch.text()
     assert "squirrel (target 7) at x=12,z=10, health 100%, wounded Ana just now" in said and "target 8" not in said and "cat" not in said
     assert said.index("Ana (id 1)") < said.index("Leo (id 2)") and "Melee 5" in said
@@ -1278,18 +1286,27 @@ def test_attackers_are_found_by_the_wounds_they_leave(watched: dict) -> None:
         "job", {"pawn_id": 1, "job_def": "Goto", "queue": False, "target_position": {"x": 27, "y": 0, "z": 10}})]
 
     beasts[0]["health"] = 0.05
-    watch._look(2100)
+    look(2100)
     assert "health 5%" in watch.text()  # it may be running still
-    watch._look(2600)
+    look(2600)
     assert "STANDING, AND STILL DRAFTED: Leo" in watch.text() and 7 in watch._attackers  # it fell where it was
     beasts[0]["position"]["x"] = 13
-    watch._look(2700)
+    look(2700)
     assert "squirrel (target 7) at x=13" in watch.text()
 
     watch._events.append(("pawn_killed", {"pawn": {"id": 7}}))
     watched.update(detailed=[person(1, "Ana", 10, "Sow")], pawns=beasts[1:])
-    watch._look(3000)
+    look(3000)
     assert watch.text() == ""
+
+    vest = {"thing_id": 53, "label": "flak vest (good 90%)", "def_name": "Apparel_FlakVest", "categories": [], "position": {"x": 20, "z": 10}}
+    watched["things"] += [vest, {**rifle, "thing_id": 54, "position": {"x": 11, "z": 10}}]
+    watched["posts"].clear()
+    for wanted in ("Gun_Rifle", 51, "Flak vest"):
+        watch.equip({"colonist_id": "1", "weapon": wanted})
+    assert [(b["job_def"], b["target_thing_id"]) for _, b in watched["posts"]] == [("Equip", 54), ("Equip", 51), ("Wear", 53)]
+    with pytest.raises(ValueError, match="nobody can take Gun_Minigun.*Gun_Rifle 54"):
+        watch.equip({"colonist_id": "1", "weapon": "Gun_Minigun"})
 
 
 def test_a_raid_is_everybody_around_its_leader_but_not_the_animals(watched: dict) -> None:

@@ -36,6 +36,8 @@ def extend(role: str) -> str:
 def _extend(role: str) -> str:
     can = next((a.actions for a in agents.load() if a.name == role), frozenset())
     p = [x for x in (watch.text(), watch.happened()) if x] if can & {"attack", "draft", "tend"} else []
+    if "equip" in can and (arms := watch.armory()):
+        p.append(arms)
     goal, orders = goals.read_goal(), control.orders(role)
     if goal:
         p.append(goals.for_agent(role))
@@ -88,7 +90,8 @@ def _extend(role: str) -> str:
         'add an optional top-level key "questions": ["short keywords in English", ...] (max 3) next to "actions". The game '
         "data, the guides and, when they do not know, the RimWorld wiki answer them next turn. To ask "
         'the wiki directly write "wiki:" and the name of one thing, in one to three words, such as "wiki: herbal medicine": it '
-        "finds pages by their name, not sentences. Ask only what would change your orders."
+        "finds pages by their name, not sentences. Ask about how the game works, never about this colony: you have its data "
+        "already. Ask only what would change your orders."
     )
     p.append(
         f'Write every "reason" and the "summary" in {engine.language()}. Keep JSON '

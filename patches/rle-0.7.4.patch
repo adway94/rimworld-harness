@@ -24,7 +24,7 @@ index 95ecc80..457eb72 100644
              f"\nReconciling billed cost for {len(generation_ids)} generations "
              "against OpenRouter...",
 diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
-index eea9783..0686fbc 100644
+index eea9783..ae55af8 100644
 --- a/src/rle/harness/felix/agents/base_role.py
 +++ b/src/rle/harness/felix/agents/base_role.py
 @@ -5,6 +5,8 @@ from __future__ import annotations
@@ -45,7 +45,7 @@ index eea9783..0686fbc 100644
      '"summary": "<brief>", "confidence": <0.0-1.0>}'
  )
  
-@@ -55,13 +57,30 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -55,24 +57,43 @@ _SHARED_SYSTEM_PREFIX = (
      "Hauling, Cleaning, Research. Use EXACTLY these names.\n"
      "- blueprint: Place a building. params: {\"def_name\": \"Wall\", \"x\": int, "
      "\"z\": int, \"stuff_def\": \"WoodLog\", \"rotation\": 0}.\n"
@@ -75,13 +75,19 @@ index eea9783..0686fbc 100644
 +    "picks berries and ripe crops), Mine (rock and ore, never wood), Deconstruct, Hunt, or Remove-all (takes those marks away).\n"
 +    "- attack: Send a colonist to fight one enemy now. params: {\"target\": int, \"weapon\": int}, with the numbers "
 +    "DANGER NOW gives; weapon is optional, a melee one to pick up on the way. target_colonist_id = the fighter.\n"
-+    "- equip: Have a colonist take a weapon. params: {\"weapon\": int}. target_colonist_id required.\n"
++    "- equip: Have a colonist take a weapon or put armor on. params: {\"weapon\": \"Gun_Revolver\"}, a name or a number of "
++    "those that lie around. target_colonist_id required.\n"
      "- draft: Draft/undraft colonist. params: {\"is_drafted\": true/false}. "
      "target_colonist_id required.\n"
      "- move: Move colonist. params: {\"x\": int, \"z\": int}. "
-@@ -71,8 +90,8 @@ _SHARED_SYSTEM_PREFIX = (
-     "- job_assign: Assign job directly. params: {\"job_def\": \"Sow\"}. "
      "target_colonist_id required.\n"
+     "- research_target: Set research. params: {\"project\": \"Electricity\"}.\n"
+     "- research_stop: Stop current research. No params.\n"
+-    "- job_assign: Assign job directly. params: {\"job_def\": \"Sow\"}. "
+-    "target_colonist_id required.\n"
++    "- job_assign: Assign one job directly. params: {\"job_def\": \"Goto\", \"x\": int, \"z\": int} or with "
++    "\"target_thing_id\": int. target_colonist_id required. Not for sowing, building, cutting or hauling: the game refuses "
++    "those, colonists do them by themselves according to their work.\n"
      "- time_assignment: Set schedule. params: {\"hours\": [18,19,20], "
 -    "\"assignment\": \"Joy\"}. target_colonist_id required.\n"
 -    "- bed_rest: Assign bed rest. target_colonist_id required.\n"
@@ -90,7 +96,7 @@ index eea9783..0686fbc 100644
      "- tend: Have a living doctor tend a living patient. "
      "params: {\"doctor_pawn_id\": int}. target_colonist_id = patient. "
      "Both must be distinct living colonists.\n"
-@@ -81,11 +100,9 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -81,11 +102,9 @@ _SHARED_SYSTEM_PREFIX = (
      "- no_action: Do nothing (use when colonists are already productive).\n\n"
      "RULES:\n"
      "- MAP SUMMARY: The game state includes MAP_SUMMARY with verified terrain "
@@ -105,7 +111,7 @@ index eea9783..0686fbc 100644
      "- target_colonist_id MUST be a valid colonist_id from the state.\n"
      "- CRITICAL: Propose work_priority actions for EVERY colonist, not just one. "
      "Each colonist needs their own work_priority action with their colonist_id. "
-@@ -100,6 +117,31 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -100,6 +119,31 @@ _SHARED_SYSTEM_PREFIX = (
      "- Respond ONLY with valid JSON.\n\n"
  )
  
@@ -137,7 +143,7 @@ index eea9783..0686fbc 100644
  # Trailing reminder appended to every user prompt. Frontier models served
  # through chat harnesses (Claude Code persona via claude -p) drift into
  # markdown reports when the schema demand sits ~8KB back in the system
-@@ -112,34 +154,46 @@ _RESPONSE_FORMAT_REMINDER = (
+@@ -112,34 +156,46 @@ _RESPONSE_FORMAT_REMINDER = (
  # Tick-specific bootstrap playbook injected when day < 3.
  # Uses MAP_SUMMARY coordinates — agents must copy them exactly.
  _BOOTSTRAP_PLAYBOOK = (
@@ -192,7 +198,7 @@ index eea9783..0686fbc 100644
  class RimWorldRoleAgent(LLMAgent):
      """Base class for RLE role agents.
  
-@@ -173,7 +227,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -173,7 +229,8 @@ class RimWorldRoleAgent(LLMAgent):
              velocity=velocity,
              agent_type=self.ROLE_NAME,
              temperature_range=temperature_range or self.TEMPERATURE_RANGE,
@@ -202,7 +208,7 @@ index eea9783..0686fbc 100644
              token_budget=token_budget,
          )
          self._last_action_plan: ActionPlan | None = None
-@@ -412,7 +467,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -412,7 +469,8 @@ class RimWorldRoleAgent(LLMAgent):
      @staticmethod
      def _build_map_summary(state: GameState) -> str | None:
          """Compact map summary shared by every agent (core builder, see rle.harness.brief)."""
@@ -212,7 +218,7 @@ index eea9783..0686fbc 100644
  
      def build_task(
          self,
-@@ -492,6 +548,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -492,6 +550,9 @@ class RimWorldRoleAgent(LLMAgent):
          early_game = _BOOTSTRAP_PLAYBOOK if day < 3 else ""
  
          system_prompt = _SHARED_SYSTEM_PREFIX + early_game + phase_block + role_block
@@ -222,7 +228,7 @@ index eea9783..0686fbc 100644
  
          parts = []
          # Disable thinking for local models (e.g. Qwen3.5 thinking mode)
-@@ -510,6 +569,7 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -510,6 +571,7 @@ class RimWorldRoleAgent(LLMAgent):
          allowed = ", ".join(sorted(self.ALLOWED_ACTIONS))
          user_prompt = (
              "\n".join(parts)
@@ -230,7 +236,7 @@ index eea9783..0686fbc 100644
              + _RESPONSE_FORMAT_REMINDER
              + f" Valid action_type values for this role: {allowed}."
          )
-@@ -550,6 +610,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -550,6 +612,9 @@ class RimWorldRoleAgent(LLMAgent):
                  f'"actions" must be a list, got {type(data["actions"]).__name__}',
              )
  
@@ -443,7 +449,7 @@ index ff51497..4fbf648 100644
          kwargs["base_url"] = base_url
      return cls(**kwargs)  # type: ignore[arg-type]  # subclasses accept kwargs
 diff --git a/src/rle/orchestration/action_executor.py b/src/rle/orchestration/action_executor.py
-index 2649a3f..a54e006 100644
+index 2649a3f..159431f 100644
 --- a/src/rle/orchestration/action_executor.py
 +++ b/src/rle/orchestration/action_executor.py
 @@ -2,6 +2,7 @@
@@ -610,22 +616,7 @@ index 2649a3f..a54e006 100644
  
      async def _h_toggle_power(self, cid: str, params: dict[str, Any]) -> None:
          building_id = params.get("building_id")
-@@ -381,11 +393,12 @@ class ActionExecutor:
-         await self._client.stop_research()
- 
-     async def _h_equip(self, cid: str, params: dict[str, Any]) -> None:
--        thing_id = params.get("thing_id")
-+        thing_id = params.get("thing_id") or params.get("weapon")  # local change: the name the prompt uses
-         if thing_id is None:
-             logger.info("Skipping equip: no thing_id")
-             return
--        await self._client.equip_item(cid, int(thing_id))
-+        # local change: the mod's own equip call wants a map id that RLE does not send
-+        await self._client.set_colonist_job(cid, job="Equip", target_thing_id=int(thing_id))
- 
-     async def _h_repair_rect(self, cid: str, params: dict[str, Any]) -> None:
-         x1 = int(params.get("x1", params.get("x", 0)))
-@@ -407,6 +420,42 @@ class ActionExecutor:
+@@ -407,6 +419,42 @@ class ActionExecutor:
              x1=x1, z1=z1, x2=x2, z2=z2,
          )
  
@@ -668,7 +659,7 @@ index 2649a3f..a54e006 100644
  
  # String-keyed handler map (matches WRITE_CATALOG keys).
  _SPECIALIZED_HANDLERS: dict[str, Any] = {
-@@ -418,6 +467,7 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -418,13 +466,19 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "bed_rest": ActionExecutor._h_bed_rest,
      "tend": ActionExecutor._h_tend,
      "blueprint": ActionExecutor._h_blueprint,
@@ -676,8 +667,11 @@ index 2649a3f..a54e006 100644
      "growing_zone": ActionExecutor._h_growing_zone,
      "stockpile_zone": ActionExecutor._h_stockpile_zone,
      "designate_area": ActionExecutor._h_designate_area,
-@@ -427,4 +477,9 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
-     "equip": ActionExecutor._h_equip,
+     "toggle_power": ActionExecutor._h_toggle_power,
+     "research_target": ActionExecutor._h_research_target,
+     "research_stop": ActionExecutor._h_research_stop,
+-    "equip": ActionExecutor._h_equip,
++    "equip": _by_harness("equip"),
      "repair_rect": ActionExecutor._h_repair_rect,
      "destroy_rect": ActionExecutor._h_destroy_rect,
 +    "give": ActionExecutor._h_give,
