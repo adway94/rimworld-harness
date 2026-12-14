@@ -24,7 +24,7 @@ index 95ecc80..457eb72 100644
              f"\nReconciling billed cost for {len(generation_ids)} generations "
              "against OpenRouter...",
 diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
-index eea9783..8be3306 100644
+index eea9783..00eb87e 100644
 --- a/src/rle/harness/felix/agents/base_role.py
 +++ b/src/rle/harness/felix/agents/base_role.py
 @@ -5,6 +5,8 @@ from __future__ import annotations
@@ -76,15 +76,17 @@ index eea9783..8be3306 100644
      "- draft: Draft/undraft colonist. params: {\"is_drafted\": true/false}. "
      "target_colonist_id required.\n"
      "- move: Move colonist. params: {\"x\": int, \"z\": int}. "
-@@ -71,7 +87,7 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -71,8 +87,8 @@ _SHARED_SYSTEM_PREFIX = (
      "- job_assign: Assign job directly. params: {\"job_def\": \"Sow\"}. "
      "target_colonist_id required.\n"
      "- time_assignment: Set schedule. params: {\"hours\": [18,19,20], "
 -    "\"assignment\": \"Joy\"}. target_colonist_id required.\n"
+-    "- bed_rest: Assign bed rest. target_colonist_id required.\n"
 +    "\"assignment\": \"Joy\"}. assignment is Anything, Work, Joy, Sleep or Meditate. target_colonist_id required.\n"
-     "- bed_rest: Assign bed rest. target_colonist_id required.\n"
++    "- bed_rest: Send to bed someone who is hurt or sick. target_colonist_id required. {\"bed_rest\": false} gets them up. Healthy colonists sleep and wake by themselves.\n"
      "- tend: Have a living doctor tend a living patient. "
      "params: {\"doctor_pawn_id\": int}. target_colonist_id = patient. "
+     "Both must be distinct living colonists.\n"
 @@ -81,11 +97,9 @@ _SHARED_SYSTEM_PREFIX = (
      "- no_action: Do nothing (use when colonists are already productive).\n\n"
      "RULES:\n"
@@ -421,7 +423,7 @@ index ff51497..4fbf648 100644
          kwargs["base_url"] = base_url
      return cls(**kwargs)  # type: ignore[arg-type]  # subclasses accept kwargs
 diff --git a/src/rle/orchestration/action_executor.py b/src/rle/orchestration/action_executor.py
-index 2649a3f..ee554e9 100644
+index 2649a3f..fd0dd26 100644
 --- a/src/rle/orchestration/action_executor.py
 +++ b/src/rle/orchestration/action_executor.py
 @@ -2,6 +2,7 @@
@@ -477,7 +479,21 @@ index 2649a3f..ee554e9 100644
  
      async def _h_draft(self, cid: str, params: dict[str, Any]) -> None:
          is_drafted = params.get("is_drafted", True)
-@@ -241,6 +258,8 @@ class ActionExecutor:
+@@ -231,6 +248,13 @@ class ActionExecutor:
+             await self._client.set_time_assignment(cid, hour, assignment)
+ 
+     async def _h_bed_rest(self, cid: str, params: dict[str, Any]) -> None:
++        # Local change: agents also ask to end a rest, and that sent the colonist to bed.
++        if any(params.get(k) is False for k in ("bed_rest", "rest", "enabled")) or params.get("cancel") is True:
++            people = self._tick_state.colonists if self._tick_state else []
++            if any(c.colonist_id == cid and c.current_job == "LayDown" and not c.is_drafted for c in people):
++                await self._client.draft_colonist(cid, True)  # what a player does to get someone up
++                await self._client.draft_colonist(cid, False)
++            return
+         await self._client.assign_bed_rest(cid, bed_building_id=params.get("bed_building_id"))
+ 
+     async def _h_tend(self, cid: str, params: dict[str, Any]) -> None:
+@@ -241,6 +265,8 @@ class ActionExecutor:
          if "x" not in params or "z" not in params:
              logger.info("Skipping blueprint: no x, z coordinates")
              return
@@ -486,7 +502,7 @@ index 2649a3f..ee554e9 100644
          await self._client.place_building(
              def_name=params.get("def_name", "Wall"),
              x=int(params["x"]),
-@@ -250,34 +269,23 @@ class ActionExecutor:
+@@ -250,34 +276,23 @@ class ActionExecutor:
              map_id=int(params.get("map_id", 0)),
          )
  
@@ -533,7 +549,7 @@ index 2649a3f..ee554e9 100644
  
      async def _growing_zone_covered_on_map(
          self, map_id: int, x1: int, z1: int, x2: int, z2: int,
-@@ -313,13 +321,7 @@ class ActionExecutor:
+@@ -313,13 +328,7 @@ class ActionExecutor:
          z1 = int(params.get("z1", params.get("z", 0)))
          x2 = int(params.get("x2", x1 + 5))
          z2 = int(params.get("z2", z1 + 5))
@@ -548,7 +564,7 @@ index 2649a3f..ee554e9 100644
          await self._client.create_stockpile_zone(
              map_id=int(params.get("map_id", 0)),
              x1=x1,
-@@ -331,7 +333,6 @@ class ActionExecutor:
+@@ -331,7 +340,6 @@ class ActionExecutor:
              allowed_item_defs=params.get("allowed_item_defs"),
              allowed_item_categories=params.get("allowed_item_categories"),
          )
@@ -556,7 +572,7 @@ index 2649a3f..ee554e9 100644
  
      async def _h_designate_area(self, cid: str, params: dict[str, Any]) -> None:
          x1 = params.get("x1", params.get("x", 0))
-@@ -407,6 +408,42 @@ class ActionExecutor:
+@@ -407,6 +415,42 @@ class ActionExecutor:
              x1=x1, z1=z1, x2=x2, z2=z2,
          )
  
@@ -599,7 +615,7 @@ index 2649a3f..ee554e9 100644
  
  # String-keyed handler map (matches WRITE_CATALOG keys).
  _SPECIALIZED_HANDLERS: dict[str, Any] = {
-@@ -418,6 +455,7 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -418,6 +462,7 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "bed_rest": ActionExecutor._h_bed_rest,
      "tend": ActionExecutor._h_tend,
      "blueprint": ActionExecutor._h_blueprint,
@@ -607,7 +623,7 @@ index 2649a3f..ee554e9 100644
      "growing_zone": ActionExecutor._h_growing_zone,
      "stockpile_zone": ActionExecutor._h_stockpile_zone,
      "designate_area": ActionExecutor._h_designate_area,
-@@ -427,4 +465,8 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -427,4 +472,8 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "equip": ActionExecutor._h_equip,
      "repair_rect": ActionExecutor._h_repair_rect,
      "destroy_rect": ActionExecutor._h_destroy_rect,

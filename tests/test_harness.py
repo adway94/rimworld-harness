@@ -967,3 +967,26 @@ def test_manual_priorities_are_on_without_touching_the_save(sandbox: Path, text:
         assert (name != "Mine") == bool(expected)
         assert (games.SAVES / f"{name}.rws").read_bytes().decode() == (expected or text)
     assert [(p.name, p.read_bytes().decode()) for p in games.SAVES.iterdir()] == [("Mine.rws", text)]
+
+
+@pytest.mark.parametrize(("job", "params", "sent"), [
+    ("LayDown", {}, ["rest"]),
+    ("LayDown", {"bed_rest": False}, [True, False]),
+    ("Sow", {"bed_rest": False}, []),  # up already: do not interrupt the work
+])
+def test_ending_a_rest_gets_them_up(job: str, params: dict, sent: list) -> None:
+    from rle.orchestration.action_executor import ActionExecutor
+
+    said: list = []
+
+    class Client:
+        async def assign_bed_rest(self, cid: str, bed_building_id: int | None = None) -> None:
+            said.append("rest")
+
+        async def draft_colonist(self, cid: str, on: bool) -> None:
+            said.append(on)
+
+    executor = ActionExecutor(Client())  # type: ignore[arg-type]
+    executor._tick_state = SimpleNamespace(colonists=[SimpleNamespace(colonist_id="7", current_job=job, is_drafted=False)])
+    asyncio.run(executor._h_bed_rest("7", params))
+    assert said == sent

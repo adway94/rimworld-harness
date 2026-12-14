@@ -50,7 +50,7 @@ turn finishes nothing.
 - Cover what your tasks need. Trees need PlantCutting, walls and floors Construction, carrying Hauling, meals Cooking, \
 crops Growing, ore Mining.
 - Give each job to who does it best and can do it, and few 1s each. Keep someone on Cooking and on Doctor.
-- bed_rest (medical_officer) stops all the work of that colonist: it is for the bleeding, the sick and the badly hurt. Old age conditions such as Alzheimer's or a bad back do not heal in bed.
+- bed_rest (medical_officer) stops all the work of that colonist: it is for the bleeding, the sick and the badly hurt. Old age conditions such as Alzheimer's or a bad back do not heal in bed. The job LayDown at night is plain sleep: leave it.
 - <WorkType> is one of WORK_TYPES.
 
 steps: the plan for the player's goal; [] when there is no goal.
