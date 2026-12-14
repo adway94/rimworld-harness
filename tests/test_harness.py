@@ -874,3 +874,24 @@ def test_plans_from_before_are_found_once(monkeypatch: pytest.MonkeyPatch) -> No
     world.plans[55, 50] = "Wall"
     layout._look((60, 60))
     assert (55, 50) not in layout._plans  # it would cost seconds every turn
+
+
+def test_the_urgent_order_wins_a_conflict() -> None:
+    """Models write 10 for an emergency and RLE read it as the least important."""
+    from rle.agents.actions import Action, ActionPlan
+    from rle.harness.felix.agents.base_role import _ACTION_PLAN_SCHEMA_EXAMPLE
+    from rle.orchestration.action_resolver import ActionResolver
+
+    def plan(role: str, *orders: tuple[int, str, dict]) -> ActionPlan:
+        return ActionPlan(role=role, tick=0, actions=[
+            Action(action_type=kind, target_colonist_id="1" if kind == "work_priority" else None, parameters=p, priority=n)
+            for n, kind, p in orders])
+
+    plans = [plan("construction_planner", (10, "work_priority", {"Construction": 1}), (9, "blueprint", {"def_name": "Door", "x": 1, "z": 1})),
+             plan("resource_manager", (2, "work_priority", {"Construction": 4, "Growing": 1}), (3, "blueprint", {"def_name": "Wall", "x": 5, "z": 5}))]
+    calm = SimpleNamespace(threats=[], colonists=[], colony=SimpleNamespace(tick=0))
+    merged, _ = ActionResolver().resolve(plans, calm)  # type: ignore[arg-type]
+    work = next(a for a in merged.actions if a.action_type == "work_priority")
+    assert work.parameters == {"Construction": 1, "Growing": 1}
+    assert [a.parameters["def_name"] for a in merged.actions if a.action_type == "blueprint"] == ["Door", "Wall"]
+    assert "10 = most urgent" in _ACTION_PLAN_SCHEMA_EXAMPLE

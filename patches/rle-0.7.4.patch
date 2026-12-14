@@ -24,7 +24,7 @@ index 95ecc80..457eb72 100644
              f"\nReconciling billed cost for {len(generation_ids)} generations "
              "against OpenRouter...",
 diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
-index eea9783..482a861 100644
+index eea9783..c3b2d58 100644
 --- a/src/rle/harness/felix/agents/base_role.py
 +++ b/src/rle/harness/felix/agents/base_role.py
 @@ -5,6 +5,8 @@ from __future__ import annotations
@@ -36,6 +36,15 @@ index eea9783..482a861 100644
  import time
  from abc import abstractmethod
  from typing import Any, ClassVar, Tuple
+@@ -30,7 +32,7 @@ logger = logging.getLogger(__name__)
+ # parse-error correction message.
+ _ACTION_PLAN_SCHEMA_EXAMPLE = (
+     '{"actions": [{"action_type": "<endpoint>", "target_colonist_id": "<id or null>", '
+-    '"parameters": {}, "priority": <1-10>, "reason": "<why>"}], '
++    '"parameters": {}, "priority": <1-10, 10 = most urgent>, "reason": "<why>"}], '
+     '"summary": "<brief>", "confidence": <0.0-1.0>}'
+ )
+ 
 @@ -55,13 +57,27 @@ _SHARED_SYSTEM_PREFIX = (
      "Hauling, Cleaning, Research. Use EXACTLY these names.\n"
      "- blueprint: Place a building. params: {\"def_name\": \"Wall\", \"x\": int, "
@@ -555,9 +564,27 @@ index 2649a3f..ee554e9 100644
 +    "floor": _by_harness("floor"),
  }
 diff --git a/src/rle/orchestration/action_resolver.py b/src/rle/orchestration/action_resolver.py
-index 875449c..6875e87 100644
+index 875449c..46e3281 100644
 --- a/src/rle/orchestration/action_resolver.py
 +++ b/src/rle/orchestration/action_resolver.py
+@@ -7,7 +7,7 @@ after ``resolve_endpoint`` so complementary types on the same pawn coexist
+ (``work_priority`` and ``time_assignment`` are not the same write). Within a
+ group the winner is deterministic:
+ 
+-1. lower ``Action.priority`` number
++1. higher ``Action.priority`` number (local change: models write 10 for what is urgent)
+ 2. role-priority table (crisis promotion for defense / medical)
+ 3. higher plan confidence
+ 4. last-writer (later plan, then later action in that plan)
+@@ -86,7 +86,7 @@ class ResolverStats:
+ 
+ def _winner_key(ta: _TaggedAction) -> tuple[int, int, float, int]:
+     """Sort key for ``min``: lower wins. Last-writer is ``-seq``."""
+-    return (ta.action.priority, ta.role_priority, -ta.plan_confidence, -ta.seq)
++    return (-ta.action.priority, ta.role_priority, -ta.plan_confidence, -ta.seq)
+ 
+ 
+ def _work_priorities(params: dict[str, Any]) -> dict[str, int]:
 @@ -118,6 +118,27 @@ def _merge_work_priority(candidates: list[_TaggedAction]) -> Action:
      )
  
@@ -609,7 +636,7 @@ index 875449c..6875e87 100644
 -            resolved.append(winner.action)
 +            winners.append(min(candidates, key=_winner_key))
 +        # Most important first; the rest of the placed writes wait for another turn.
-+        winners.sort(key=lambda ta: (ta.action.priority, ta.role_priority, ta.seq))
++        winners.sort(key=lambda ta: (-ta.action.priority, ta.role_priority, ta.seq))
 +        resolved: list[Action] = []
 +        placed = 0
 +        for ta in winners:

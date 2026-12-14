@@ -79,6 +79,8 @@ No test may touch `data/`, the real saves, the real game or a real model: patch 
   door under it. `layout.py` checks what the game's own build menu would. The mod does not list pending plans either:
   `layout.json` remembers ours, and `things-at` confirms them cell by cell.
 - `map/destroy/rect` erases everything on a cell, people included. Only `layout._cancel` uses it, after looking.
+- RLE took priority 1 as the most urgent and never told the model, which wrote 10 on emergencies: in every conflict the
+  least important order won. Now 10 is the most urgent, and the prompt says so.
 - `give` creates the item in the receiver's hands; the stock does not go down. The mod has no real delivery.
 - Reasoning models spend tokens thinking: too low a `max_tokens` gives empty answers.
 - If the computer sleeps, the model connection dies. The turn is retried with the game paused, never
