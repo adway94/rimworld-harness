@@ -1,7 +1,7 @@
-diff --git a/scripts/run_scenario.py b/scripts/run_scenario.py
+diff --git a/scripts/run_scenario.py.orig b/scripts/run_scenario.py.orig
 index 95ecc80..3f2a70b 100644
---- a/scripts/run_scenario.py
-+++ b/scripts/run_scenario.py
+--- a/scripts/run_scenario.py.orig
++++ b/scripts/run_scenario.py.orig
 @@ -46,7 +46,9 @@ _UNTIL_DEATH_SAFETY_CAP = 5000
  
  
@@ -13,10 +13,10 @@ index 95ecc80..3f2a70b 100644
      for path in sorted(DEFINITIONS_DIR.glob("*.yaml")):
          if path.stem.startswith(query) or query in path.stem:
              return path
-diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
-index eea9783..d494e81 100644
---- a/src/rle/harness/felix/agents/base_role.py
-+++ b/src/rle/harness/felix/agents/base_role.py
+diff --git a/src/rle/harness/felix/agents/base_role.py.orig b/src/rle/harness/felix/agents/base_role.py.orig
+index eea9783..b5dc073 100644
+--- a/src/rle/harness/felix/agents/base_role.py.orig
++++ b/src/rle/harness/felix/agents/base_role.py.orig
 @@ -5,6 +5,8 @@ from __future__ import annotations
  import asyncio
  import json
@@ -26,17 +26,19 @@ index eea9783..d494e81 100644
  import time
  from abc import abstractmethod
  from typing import Any, ClassVar, Tuple
-@@ -55,6 +57,9 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -55,6 +57,11 @@ _SHARED_SYSTEM_PREFIX = (
      "Hauling, Cleaning, Research. Use EXACTLY these names.\n"
      "- blueprint: Place a building. params: {\"def_name\": \"Wall\", \"x\": int, "
      "\"z\": int, \"stuff_def\": \"WoodLog\", \"rotation\": 0}.\n"
 +    "- room: Build a whole closed room (walls + one door) at once. params: {\"x1\": int, "
 +    "\"z1\": int, \"x2\": int, \"z2\": int, \"stuff_def\": \"WoodLog\", \"door_x\": int, "
 +    "\"door_z\": int}. Outer corners, 4-15 cells per side; the door goes on an edge, not a corner.\n"
++    "- give: Hand items to the pawn a quest names, colonist, visitor or animal. params: "
++    "{\"target\": \"pawn name as the quest writes it\", \"def_name\": \"MedicineIndustrial\", \"count\": 2}.\n"
      "- growing_zone: Create growing zone. params: {\"plant_def\": \"Plant_Potato\", "
      "\"x1\": int, \"z1\": int, \"x2\": int, \"z2\": int}. "
      "If a growing zone already covers the cells, do not recreate it.\n"
-@@ -121,13 +126,11 @@ _BOOTSTRAP_PLAYBOOK = (
+@@ -121,13 +128,11 @@ _BOOTSTRAP_PLAYBOOK = (
      "plant_def=Plant_Rice (fastest food). Create this zone ONCE — if a "
      "growing zone already exists, do NOT create another.\n\n"
      "TICK 2 (SHELTER — most critical):\n"
@@ -52,7 +54,7 @@ index eea9783..d494e81 100644
      "- research_target: set to Electricity or Smithing\n\n"
      "TICK 4+ (EXPAND):\n"
      "- designate_area Mine: target ore from MAP_SUMMARY\n"
-@@ -140,6 +143,18 @@ _BOOTSTRAP_PLAYBOOK = (
+@@ -140,6 +145,18 @@ _BOOTSTRAP_PLAYBOOK = (
  )
  
  
@@ -71,7 +73,7 @@ index eea9783..d494e81 100644
  class RimWorldRoleAgent(LLMAgent):
      """Base class for RLE role agents.
  
-@@ -173,7 +188,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -173,7 +190,8 @@ class RimWorldRoleAgent(LLMAgent):
              velocity=velocity,
              agent_type=self.ROLE_NAME,
              temperature_range=temperature_range or self.TEMPERATURE_RANGE,
@@ -81,7 +83,7 @@ index eea9783..d494e81 100644
              token_budget=token_budget,
          )
          self._last_action_plan: ActionPlan | None = None
-@@ -510,6 +526,7 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -510,6 +528,7 @@ class RimWorldRoleAgent(LLMAgent):
          allowed = ", ".join(sorted(self.ALLOWED_ACTIONS))
          user_prompt = (
              "\n".join(parts)
@@ -89,7 +91,7 @@ index eea9783..d494e81 100644
              + _RESPONSE_FORMAT_REMINDER
              + f" Valid action_type values for this role: {allowed}."
          )
-@@ -550,6 +567,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -550,6 +569,9 @@ class RimWorldRoleAgent(LLMAgent):
                  f'"actions" must be a list, got {type(data["actions"]).__name__}',
              )
  
@@ -99,10 +101,10 @@ index eea9783..d494e81 100644
          actions: list[Action] = []
          for raw_action in data["actions"]:
              action_type = raw_action.get("action_type", "")
-diff --git a/src/rle/harness/felix/agents/construction_planner.py b/src/rle/harness/felix/agents/construction_planner.py
+diff --git a/src/rle/harness/felix/agents/construction_planner.py.orig b/src/rle/harness/felix/agents/construction_planner.py.orig
 index cba891b..9cb094c 100644
---- a/src/rle/harness/felix/agents/construction_planner.py
-+++ b/src/rle/harness/felix/agents/construction_planner.py
+--- a/src/rle/harness/felix/agents/construction_planner.py.orig
++++ b/src/rle/harness/felix/agents/construction_planner.py.orig
 @@ -14,6 +14,7 @@ class ConstructionPlanner(RimWorldRoleAgent):
      ROLE_NAME: ClassVar[str] = "construction_planner"
      ALLOWED_ACTIONS: ClassVar[set[str]] = {
@@ -132,10 +134,10 @@ index cba891b..9cb094c 100644
              "Check colonist Construction skill — assign best builder via "
              "work_priority Construction=1."
          )
-diff --git a/src/rle/harness/felix/harness.py b/src/rle/harness/felix/harness.py
+diff --git a/src/rle/harness/felix/harness.py.orig b/src/rle/harness/felix/harness.py.orig
 index 8b494f1..2997f50 100644
---- a/src/rle/harness/felix/harness.py
-+++ b/src/rle/harness/felix/harness.py
+--- a/src/rle/harness/felix/harness.py.orig
++++ b/src/rle/harness/felix/harness.py.orig
 @@ -10,7 +10,9 @@ feedback, helix visualisation, generation-id / token accounting.
  from __future__ import annotations
  
@@ -253,10 +255,10 @@ index 8b494f1..2997f50 100644
  
      async def _deliberate_sequential(
          self, state: GameState, macro_time: float, tick: int,
-diff --git a/src/rle/harness/felix/provider_factory.py b/src/rle/harness/felix/provider_factory.py
+diff --git a/src/rle/harness/felix/provider_factory.py.orig b/src/rle/harness/felix/provider_factory.py.orig
 index ff51497..4fbf648 100644
---- a/src/rle/harness/felix/provider_factory.py
-+++ b/src/rle/harness/felix/provider_factory.py
+--- a/src/rle/harness/felix/provider_factory.py.orig
++++ b/src/rle/harness/felix/provider_factory.py.orig
 @@ -2,6 +2,9 @@
  
  from __future__ import annotations
@@ -279,10 +281,10 @@ index ff51497..4fbf648 100644
      if base_url:
          kwargs["base_url"] = base_url
      return cls(**kwargs)  # type: ignore[arg-type]  # subclasses accept kwargs
-diff --git a/src/rle/orchestration/action_executor.py b/src/rle/orchestration/action_executor.py
-index 2649a3f..836d30f 100644
---- a/src/rle/orchestration/action_executor.py
-+++ b/src/rle/orchestration/action_executor.py
+diff --git a/src/rle/orchestration/action_executor.py.orig b/src/rle/orchestration/action_executor.py.orig
+index 2649a3f..0951b7d 100644
+--- a/src/rle/orchestration/action_executor.py.orig
++++ b/src/rle/orchestration/action_executor.py.orig
 @@ -250,6 +250,45 @@ class ActionExecutor:
              map_id=int(params.get("map_id", 0)),
          )
@@ -329,7 +331,39 @@ index 2649a3f..836d30f 100644
      async def _h_growing_zone(self, cid: str, params: dict[str, Any]) -> None:
          x1 = int(params.get("x1", params.get("x", 0)))
          z1 = int(params.get("z1", params.get("z", 0)))
-@@ -418,6 +457,7 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -407,6 +446,31 @@ class ActionExecutor:
+             x1=x1, z1=z1, x2=x2, z2=z2,
+         )
+ 
++    async def _h_give(self, cid: str, params: dict[str, Any]) -> None:
++        """Hand items to the pawn a quest names, by id or by name (RimWorld local change)."""
++        pawn_id = str(params.get("target_pawn_id") or cid or "").strip()
++        name = str(params.get("target") or "").strip()
++        if not pawn_id and name:
++            pawn_id = await self._pawn_id_named(name)
++        if not pawn_id:
++            raise ValueError(f"give: no pawn on the map named {name!r}")
++        await self._client.call("POST", "/pawn/edit/inventory", json={
++            "pawn_id": int(pawn_id),
++            "add_items": [{"def_name": str(params.get("def_name") or ""),
++                           "count": int(params.get("count") or 1)}],
++        })
++
++    async def _pawn_id_named(self, name: str) -> str:
++        """The id of the pawn called name, colonist, visitor or animal."""
++        try:
++            pawns = await self._client._get("/map/pawns?map_id=0")
++        except (RimAPIResponseError, RimAPIConnectionError, TypeError, AttributeError):
++            return ""
++        for p in pawns if isinstance(pawns, list) else []:
++            if str(p.get("name") or "").lower() == name.lower():
++                return str(p.get("id") or "")
++        return ""
++
+ 
+ # String-keyed handler map (matches WRITE_CATALOG keys).
+ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -418,6 +482,7 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "bed_rest": ActionExecutor._h_bed_rest,
      "tend": ActionExecutor._h_tend,
      "blueprint": ActionExecutor._h_blueprint,
@@ -337,10 +371,16 @@ index 2649a3f..836d30f 100644
      "growing_zone": ActionExecutor._h_growing_zone,
      "stockpile_zone": ActionExecutor._h_stockpile_zone,
      "designate_area": ActionExecutor._h_designate_area,
-diff --git a/src/rle/orchestration/action_resolver.py b/src/rle/orchestration/action_resolver.py
+@@ -427,4 +492,5 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+     "equip": ActionExecutor._h_equip,
+     "repair_rect": ActionExecutor._h_repair_rect,
+     "destroy_rect": ActionExecutor._h_destroy_rect,
++    "give": ActionExecutor._h_give,
+ }
+diff --git a/src/rle/orchestration/action_resolver.py.orig b/src/rle/orchestration/action_resolver.py.orig
 index 875449c..6016aa7 100644
---- a/src/rle/orchestration/action_resolver.py
-+++ b/src/rle/orchestration/action_resolver.py
+--- a/src/rle/orchestration/action_resolver.py.orig
++++ b/src/rle/orchestration/action_resolver.py.orig
 @@ -118,6 +118,25 @@ def _merge_work_priority(candidates: list[_TaggedAction]) -> Action:
      )
  
@@ -401,10 +441,10 @@ index 875449c..6016aa7 100644
 +                    continue
 +            resolved.append(ta.action)
          return resolved, detected, resolved_count
-diff --git a/src/rle/orchestration/game_loop.py b/src/rle/orchestration/game_loop.py
+diff --git a/src/rle/orchestration/game_loop.py.orig b/src/rle/orchestration/game_loop.py.orig
 index 560b3a0..7093ac8 100644
---- a/src/rle/orchestration/game_loop.py
-+++ b/src/rle/orchestration/game_loop.py
+--- a/src/rle/orchestration/game_loop.py.orig
++++ b/src/rle/orchestration/game_loop.py.orig
 @@ -13,6 +13,8 @@ import asyncio
  import contextlib
  import json

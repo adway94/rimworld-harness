@@ -30,7 +30,7 @@ FOLDER = DATA / "agents"
 ACTIONS = {
     "work_priority", "blueprint", "room", "growing_zone", "stockpile_zone", "designate_area", "draft", "move",
     "research_target", "research_stop", "job_assign", "time_assignment", "bed_rest", "tend", "toggle_power",
-    "no_action",
+    "give", "no_action",
 }
 SEES = ("colonists", "resources", "research", "threats", "weather", "power", "factions", "alerts", "structures",
         "zones", "rooms", "ores")
@@ -55,6 +55,8 @@ class Agent:
     enabled: bool = True
     instructions: str = ""
     edited: bool = False  # comes from a file
+    display: str = ""  # title on the screen when it is not a built-in
+    color: str = ""
 
     @property
     def builtin(self) -> bool:
@@ -62,7 +64,9 @@ class Agent:
 
     @property
     def title(self) -> str:
-        return BUILTIN[self.name][0] if self.builtin else self.name.replace("_", " ").capitalize()
+        if self.builtin:
+            return BUILTIN[self.name][0]
+        return self.display or self.name.replace("_", " ").capitalize()
 
 
 @cache
@@ -76,6 +80,29 @@ def _classes() -> dict[str, Any]:
 def original(name: str) -> Agent:
     cls = _classes()[name]
     return Agent(name, BUILTIN[name][2], frozenset(cls.ALLOWED_ACTIONS), (), True, cls._get_role_description(None))
+
+
+# Agents that ship with the harness instead of coming from RLE. A file in data/agents with the
+# same name replaces one.
+EXTRA: dict[str, Agent] = {
+    "quest_runner": Agent(
+        name="quest_runner",
+        description="Reads the active quests, judges which are worth it and resolves them.",
+        actions=frozenset({"move", "draft", "give", "job_assign", "no_action"}),
+        sees=("colonists", "threats", "alerts", "resources"),
+        instructions=(
+            "You handle the colony's quests. The ACTIVE QUESTS section of your prompt lists what the game is "
+            "asking right now. Judge each one first: its reward against what it costs the colony (items you "
+            "must give, fighting risk, hours left), and skip the ones that are not worth it, saying why in "
+            "your summary. Resolve the ones that are: give what the quest asks with the give action (target is "
+            "the pawn the quest names), move or draft pawns when the quest needs someone there or fighting, and "
+            "say in your summary what you did with each quest. If the colony lacks what the quest asks, say "
+            "what is missing instead of pretending."
+        ),
+        display="Quests",
+        color="#e8b15c",
+    ),
+}
 
 
 # ---------------------------------------------------------------- files
@@ -125,13 +152,16 @@ def load() -> list[Agent]:
             logger.warning("ignoring %s: %s", f.name, "; ".join(problems))
         else:
             files[a.name] = a
-    return [files.pop(n, None) or original(n) for n in BUILTIN] + list(files.values())
+    return ([files.pop(n, None) or original(n) for n in BUILTIN]
+            + [files.pop(n, None) or a for n, a in EXTRA.items()]
+            + list(files.values()))
 
 
 def look(team: list[Agent]) -> dict[str, tuple[str, str]]:
     """{name: (title, color)} for the screen."""
     own = [a.name for a in team if not a.builtin]
-    return {a.name: (a.title, BUILTIN[a.name][1] if a.builtin else COLORS[own.index(a.name) % len(COLORS)])
+    return {a.name: (a.title, BUILTIN[a.name][1] if a.builtin
+                     else (a.color or COLORS[own.index(a.name) % len(COLORS)]))
             for a in team if a.enabled}
 
 

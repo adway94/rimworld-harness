@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from rimharness import control, engine, goals, knowledge
+from rimharness import control, engine, goals, knowledge, quests
 
 logger = logging.getLogger("rimharness")
 MAX_FACTS = 7000  # characters per agent: about 2K tokens
@@ -45,6 +45,12 @@ def _extend(role: str) -> str:
             "If your role can carry one out, do it THIS turn unless it is already done, and say so in your "
             "summary. If it is impossible, say why:\n" + "\n".join(f"- <<<{o}>>>" for o in orders)
         )
+    if role == "quest_runner" and (asking := quests.active()):
+        p.append("ACTIVE QUESTS (the game is asking these right now):" + "".join(
+            f"\n- {q['name']} [{q['type']}] state {q['state']}"
+            + (f", reward {q['reward']}" if q["reward"] else "")
+            + (f", expires in {q['hours_left']:.0f} h" if isinstance(q["hours_left"], (int, float)) else "")
+            + f"\n  {q['description']}" for q in asking))
     if failed := goals.last_failures():
         p.append("FAILED ORDERS FROM THE LAST TURN (the game refused them; do not repeat the same action on "
                  "the same target: change the approach, or say why it is impossible):\n" + "\n".join(failed))

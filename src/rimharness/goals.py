@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import DATA, agents, control, engine, knowledge
+from rimharness import DATA, agents, control, engine, knowledge, quests
 
 logger = logging.getLogger("rimharness")
 GOAL = DATA / "goal.txt"
@@ -189,6 +189,9 @@ def _prompt(goal: str, facts: dict[str, Any]) -> str:
     known = knowledge.search(goal, 6)
     if known:
         parts.append("GAME FACTS (exact def names):\n" + "\n".join(f"- {k}" for k in known))
+    if asking := quests.active():
+        parts.append("ACTIVE QUESTS (the quest_runner owns them; give a step to it when one needs them):\n"
+                     + "\n".join(f"- {q['name']}: {q['description'][:200]}" for q in asking))
     if _plan["steps"]:
         before = [{**s, "measured": measure(s["check"], facts)[1] or None} for s in _plan["steps"]]
         parts.append(f"PREVIOUS PLAN:\n{json.dumps(before, ensure_ascii=False)}")

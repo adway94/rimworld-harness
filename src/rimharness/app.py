@@ -37,7 +37,7 @@ LOGO = r"""
 ACTIONS = {
     "work_priority": "work priorities", "blueprint": "build", "room": "build room", "growing_zone": "growing zone",
     "stockpile_zone": "stockpile", "designate_area": "designate", "research_target": "research",
-    "time_assignment": "schedule", "bed_rest": "bed rest", "job_assign": "assign job",
+    "time_assignment": "schedule", "bed_rest": "bed rest", "job_assign": "assign job", "give": "give item",
 }
 STEP_MARKS = {"done": ("✔", "green"), "doing": ("▸", "cyan"), "blocked": ("✖", "red"), "todo": ("·", "grey62")}
 SAVE_EVERY = 5  # turns

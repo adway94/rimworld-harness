@@ -16,7 +16,7 @@ import pytest
 from rich.text import Text
 from textual.widgets import Static
 
-from rimharness import agents, control, engine, games, goals, knowledge, prompts
+from rimharness import agents, control, engine, games, goals, knowledge, prompts, quests
 from rimharness.app import HarnessApp, Picker, model_rows
 
 
@@ -288,7 +288,7 @@ def test_agents_create_edit_toggle_and_restore() -> None:
     a, problems = agents.parse(text)
     assert not problems and agents.parse(agents.render(a))[0] == a
     agents.save(a)
-    assert agents.load()[-1].name == "zoo" and len(agents.load()) == 8
+    assert agents.load()[-1].name == "zoo" and len(agents.load()) == 9  # 7 built-ins + quest_runner + zoo
     assert agents.parse(text.replace("work_priority", "fly"))[1]
     medic = agents.load()[6]
     agents.toggle(medic)
@@ -346,6 +346,54 @@ def test_the_side_panel_scrolls() -> None:
             assert side.scroll_offset.y == 50
 
     asyncio.run(go())
+
+
+def test_the_quest_reader_cleans_the_game_markup(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(engine, "game", lambda *a, **k: {"active_quests": [
+        {"id": 0, "quest_def": "Beggars", "name": "Young Vagabonds Desire Aid", "state": "Ongoing",
+         "expiry_hours": -0.0004, "reward": [],
+         "description": "Poor children ask for <color=#D09B61FF>2 medicine</color>.\n\nGive it by right-click."},
+        "not a quest"]})
+    found = quests.active()
+    assert len(found) == 1 and found[0]["type"] == "Beggars"
+    assert found[0]["description"] == "Poor children ask for 2 medicine. Give it by right-click."
+
+    def down(*a: object, **k: object) -> None:
+        raise ValueError("the game is not answering")
+
+    monkeypatch.setattr(engine, "game", down)
+    assert quests.active() == []
+
+
+def test_the_quest_agent_ships_with_the_team_and_sees_the_quests(monkeypatch: pytest.MonkeyPatch) -> None:
+    team = {a.name: a for a in agents.load()}
+    assert {"give", "move", "draft"} <= team["quest_runner"].actions
+    assert agents.look(list(team.values()))["quest_runner"][0] == "Quests"
+    monkeypatch.setattr(quests, "active", lambda: [
+        {"name": "Young Vagabonds Desire Aid", "type": "Beggars", "state": "Ongoing",
+         "hours_left": -0.0004, "reward": [], "description": "Give 2 medicine."}])
+    p = prompts.extend("quest_runner")
+    assert "ACTIVE QUESTS" in p and "Young Vagabonds Desire Aid" in p
+    assert "ACTIVE QUESTS" not in prompts.extend("medical_officer")
+
+
+def test_give_hands_items_to_the_pawn_the_quest_names() -> None:
+    from rle.orchestration.action_executor import ActionExecutor
+    calls: list[tuple] = []
+
+    class FakeClient:
+        async def call(self, method: str, path: str, json: dict | None = None) -> None:
+            calls.append((method, path, json))
+
+        async def _get(self, path: str) -> list[dict]:
+            return [{"id": 41622, "name": "Wakark"}]
+
+    ex = ActionExecutor(FakeClient())
+    asyncio.run(ActionExecutor._h_give(ex, "", {"target": "Wakark", "def_name": "MedicineIndustrial", "count": 2}))
+    assert calls == [("POST", "/pawn/edit/inventory",
+                      {"pawn_id": 41622, "add_items": [{"def_name": "MedicineIndustrial", "count": 2}]})]
+    with pytest.raises(ValueError, match="no pawn"):
+        asyncio.run(ActionExecutor._h_give(ex, "", {"target": "Nobody", "def_name": "Medicine", "count": 1}))
 
 
 def test_a_met_goal_is_consumed() -> None:
