@@ -1,0 +1,319 @@
+"""Choosing, creating, loading and saving games.
+
+The AI never writes over a save it did not create: playing one of yours continues on a copy named
+"<save> (AI)". Autosaves you made are copied aside before a run, because the game rotates them while it plays.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import difflib
+import json
+import mmap
+import os
+import re
+import shutil
+import threading
+import time
+import xml.etree.ElementTree as ET
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+import httpx
+
+from rimharness import DATA, HOME, engine, knowledge
+from rimharness.engine import Problem
+
+LOCAL = Path.home() / "AppData/LocalLow/Ludeon Studios/RimWorld by Ludeon Studios"
+SAVES = LOCAL / "Saves"
+MODS_CONFIG = LOCAL / "Config/ModsConfig.xml"
+BACKUPS = DATA / "save-backups"
+INDEX = DATA / "games.json"
+TEST = "rle_crashlanded_v1"  # RLE's starting colony; chosen as "" in the settings
+TEST_TITLE = "Test colony"
+STEAM = "steam://rungameid/294100"
+MOD, MOD_URL = "redeyedev.rimapi", "https://github.com/IlyaChichkov/RIMAPI"
+STORYTELLERS = {"Cassandra Classic": "Cassandra", "Phoebe Chillax": "Phoebe", "Randy Random": "Randy"}
+DIFFICULTIES = {"Peaceful": "Peaceful", "Community builder": "Easy", "Adventure story": "Medium",
+                "Strive to survive": "Rough", "Blood and dust": "Hard", "Losing is fun": "Extreme"}
+Say = Callable[[str], None]
+
+
+@dataclass(frozen=True)
+class Save:
+    name: str
+    when: dt.datetime
+    version: str
+    ours: bool  # created by the harness
+    missing: tuple[str, ...]  # mods it uses that are not active now
+
+
+@dataclass(frozen=True)
+class Loaded:
+    title: str
+    save_to: str  # where the AI's progress goes; "" = not kept
+    population: int
+    day: int
+
+
+# ---------------------------------------------------------------- save files
+
+def _index() -> dict[str, Any]:
+    try:
+        return {"ours": [], "autosaves": {}, **json.loads(INDEX.read_text(encoding="utf-8"))}
+    except (OSError, ValueError):
+        return {"ours": [], "autosaves": {}}
+
+
+def _file(name: str) -> Path:
+    return SAVES / f"{name}.rws"
+
+
+def _header(p: Path) -> tuple[str, list[str]]:
+    with open(p, encoding="utf-8", errors="replace") as f:
+        head = f.read(60_000)
+    version = re.search(r"<gameVersion>(.*?)</gameVersion>", head)
+    mods = re.search(r"<modIds>(.*?)</modIds>", head, re.S)
+    return (version[1].split(" ")[0] if version else "?"), re.findall(r"<li>(.*?)</li>", mods[1]) if mods else []
+
+
+def active_mods() -> set[str]:
+    try:
+        node = ET.parse(MODS_CONFIG).find("activeMods")
+    except (OSError, ET.ParseError):
+        return set()
+    return {(li.text or "").lower() for li in node} if node is not None else set()
+
+
+def saves() -> list[Save]:
+    """Every save except RLE's own, newest first."""
+    ours, active, out = set(_index()["ours"]), active_mods(), []
+    for p in SAVES.glob("*.rws"):
+        if p.stem == TEST:
+            continue
+        try:
+            version, mods = _header(p)
+            when = dt.datetime.fromtimestamp(p.stat().st_mtime)
+        except OSError:
+            continue
+        missing = tuple(m for m in mods if active and m.lower().removesuffix("_steam") not in active)
+        out.append(Save(p.stem, when, version, p.stem in ours, missing))
+    return sorted(out, key=lambda s: s.when, reverse=True)
+
+
+def check_name(name: str) -> str:
+    """What is wrong with a name for a new game, or ""."""
+    if not name.strip():
+        return "Give the game a name."
+    if re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or name != name.strip(" .") or len(name) > 60:
+        return 'The name can\'t contain < > : " / \\ | ? * nor be longer than 60 characters.'
+    if name.lower() in {p.stem.lower() for p in SAVES.glob("*.rws")}:
+        return f"There is already a game named '{name}'."
+    return ""
+
+
+def find(name: str) -> str:
+    """The exact name of an existing save, or a Problem that helps."""
+    names = [p.stem for p in SAVES.glob("*.rws")]
+    for n in names:
+        if n.lower() == name.lower():
+            return n
+    close = difflib.get_close_matches(name.lower(), [n.lower() for n in names], 3, 0.4)
+    hint = f" Did you mean {' or '.join(repr(n) for n in names if n.lower() in close)}?" if close else ""
+    raise Problem(f"There is no saved game named '{name}'.{hint} /games shows them all.")
+
+
+def _permadeath(p: Path) -> bool:
+    with open(p, "rb") as f, mmap.mmap(f.fileno(), 0, access=mmap.ACCESS_READ) as m:
+        return m.find(b"<permadeathMode>True</permadeathMode>") >= 0
+
+
+def _copy_name(name: str) -> str:
+    n, out = 1, f"{name} (AI)"
+    while _file(out).exists():
+        n += 1
+        out = f"{name} (AI {n})"
+    return out
+
+
+def back_up_autosaves() -> list[str]:
+    """Copy aside the autosaves that are not the AI's, before the game rotates over them."""
+    made, done = _index()["autosaves"], []
+    for p in SAVES.glob("Autosave*.rws"):
+        t = p.stat().st_mtime
+        target = BACKUPS / f"{p.stem} {dt.datetime.fromtimestamp(t):%Y-%m-%d %H%M%S}.rws"
+        if made.get(p.name) == t or target.exists():
+            continue
+        BACKUPS.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(p, target)
+        done.append(p.stem)
+    return done
+
+
+def note_autosaves(since: float) -> None:
+    """Remember which autosaves the AI's run produced, so they are not backed up later."""
+    i = _index()
+    new = {p.name: p.stat().st_mtime for p in SAVES.glob("Autosave*.rws") if p.stat().st_mtime >= since}
+    if new:
+        i["autosaves"].update(new)
+        engine.write_json(INDEX, i)
+
+
+# ---------------------------------------------------------------- is the game ready?
+
+def running() -> bool:
+    r = engine.run_hidden(["tasklist", "/FO", "CSV", "/NH", "/FI", "IMAGENAME eq RimWorld*"])
+    return "rimworld" in r.lower()
+
+
+def mod_installed() -> bool:
+    try:
+        game = knowledge.data_dir().parent
+    except FileNotFoundError:
+        return True  # can't tell: don't blame the mod
+    for folder in (game / "Mods", game.parents[1] / "workshop/content/294100"):
+        for about in folder.glob("*/About/About.xml"):
+            try:
+                if MOD in about.read_text(encoding="utf-8-sig", errors="replace").lower():
+                    return True
+            except OSError:
+                continue
+    return False
+
+
+def diagnose() -> str:
+    """Why the game does not answer, in words the player can act on."""
+    if not mod_installed():
+        return f"The RIMAPI mod is not installed, and the AI needs it to see and control the game. Get it at {MOD_URL}"
+    active = active_mods()
+    if active and MOD not in active:
+        return "The RIMAPI mod is installed but not enabled. In RimWorld: Mods, enable Harmony and RIMAPI, restart."
+    if not running():
+        return "RimWorld is not open. Open it, or type /open, and wait for the main menu."
+    return ("RimWorld is open but RIMAPI is not answering. If it is still starting, wait for the main menu and try "
+            "again. If not, restart the game: mods only load at start.")
+
+
+def ensure_ready() -> str:
+    """The game version, or a Problem explaining what is missing."""
+    try:
+        return str(engine.game("GET", "/api/v1/version", 10)["rim_world_version"])
+    except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+        raise Problem(diagnose()) from exc
+
+
+def open_game() -> None:
+    os.startfile(STEAM)  # type: ignore[attr-defined]
+
+
+# ---------------------------------------------------------------- loading, creating, saving
+
+def _post(path: str, body: dict[str, Any], stop: threading.Event, what: str) -> None:
+    try:
+        engine.interruptible(lambda: engine.game("POST", path, 330, body), stop)
+    except httpx.HTTPStatusError as exc:
+        raise Problem(f"RimWorld could not {what}: {engine.reason(exc)}") from exc
+    except httpx.HTTPError as exc:
+        raise Problem(f"RimWorld stopped answering while trying to {what}. Look at the game window for an error.") from exc
+
+
+def _settled(stop: threading.Event) -> tuple[int, int]:
+    """(colonists, day) once the colony is on screen."""
+    for _ in range(30):
+        if stop.is_set():
+            raise engine.Cancelled
+        try:
+            s = engine.game("GET", "/api/v1/game/state")
+            if s.get("program_state") == "Playing" and int(s.get("colonist_count") or 0) > 0:
+                return int(s["colonist_count"]), int(s.get("game_tick") or 0) // 60_000
+        except (httpx.HTTPError, ValueError, AttributeError):
+            pass
+        time.sleep(1)
+    raise Problem("The game loaded but there are no colonists on the map, so there is nothing for the AI to run.")
+
+
+def _unforbid() -> None:
+    """Fresh colonies start with their supplies forbidden."""
+    things = engine.game("GET", "/api/v1/map/things?map_id=0", 20)
+    ids = [t["thing_id"] for t in things or [] if t.get("is_forbidden")]
+    if ids:
+        engine.game("POST", "/api/v1/things/set-forbidden", 20, {"thing_ids": ids, "map_id": 0, "forbidden": False})
+
+
+def load(name: str, say: Say, stop: threading.Event) -> Loaded:
+    """Load a game for the AI; "" is the test colony."""
+    if name:
+        name = find(name)
+        ours = name in _index()["ours"]
+        if not ours and _permadeath(_file(name)):
+            raise Problem(f"'{name}' is in commitment mode: the game keeps a single file, so the AI would write over "
+                          "yours. Pick another save.")
+        say(f"Loading {name}...")
+    else:
+        ours = False
+        if not _file(TEST).exists():
+            source = HOME / "RLE/docker/saves" / f"{TEST}.rws"
+            if not source.exists():
+                raise Problem(f"The test colony is missing ({source}). Pick another game with /games or create one "
+                              "with /new.")
+            SAVES.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(source, _file(TEST))
+        say("Loading the test colony...")
+    _post("/api/v1/game/load", {"file_name": name or TEST, "check_version": False, "skip_mod_mismatch": True,
+                                "wait_for_completion": True}, stop, f"load '{name or TEST_TITLE}'")
+    population, day = _settled(stop)
+    engine.pause_game()
+    if not name:
+        _unforbid()
+        return Loaded(TEST_TITLE, "", population, day)
+    target = name if ours else _copy_name(name)
+    if not ours:
+        say(f"Your save stays untouched: the AI's progress goes to '{target}'.")
+    return Loaded(name, target, population, day)
+
+
+def create(name: str, storyteller: str, difficulty: str, seed: str, say: Say, stop: threading.Event) -> None:
+    """Generate a world, land the colonists and save it as a game of ours."""
+    ensure_ready()
+    if problem := check_name(name):
+        raise Problem(problem)
+    say("Creating the world and the map (a minute or two)...")
+    _post("/api/v1/game/start", {
+        "storyteller_name": storyteller, "difficulty_name": difficulty, "map_size": 250, "permadeath": False,
+        "planet_coverage": 0.3, "world_seed": seed, "starting_tile": "auto",
+        # 3 is "normal" in the game's own scales; 0 would be a frozen, dry, empty world
+        "overall_rainfall": 3, "overall_temperature": 3, "overall_population": 3, "landmark_density": 1,
+        "wait_for_completion": True,
+    }, stop, "create the game")
+    _settled(stop)
+    say("Landing the colonists...")
+    close_dialogs()
+    engine.game("POST", "/api/v1/game/speed?speed=3")
+    time.sleep(8)
+    engine.pause_game()
+    _unforbid()
+    save(name)
+
+
+def close_dialogs() -> None:
+    """Close the welcome letter: it holds the game paused."""
+    try:
+        engine.game("POST", "/api/v1/ui/window/close", 5, {"force_pause_only": True})
+    except (httpx.HTTPError, ValueError):
+        pass
+
+
+def save(name: str, wait: bool = True) -> None:
+    """Save the open game under a name of ours."""
+    try:
+        engine.game("POST", "/api/v1/game/save", 90 if wait else 3, {"file_name": name, "wait_for_write": wait})
+    except httpx.HTTPStatusError as exc:
+        raise Problem(f"Could not save '{name}': {engine.reason(exc)}") from exc
+    except httpx.HTTPError as exc:
+        raise Problem(f"Could not save '{name}': RimWorld is not answering.") from exc
+    i = _index()
+    if name not in i["ours"]:
+        i["ours"].append(name)
+        engine.write_json(INDEX, i)

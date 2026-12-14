@@ -6,13 +6,11 @@ Called from RLE (harness/felix/agents/base_role.py). If anything fails here the 
 from __future__ import annotations
 
 import logging
-import os
 from typing import Any
 
-from rimharness import DATA, control, knowledge
+from rimharness import control, engine, goals, knowledge
 
 logger = logging.getLogger("rimharness")
-GOAL = DATA / "goal.txt"
 MAX_FACTS = 7000  # characters per agent: about 2K tokens
 
 # Basic buildings the construction planner always has at hand.
@@ -27,18 +25,6 @@ BASICS = [
 _questions: dict[str, list[str]] = {}
 
 
-def read_goal() -> str:
-    try:
-        return GOAL.read_text(encoding="utf-8-sig").strip()[:2000]
-    except OSError:
-        return ""
-
-
-def write_goal(text: str) -> None:
-    GOAL.parent.mkdir(parents=True, exist_ok=True)
-    GOAL.write_text(text, encoding="utf-8")
-
-
 def extend(role: str) -> str:
     """Text appended to the prompt of one agent."""
     try:
@@ -50,14 +36,9 @@ def extend(role: str) -> str:
 
 def _extend(role: str) -> str:
     p: list[str] = []
-    goal, orders = read_goal(), control.orders(role)
+    goal, orders = goals.read_goal(), control.orders(role)
     if goal:
-        p.append(
-            "PLAYER'S GOAL (set by the human player, may change between turns). It outranks the default "
-            "playbook and your usual priorities. Do whatever your role can do to advance it using ALLOWED "
-            "ACTIONS only, keep colonists alive, and say in your summary how this turn advances it or what "
-            f"blocks it:\n<<<{goal}>>>"
-        )
+        p.append(goals.for_agent(role))
     if orders:
         p.append(
             "PLAYER'S DIRECT ORDERS (newest first; a newer order wins over an older one and over the goal). "
@@ -89,7 +70,7 @@ def _extend(role: str) -> str:
         "arrives next turn."
     )
     p.append(
-        f'Write every "reason" and the "summary" in {os.environ.get("RIMHARNESS_LANGUAGE", "English")}. Keep JSON '
+        f'Write every "reason" and the "summary" in {engine.language()}. Keep JSON '
         "keys, action types, def names and work types exactly as given, in English."
     )
     return "\n\n" + "\n\n".join(p) + "\n"

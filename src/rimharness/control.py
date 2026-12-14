@@ -44,7 +44,7 @@ def _read() -> dict[str, Any]:
     return _last
 
 
-def _report(kind: str, **data: Any) -> None:
+def report(kind: str, **data: Any) -> None:
     folder = os.environ.get("RIMHARNESS_RUN_DIR")
     if folder:
         with open(Path(folder) / "harness.jsonl", "a", encoding="utf-8") as f:
@@ -73,7 +73,7 @@ def _take(new: list[dict[str, Any]], late: bool = False) -> None:
         _taken.add(o["id"])
         if o not in interrupts[:-1]:
             _active.append({"id": o["id"], "text": str(o["text"])[:1000], "left": ORDER_TURNS + late})
-    _report("taken", ids=[o["id"] for o in new], dropped=dropped, late=late, active=_in_force())
+    report("taken", ids=[o["id"] for o in new], dropped=dropped, late=late, active=_in_force())
 
 
 def _in_force() -> list[dict[str, Any]]:
@@ -98,7 +98,7 @@ async def turn(think: Callable[[], Awaitable[Any]], number: int) -> Any:
         _push, _hurry = int(_read().get("push", 0)), False
         _started.clear()
         _take(incoming)
-        _report("thinking", turn=number + 1, active=_in_force())
+        report("thinking", turn=number + 1, active=_in_force())
         task = asyncio.ensure_future(think())
         try:
             while not task.done():
@@ -116,20 +116,20 @@ async def turn(think: Callable[[], Awaitable[Any]], number: int) -> Any:
             return task.result()
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
-        _report("interrupted", turn=number + 1)
+        report("interrupted", turn=number + 1)
         incoming = _new() if _pushed() else _new("interrupt", "steer")
 
 
 async def wait(seconds: float, pause_game: Callable[[], Awaitable[Any]]) -> None:
     """The game runs between turns. Anything but a queued order cuts the wait; a pause holds it."""
-    _report("running", seconds=0 if _hurry else seconds)
+    report("running", seconds=0 if _hurry else seconds)
     end = time.monotonic() + (0 if _hurry else seconds)
     while (time.monotonic() < end and not _read().get("paused") and not _pushed()
            and not _new("interrupt", "steer")):
         await asyncio.sleep(POLL_S)
     if _read().get("paused"):
         await pause_game()
-        _report("paused")
+        report("paused")
         while _read().get("paused"):
             await asyncio.sleep(POLL_S)
-        _report("resumed")
+        report("resumed")

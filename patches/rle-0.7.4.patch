@@ -1,5 +1,20 @@
+diff --git a/scripts/run_scenario.py b/scripts/run_scenario.py
+index 95ecc80..3f2a70b 100644
+--- a/scripts/run_scenario.py
++++ b/scripts/run_scenario.py
+@@ -46,7 +46,9 @@ _UNTIL_DEATH_SAFETY_CAP = 5000
+ 
+ 
+ def _find_scenario(query: str) -> Path:
+-    """Find a scenario YAML by name prefix or number."""
++    """Find a scenario YAML by name prefix or number, or by path (local change)."""
++    if query.endswith(".yaml") and Path(query).is_file():
++        return Path(query)
+     for path in sorted(DEFINITIONS_DIR.glob("*.yaml")):
+         if path.stem.startswith(query) or query in path.stem:
+             return path
 diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
-index eea9783..5a2407d 100644
+index eea9783..d494e81 100644
 --- a/src/rle/harness/felix/agents/base_role.py
 +++ b/src/rle/harness/felix/agents/base_role.py
 @@ -5,6 +5,8 @@ from __future__ import annotations
@@ -42,15 +57,15 @@ index eea9783..5a2407d 100644
  
  
 +def _rimharness() -> Any:
-+    """Local change: rimharness.prompts, or None when RLE runs without the harness app."""
++    """Local change: rimharness.hooks, or None when RLE runs without the harness app."""
 +    src = os.environ.get("RIMHARNESS_SRC")
 +    if not src:
 +        return None
 +    if src not in sys.path:
 +        sys.path.insert(0, src)
-+    from rimharness import prompts  # type: ignore[import-not-found]
++    from rimharness import hooks  # type: ignore[import-not-found]
 +
-+    return prompts
++    return hooks
 +
 +
  class RimWorldRoleAgent(LLMAgent):
@@ -118,7 +133,7 @@ index cba891b..9cb094c 100644
              "work_priority Construction=1."
          )
 diff --git a/src/rle/harness/felix/harness.py b/src/rle/harness/felix/harness.py
-index 8b494f1..4da352f 100644
+index 8b494f1..2997f50 100644
 --- a/src/rle/harness/felix/harness.py
 +++ b/src/rle/harness/felix/harness.py
 @@ -10,7 +10,9 @@ feedback, helix visualisation, generation-id / token accounting.
@@ -136,25 +151,34 @@ index 8b494f1..4da352f 100644
  
  
 +def _rimharness() -> Any:
-+    """Local change: rimharness.control, or None when RLE runs without the harness app."""
++    """Local change: rimharness.hooks, or None when RLE runs without the harness app."""
 +    src = os.environ.get("RIMHARNESS_SRC")
 +    if not src:
 +        return None
 +    if src not in sys.path:
 +        sys.path.insert(0, src)
-+    from rimharness import control  # type: ignore[import-not-found]
++    from rimharness import hooks  # type: ignore[import-not-found]
 +
-+    return control
++    return hooks
 +
 +
  class FelixHarness(BaseHarness):
      name: ClassVar[str] = "felix"
  
-@@ -134,6 +148,18 @@ class FelixHarness(BaseHarness):
-     async def step(
+@@ -87,7 +101,8 @@ class FelixHarness(BaseHarness):
+ 
+         # Hub-spoke communication — agents read messages from their spokes.
+         # Wired at construction so callers can inspect spokes before setup().
+-        self.hub = CentralPost(max_agents=max(1, len(agents)))
++        # Local change: room for agents the player adds while running.
++        self.hub = CentralPost(max_agents=max(32, len(agents)))
+         self.spoke_manager = SpokeManager(self.hub)
+         for agent in agents:
+             spoke = self.spoke_manager.create_spoke(agent.agent_id, agent=agent)
+@@ -135,6 +150,22 @@ class FelixHarness(BaseHarness):
          self, state: GameState, tick: int, macro_time: float,
          events: list[RimAPIEvent],
-+    ) -> StepResult:
+     ) -> StepResult:
 +        control = _rimharness()
 +        if control is None:
 +            return await self._step_once(state, tick, macro_time, events)
@@ -166,10 +190,47 @@ index 8b494f1..4da352f 100644
 +    async def _step_once(
 +        self, state: GameState, tick: int, macro_time: float,
 +        events: list[RimAPIEvent],
-     ) -> StepResult:
++    ) -> StepResult:
++        own = _rimharness()
++        if own is not None:
++            own.refresh(self)
++
          # Route previous tick's messages to agent spokes + broadcast phase changes
          messages_before = self.hub.total_messages_processed
-@@ -307,10 +333,18 @@ class FelixHarness(BaseHarness):
+         self.spoke_manager.process_all_messages()
+@@ -151,10 +182,20 @@ class FelixHarness(BaseHarness):
+         plans: list[ActionPlan] = []
+ 
+         # MapAnalyst deliberates FIRST (sequential, timeout-wrapped)
++        # Local change: the player's goal is reviewed next to it, before the role agents.
++        first: list[Any] = []
+         if self._map_analyst:
+-            ma_agent, ma_plan = await self._deliberate_agent_with_timeout(
++            first.append(self._deliberate_agent_with_timeout(
+                 self._map_analyst, state, macro_time, tick,
+-            )
++            ))
++        if own is not None:
++            first.append(own.review(self, state))
++        if os.environ.get("RLE_MAX_PARALLEL") == "1":
++            done = [await job for job in first]
++        else:
++            done = list(await asyncio.gather(*first))
++        if self._map_analyst:
++            ma_agent, ma_plan = done[0]
+             if ma_plan is not None:
+                 plans.append(ma_plan)
+                 self._update_visualizer_agent(ma_agent, ma_plan, macro_time)
+@@ -216,6 +257,8 @@ class FelixHarness(BaseHarness):
+         self, tick: int, state: GameState, step: StepResult,
+         execution: ExecutionResult, score: ScoreSnapshot | None,
+     ) -> None:
++        if own := _rimharness():
++            own.remember(step, execution)
+         # Surface per-action errors back to agents so they can avoid
+         # re-proposing the same invalid action next tick.
+         failed_outcomes = [o for o in execution.outcomes if not o.success and o.error]
+@@ -307,10 +350,18 @@ class FelixHarness(BaseHarness):
      async def _deliberate_parallel(
          self, state: GameState, macro_time: float, tick: int,
      ) -> list[tuple[RimWorldRoleAgent, ActionPlan | None]]:
@@ -341,7 +402,7 @@ index 875449c..6016aa7 100644
 +            resolved.append(ta.action)
          return resolved, detected, resolved_count
 diff --git a/src/rle/orchestration/game_loop.py b/src/rle/orchestration/game_loop.py
-index 560b3a0..d921212 100644
+index 560b3a0..7093ac8 100644
 --- a/src/rle/orchestration/game_loop.py
 +++ b/src/rle/orchestration/game_loop.py
 @@ -13,6 +13,8 @@ import asyncio
@@ -358,15 +419,15 @@ index 560b3a0..d921212 100644
  
  
 +def _rimharness() -> Any:
-+    """Local change: rimharness.control, or None when RLE runs without the harness app."""
++    """Local change: rimharness.hooks, or None when RLE runs without the harness app."""
 +    src = os.environ.get("RIMHARNESS_SRC")
 +    if not src:
 +        return None
 +    if src not in sys.path:
 +        sys.path.insert(0, src)
-+    from rimharness import control  # type: ignore[import-not-found]
++    from rimharness import hooks  # type: ignore[import-not-found]
 +
-+    return control
++    return hooks
 +
 +
  class RLEGameLoop:

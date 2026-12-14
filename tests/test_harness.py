@@ -11,14 +11,19 @@ from pathlib import Path
 
 import pytest
 
-from rimharness import control, engine, knowledge, prompts
-from rimharness.app import HarnessApp, ModelPicker
+from rimharness import agents, control, engine, games, goals, knowledge, prompts
+from rimharness.app import HarnessApp, Picker, model_rows
 
 
 @pytest.fixture(autouse=True)
 def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("RIMHARNESS_RUN_DIR", str(tmp_path))
-    monkeypatch.setattr(prompts, "GOAL", tmp_path / "goal.txt")
+    monkeypatch.setattr(goals, "GOAL", tmp_path / "goal.txt")
+    monkeypatch.setattr(agents, "FOLDER", tmp_path / "agents")
+    monkeypatch.setattr(games, "SAVES", tmp_path / "saves")
+    monkeypatch.setattr(games, "INDEX", tmp_path / "games.json")
+    monkeypatch.setattr(games, "BACKUPS", tmp_path / "backups")
+    goals._plan.update(goal="", status="active", steps=[], note="", tick=None)
     monkeypatch.setattr(engine, "CONFIG", tmp_path / "config.json")
     monkeypatch.setattr(engine, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(engine, "GAME", "http://127.0.0.1:9")
@@ -165,7 +170,7 @@ def test_pause_holds_until_resumed(sandbox: Path) -> None:
 def test_knowledge_and_prompt(sandbox: Path) -> None:
     assert knowledge.search("camas")[0].startswith("Bed ")
     assert knowledge.search("butcher table")[0].startswith("TableButcher ")
-    prompts.write_goal("a wooden cabin")
+    goals.write_goal("a wooden cabin")
     put(sandbox, 0, False, (1, "build 3 beds"))
     control._take(control._new())
     prompts.receive("medical_officer", {"questions": ["hospital bed", 3, "", "x", "y"]})
@@ -205,14 +210,14 @@ def test_app_queue_edit_push_and_run(sandbox: Path, monkeypatch: pytest.MonkeyPa
             await enter("/steer too early")  # without a run there is nothing to steer
             assert app.queue.pop()["mode"] == "queue"
             await enter("/goal survive")
-            assert prompts.read_goal() == "survive"
+            assert goals.read_goal() == "survive"
 
             # a run whose RLE is a stand-in process
             run = engine.Run({**app.cfg, "turns": 2})
             run.proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-            monkeypatch.setattr(run, "start", lambda n: None)
+            monkeypatch.setattr(run, "start", lambda *a: None)
             app.run_ = run
-            app.launch(run, 1)
+            app.launch(run, 1, games.Loaded("Test", "", 3, 0))
             box.value = "fire!"
             await pilot.press("ctrl+s")
             c = json.loads((run.dir / "control.json").read_text(encoding="utf-8"))
@@ -240,9 +245,63 @@ def test_app_queue_edit_push_and_run(sandbox: Path, monkeypatch: pytest.MonkeyPa
 
             app.pick_model({"off": [], "box": [("m1", ""), ("m2", "loaded")]})
             await pilot.pause()
-            assert isinstance(app.screen, ModelPicker)
+            assert isinstance(app.screen, Picker)
             await pilot.press("down", "enter")
             await pilot.pause()
             assert (app.cfg["server"], app.cfg["model"]) == ("box", "m2")
 
     asyncio.run(go())
+
+
+FACTS = {"day": 3, "colonists": [{}, {}, {}], "stored": {"wood": 120}, "buildings": {"Bed": 2},
+         "enclosed_rooms": [{"role": "bedroom", "size": 25, "beds": 2}], "zones": [],
+         "research": {"finished": ["Electricity"]}}
+
+
+def test_the_game_overrules_a_goal_claimed_as_done() -> None:
+    answer = {"goal_met": True, "steps": [
+        {"text": "3 beds", "owner": "x", "status": "done", "evidence": "trust me",
+         "check": {"type": "building", "defs": ["Bed"], "count": 3}}]}
+    goals.adopt(answer, FACTS)
+    assert goals._plan["status"] == "active" and goals._plan["steps"][0]["status"] == "doing"
+    goals.adopt(answer, {**FACTS, "buildings": {"Bed": 3}})
+    assert goals._plan["status"] == "done"
+
+
+@pytest.mark.parametrize(("check", "met"), [
+    ({"type": "room", "beds": 2}, True), ({"type": "room", "beds": 3}, False),
+    ({"type": "resource", "name": "WoodLog", "count": 100}, True), ({"type": "colonists", "count": 4}, False),
+    ({"type": "research", "project": "electricity"}, True), ({"type": "nonsense"}, None), (None, None)])
+def test_measure(check: dict | None, met: bool | None) -> None:
+    assert goals.measure(check, FACTS)[0] is met
+
+
+def test_agents_create_edit_toggle_and_restore() -> None:
+    text = "---\nname: zoo\ndescription: d\nactions: work_priority\nsees: zones\nenabled: yes\n---\nFeed them."
+    a, problems = agents.parse(text)
+    assert not problems and agents.parse(agents.render(a))[0] == a
+    agents.save(a)
+    assert agents.load()[-1].name == "zoo" and len(agents.load()) == 8
+    assert agents.parse(text.replace("work_priority", "fly"))[1]
+    medic = agents.load()[6]
+    agents.toggle(medic)
+    assert not agents.load()[6].enabled
+    agents.toggle(agents.load()[6])
+    assert agents.load()[6] == medic
+
+
+def test_games_never_write_over_yours_and_explain_errors(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    games.SAVES.mkdir()
+    (games.SAVES / "Mine.rws").write_text("<gameVersion>1.7.1 rev1</gameVersion>", encoding="utf-8")
+    assert games._copy_name("Mine") == "Mine (AI)" and games.check_name("mine") and games.check_name("a/b")
+    with pytest.raises(engine.Problem, match="Did you mean 'Mine'"):
+        games.find("Mne")
+    monkeypatch.setattr(games, "mod_installed", lambda: False)
+    assert "not installed" in games.diagnose()
+    monkeypatch.setattr(games, "mod_installed", lambda: True)
+    monkeypatch.setattr(games, "active_mods", lambda: {"ludeon.rimworld"})
+    assert "not enabled" in games.diagnose()
+    monkeypatch.setattr(games, "active_mods", lambda: {games.MOD})
+    monkeypatch.setattr(games, "running", lambda: False)
+    with pytest.raises(engine.Problem, match="not open"):
+        games.ensure_ready()

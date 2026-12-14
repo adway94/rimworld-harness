@@ -16,7 +16,7 @@ from typing import Any, TypeVar
 
 import httpx
 
-from rimharness import DATA, HOME, knowledge
+from rimharness import DATA, HOME, agents, knowledge
 
 T = TypeVar("T")
 CONFIG = DATA / "config.json"
@@ -31,7 +31,7 @@ DEFAULTS: dict[str, Any] = {
     },
     "server": "llama.cpp",
     "model": "",
-    "scenario": "crashlanded",
+    "game": "",  # name of the save to play; "" is the test colony
     "turns": 0,  # 0 = until the colony wins or dies
     "interval": 30,  # seconds the game runs between turns
     "parallel": 0,  # agents thinking at once; 0 = as many as the server has free
@@ -94,8 +94,26 @@ def interruptible(fn: Callable[[], T], stop: threading.Event) -> T:
 
 # ---------------------------------------------------------------- game
 
-def game(method: str, path: str, timeout: float = 4) -> Any:
-    r = httpx.request(method, GAME + path, timeout=timeout, trust_env=False)
+def language() -> str:
+    return os.environ.get("RIMHARNESS_LANGUAGE") or "English"
+
+
+def run_hidden(command: list[str]) -> str:
+    return subprocess.run(command, capture_output=True, text=True, errors="replace", stdin=subprocess.DEVNULL,
+                          creationflags=NO_WINDOW).stdout
+
+
+def reason(exc: httpx.HTTPStatusError) -> str:
+    """The game's own explanation for a refused request."""
+    try:
+        d = exc.response.json()
+        return "; ".join(map(str, d.get("errors") or [])) or str(d.get("message") or d)[:300]
+    except (ValueError, AttributeError):
+        return f"HTTP {exc.response.status_code}"
+
+
+def game(method: str, path: str, timeout: float = 4, body: dict[str, Any] | None = None) -> Any:
+    r = httpx.request(method, GAME + path, timeout=timeout, trust_env=False, json=body)
     r.raise_for_status()
     return r.json().get("data")
 
@@ -206,7 +224,7 @@ def tie_to_window(on_close: Callable[[], None]) -> None:
 
 
 class Run:
-    """One RLE run: its process, its files and how it is prepared."""
+    """One RLE run: its process and its files."""
 
     def __init__(self, cfg: dict[str, Any]) -> None:
         self.cfg = dict(cfg)
@@ -215,8 +233,8 @@ class Run:
         self.stopped = threading.Event()
         self._log: Any = None
 
-    def prepare(self, say: Callable[[str], None]) -> int:
-        """Check the game, load the model and return how many agents can think at once."""
+    def prepare_model(self, say: Callable[[str], None]) -> int:
+        """Load the model and return how many agents can think at once."""
         c, url = self.cfg, server_url(self.cfg)
         if not knowledge.DB.exists():
             say("Reading the game's data files (first time only)...")
@@ -224,14 +242,6 @@ class Run:
                 knowledge.build()
             except OSError as exc:
                 say(f"No game knowledge: {exc}")
-        try:
-            version = game("GET", "/api/v1/version", 10)["rim_world_version"]
-        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
-            raise Problem("RimWorld is not answering. Open it with Harmony and RIMAPI enabled and wait for "
-                          "the main menu.") from exc
-        say(f"RimWorld {version} is ready")
-        if another_run():
-            raise Problem("Another AI run is already active. Close it first.")
         ids = [m for m, _ in list_models({**c, "servers": {c["server"]: c["servers"][c["server"]]}})[c["server"]]]
         if not ids:
             raise Problem(f"Can't reach {c['server']} ({url}). Is it on?")
@@ -251,14 +261,22 @@ class Run:
         n = int(c["parallel"])
         if n <= 0:
             slots = free_slots(url, c["model"])
-            n = max(1, min(6, slots[1])) if slots else 1
+            team = sum(a.enabled for a in agents.load())
+            n = max(1, min(team, slots[1])) if slots else 1
         say(f"Agents thinking at once: {n}")
         return n
 
-    def start(self, parallel: int) -> None:
+    def start(self, parallel: int, population: int, day: int) -> None:
+        """Start RLE on the colony that is already open in the game."""
         c = self.cfg
         self.dir.mkdir(parents=True, exist_ok=True)
-        args = [c["scenario"], "--harness", "felix", "--provider", "openai", "--base-url", server_url(c),
+        scenario = self.dir / "scenario.yaml"  # JSON is valid YAML
+        write_json(scenario, {
+            "name": "Colony", "description": "Run the player's colony.", "difficulty": "player",
+            "expected_duration_days": day + 30, "initial_population": population, "victory_conditions": [],
+            "failure_conditions": [{"metric": "all_colonists_dead", "operator": "==", "value": 1}],
+        })
+        args = [str(scenario), "--harness", "felix", "--provider", "openai", "--base-url", server_url(c),
                 "--model", c["model"], "--tick-interval", str(c["interval"]), "--camera-director",
                 "--output", str(self.dir),
                 "--harness-opt", f"parallel={'true' if parallel > 1 else 'false'}",
@@ -297,12 +315,10 @@ class Run:
 
 
 def another_run() -> bool:
-    r = subprocess.run(
-        ["powershell", "-NoProfile", "-Command",
-         "@(Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -match "
-         "'run_scenario\\.py' }).Count"],
-        capture_output=True, text=True, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
-    return r.stdout.strip() not in ("", "0")
+    return run_hidden([
+        "powershell", "-NoProfile", "-Command",
+        "@(Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -match "
+        "'run_scenario\\.py' }).Count"]).strip() not in ("", "0")
 
 
 class Tail:
