@@ -22,6 +22,7 @@ from pathlib import Path
 from rimharness import DATA
 
 DB = DATA / "knowledge.db"
+VERSION = 2  # of what is stored for each object; an older index is built again
 
 DEF_TYPES = {
     "ThingDef", "TerrainDef", "RecipeDef", "ResearchProjectDef", "HediffDef", "TraitDef",
@@ -206,6 +207,8 @@ def describe(def_type: str, n: ET.Element) -> tuple[str, str]:
             fuel = _items(c, "fuelFilter/thingDefs")
             if fuel:
                 p.append("fuel " + "/".join(fuel))
+    elif def_type == "TerrainDef" and _pairs(n, "costList"):
+        p.append("cost " + _pairs(n, "costList"))
     elif def_type == "ThingDef" and _pairs(n, "costList"):
         p.append("made from " + _pairs(n, "costList"))
     if def_type == "ThingDef" and n.find("recipeMaker/recipeUsers") is not None:
@@ -248,6 +251,17 @@ def describe(def_type: str, n: ET.Element) -> tuple[str, str]:
     return kind, "; ".join(p)
 
 
+def ready() -> bool:
+    """Whether the index is there and up to date."""
+    if not DB.exists():
+        return False
+    con = _connect()
+    try:
+        return con.execute("PRAGMA user_version").fetchone()[0] == VERSION
+    finally:
+        con.close()
+
+
 def build() -> int:
     data = data_dir()
     spanish = load_spanish(data)
@@ -255,6 +269,7 @@ def build() -> int:
     tmp = DB.with_suffix(".tmp")
     tmp.unlink(missing_ok=True)
     con = sqlite3.connect(tmp)
+    con.execute(f"PRAGMA user_version = {VERSION}")
     con.execute("CREATE TABLE entry(id INTEGER PRIMARY KEY, def TEXT, type TEXT, kind TEXT, pack TEXT, "
                 "label TEXT, label_es TEXT, facts TEXT, description TEXT)")
     con.execute("CREATE VIRTUAL TABLE idx USING fts5(name, body, tokenize='unicode61 remove_diacritics 2')")
@@ -331,7 +346,7 @@ def facts(defs: list[str]) -> list[str]:
     con = _connect()
     try:
         found = dict(con.execute(
-            f"SELECT def, facts FROM entry WHERE type='ThingDef' AND def IN ({','.join('?' * len(defs))})", defs))
+            f"SELECT def, facts FROM entry WHERE type IN ('ThingDef', 'TerrainDef') AND def IN ({','.join('?' * len(defs))})", defs))
     finally:
         con.close()
     return [found[d] for d in defs if d in found]

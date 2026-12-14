@@ -21,6 +21,7 @@ logger = logging.getLogger("rimharness")
 COSTS = {  # without the search index: (amount of a material of choice, fixed parts)
     "Wall": (5, {}), "Door": (25, {}), "Bed": (45, {}), "DoubleBed": (85, {}), "SimpleResearchBench": (75, {"Steel": 25}),
     "Campfire": (0, {"WoodLog": 20}), "TorchLamp": (0, {"WoodLog": 20}), "FueledStove": (0, {"Steel": 80}),
+    "WoodPlankFloor": (0, {"WoodLog": 3}), "Concrete": (0, {"Steel": 1}),
 }
 MATERIALS = (("Woody", "WoodLog"), ("Metallic", "Steel"), ("Stony", "BlocksGranite"), ("Fabric", "Cloth"))
 WALLS = re.compile(r"WoodLog|Steel|Blocks")  # what rooms can be made of
@@ -43,7 +44,7 @@ def cost(name: str) -> tuple[int, str, dict[str, int]]:
 def bill() -> Counter[str]:
     """Everything the plans not built yet take."""
     total: Counter[str] = Counter()
-    for (name, stuff), cells in Counter((d, layout.material(c)) for c, d in layout.plans().items()).items():
+    for (name, stuff), cells in Counter((d, layout.material(c)) for c, d in layout.plans()).items():
         units = math.ceil(cells / math.prod(layout._size(name)))
         amount, usual, parts = cost(name)
         total.update({stuff or usual: amount * units} if amount else {})

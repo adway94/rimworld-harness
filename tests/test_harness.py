@@ -858,11 +858,15 @@ def test_floors_come_last(monkeypatch: pytest.MonkeyPatch) -> None:
     assert len(world.plans) == 25
     layout._look((60, 60))
     assert not layout._plans  # a floor on its way is not a wall
+    assert "its floor, ordered, 25 cells to go" in layout.text(True) and supply.bill() == {"WoodLog": 75}
+    with pytest.raises(ValueError, match="laid or ordered"):
+        layout.floor({"room": "A1"})
     world.floors, world.plans, blocks = set(world.plans), {}, list(layout._blocks)
     from rimharness import sites
     sites._ground.clear()  # the next run, with the soil under the floor gone
     layout._look((60, 60))
     assert layout._blocks == blocks and "Complete" in layout.text(True)
+    assert not layout._laying and not supply.bill()
     with pytest.raises(ValueError, match="has a floor already"):
         layout.floor({"room": "A1"})
 

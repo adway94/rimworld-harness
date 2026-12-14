@@ -240,7 +240,7 @@ class Run:
         c, known = self.cfg, models.load()
         srv, own = known.server(c["server"]), known.settings(c["model"])
         srv.key()  # fail now if it is missing
-        if not knowledge.DB.exists():
+        if not knowledge.ready():
             say("Reading the game's data files (first time only)...")
             try:
                 knowledge.build()

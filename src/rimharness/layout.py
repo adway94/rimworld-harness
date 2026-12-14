@@ -57,6 +57,7 @@ _plans: dict[Cell, str] = {}  # ordered, not built yet
 _stuff: dict[Cell, str] = {}  # what the AI asked each plan to be made of
 _rock: set[Cell] = set()
 _floors: set[Cell] = set()
+_laying: dict[Cell, str] = {}  # floors ordered, not laid yet
 _scanned: list[bool] = []  # whether this run looked for plans of its own already
 _people: dict[str, Cell] = {}
 _blocks: list[tuple[int, int, int]] = []  # x, z, columns: two rows of lots with a hall between
@@ -176,12 +177,15 @@ def _ordered_at(c: Cell) -> str:
 def _read(center: Cell) -> None:
     _built.clear()
     frames: dict[Cell, str] = {}
+    laying: dict[Cell, str] = {}
     for b in engine.game("GET", "/api/v1/map/buildings?map_id=0", 15) or []:
         name, p, size = str(b.get("def") or b.get("def_name")), b["position"], b.get("size") or {}
         core = name.removeprefix("Frame_")
         cells = footprint(p["x"], p["z"], (int(size.get("x", 1)), int(size.get("z", 1))), int(b.get("rotation") or 0))
         for c in cells:
-            if core != name:
+            if core != name and FLOOR.search(core):
+                laying[c] = core
+            elif core != name:
                 frames[c] = core
             elif not _barrier(_built.get(c, "")):  # a conduit in a wall does not hide the wall
                 _built[c] = core
@@ -216,8 +220,12 @@ def _read(center: Cell) -> None:
         asked = list(dict.fromkeys([*asked, *(c for c in sites._cells((min(xs) - 2, min(zs) - 2, max(xs) + 2, max(zs) + 2))
                                               if c not in frames and c not in _rock)]))[:FIRST]
     _scanned[:] = [True]
+    floors = {(x, z): d for x, z, d in saved.get("floors", []) if (x, z) not in _floors and (x, z) not in laying}
     with ThreadPoolExecutor(8) as pool:
         there = dict(zip(asked, pool.map(_ordered_at, asked), strict=True))
+        laying |= {c: d for (c, d), at in zip(floors.items(), pool.map(_things_at, floors), strict=True) if PLAN + d in at}
+    _laying.clear()
+    _laying.update(laying)
     _plans.clear()
     _plans.update({c: d for c, d in {**waiting, **there}.items() if d} | frames)
 
@@ -244,12 +252,13 @@ def _kept() -> list[dict[str, Any]]:
 
 def _save() -> None:
     others = [m for m in _kept() if not _same(m["map"])][-19:]
-    engine.write_json(FILE, [*others, {"map": _map(), "blocks": _blocks, "plans": [[*c, d, material(c)] for c, d in _plans.items()]}])
+    engine.write_json(FILE, [*others, {"map": _map(), "blocks": _blocks, "plans": [[*c, d, material(c)] for c, d in _plans.items()],
+                                 "floors": [[*c, d] for c, d in _laying.items()]}])
 
 
-def plans() -> dict[Cell, str]:
-    """What is ordered and not built yet, cell by cell."""
-    return _plans
+def plans() -> list[tuple[Cell, str]]:
+    """What is ordered and not built yet, cell by cell, floors included."""
+    return [*_plans.items(), *_laying.items()]
 
 
 def material(c: Cell) -> str:
@@ -342,7 +351,9 @@ def _state_of(room: dict[str, Any]) -> str:
         lacks.append("its lamp has no power")
     if room["size"] < 9:
         lacks.append(f"only {room['size']} cells, tight")
-    if not lacks and not room["cells"] <= _floors:
+    if laying := room["cells"] & _laying.keys():
+        lacks.append(f"its floor, ordered, {len(laying)} cells to go")
+    elif not lacks and not room["cells"] <= _floors:
         lacks.append("a floor")
     return (f"- {_where(room)}: {things or 'empty'}. " + ("To do: " + "; ".join(lacks) if lacks else "Complete") + "."
             + _worth(room))
@@ -516,15 +527,17 @@ def floor(params: dict[str, Any]) -> None:
     """Order a floor for a whole room."""
     name, cells = _cells_of(params)
     kind = str(params.get("def_name") or "WoodPlankFloor")
-    todo = sorted(cells - _floors - _rock)
+    todo = sorted(cells - _floors - _rock - _laying.keys())
     if not todo:
-        raise ValueError(f"{name} has a floor already")
+        raise ValueError(f"{name} has a floor already, laid or ordered")
     engine.game("POST", "/api/v1/builder/blueprint", 15, {
         "map_id": 0, "position": {"x": 0, "y": 0, "z": 0}, "clear_obstacles": True,
         "blueprint": {"width": 1, "height": 1, "buildings": [],
                       "floors": [{"def_name": kind, "rel_x": x, "rel_z": z} for x, z in todo]}})
     if not any(n == PLAN + kind for n in _things_at(todo[0])):  # the mod skips what it does not know, without a word
         raise ValueError(f"the game did not take {kind} as a floor; try WoodPlankFloor or Concrete")
+    _laying.update(dict.fromkeys(todo, kind))
+    _save()
 
 
 # ---------------------------------------------------------------- every turn
