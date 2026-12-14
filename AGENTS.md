@@ -27,7 +27,7 @@ app.py ── starts ──> RLE process (run_scenario.py, harness "felix", patc
                                                └─> RIMAPI mod (HTTP, port 8765) ──> RimWorld
 ```
 
-Pause the game → read the colony → `survey` free sites → map analyst and goal planner → the other agents in
+Pause the game → read the colony → `survey` free sites and stock → map analyst and goal planner → the other agents in
 parallel → merge their actions → send them → run the game for `interval` seconds → repeat.
 
 | File | Role |
@@ -41,6 +41,7 @@ parallel → merge their actions → send them → run the game for `interval` s
 | `control.py` | RLE side of orders, interruptions and pauses; never plays a failed turn |
 | `prompts.py` | What is added to every agent prompt: goal, orders, refused orders, game facts |
 | `sites.py` | Free places to build and farm, and where the trees are, worked out every turn |
+| `stock.py` | What the colony really has, suggested reserves, and the `craft` action |
 | `quests.py`, `knowledge.py` | Active quests; search index over the game's own data files |
 | `hooks.py` | The only module the patched RLE imports |
 
@@ -71,6 +72,9 @@ No test may touch `data/`, the real saves, the real game or a real model: patch 
   `localhost` costs two seconds per connection.
 - "The game accepted the order" is not "it happened". A one-cell stockpile made RLE report a farm as already there,
   turn after turn. Measure the result.
+- RLE counts only what lies in a stockpile and reports the colony's wealth as silver. `stock.survey` replaces those
+  amounts in the state; take them from there, never from `resources.items` of the original state.
+- `give` creates the item in the receiver's hands; the stock does not go down. The mod has no real delivery.
 - Reasoning models spend tokens thinking: too low a `max_tokens` gives empty answers.
 - If the computer sleeps, the model connection dies. The turn is retried with the game paused, never
   skipped. A turn that less than half of the team answered is not played either: see `control.turn`.

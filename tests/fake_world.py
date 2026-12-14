@@ -20,7 +20,11 @@ ORDERS = {  # what each kind of agent proposes; the rest only talk
         {"action_type": "work_priority", "target_colonist_id": "11", "priority": 5, "reason": "we need wood",
          "parameters": {"PlantCutting": 1}},
         {"action_type": "growing_zone", "target_colonist_id": None, "priority": 9, "reason": "food",
-         "parameters": {"plant_def": "Plant_Rice", "x1": 36, "z1": 14, "x2": 43, "z2": 21}}],
+         "parameters": {"plant_def": "Plant_Rice", "x1": 36, "z1": 14, "x2": 43, "z2": 21}},
+        {"action_type": "craft", "target_colonist_id": None, "priority": 3, "reason": "they eat raw food",
+         "parameters": {"item": "MealSimple", "keep": 10}},
+        {"action_type": "craft", "target_colonist_id": None, "priority": 4, "reason": "hunting",
+         "parameters": {"item": "Bow_Short"}}],
 }
 STEPS = {"steps": [{"text": "Three beds stand", "owner": "construction_planner", "status": "done", "evidence": "sure",
                     "check": {"type": "building", "defs": ["Bed"], "count": 3}}],
@@ -46,6 +50,7 @@ class World:
         self.silence = 0  # how many more requests the model leaves unanswered
         self.ran_silent = 0  # times the game ran while the model was not answering
         self.farms: list[dict[str, Any]] = []
+        self.bills: list[dict[str, Any]] = []  # of the only workbench, a campfire
         people = [{**c, "id": 11 + i, "colonist_id": str(11 + i)}
                   for i, c in enumerate(MOCK_ROUTES["/api/v1/colonists"])]
         self.routes = {
@@ -55,7 +60,15 @@ class World:
                                              "grid": [80 * 5, 1, 80 * 75, 0], "floor_palette": [], "floor_grid": []},
             "/api/v1/map/plants?map_id=0": [{"def_name": "Plant_TreeOak", "position": {"x": 60 + i % 5, "y": 0, "z": 30 + i // 5}}
                                             for i in range(25)],
-            "/api/v1/map/things?map_id=0": [], "/api/v1/work-list": {"work": ["PlantCutting", "Doctor"]},
+            "/api/v1/map/things?map_id=0": [
+                {"def_name": "ComponentIndustrial", "stack_count": 30, "position": {"x": 41, "z": 41}},
+                {"def_name": "Steel", "stack_count": 9, "position": {"x": 40, "z": 41}},
+                {"def_name": "Steel", "stack_count": 70, "position": {"x": 40, "z": 42}, "is_forbidden": True}],
+            "/api/v1/map/work-tables": [{"id": 7, "thing_def": "Campfire", "bills_count": 0}],
+            "/api/v1/buildings/recipes": [{"def_name": "CookMealSimpleBulk", "products": [{"thing_def": "MealSimple", "count": 4}]},
+                                          {"def_name": "CookMealSimple", "products": [{"thing_def": "MealSimple", "count": 1}]}],
+            "/api/v1/item/recipes": {"recipes": [{"produced_at": [{"def_name": "CraftingSpot"}]}]},
+            "/api/v1/work-list": {"work": ["PlantCutting", "Doctor"]},
             "/api/v1/quests?map_id=0": {"active_quests": [
                 {"quest_def": "Beggars", "name": "Vagabonds", "state": "Ongoing", "expiry_hours": 8, "reward": [],
                  "description": "They want <color=#fff>2 medicine</color>."}]},
@@ -75,6 +88,9 @@ class World:
 
             def do_GET(self) -> None:
                 self.answer(*world.get(self.path))
+
+            def do_PUT(self) -> None:
+                self.do_POST()
 
             def do_POST(self) -> None:
                 raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
@@ -96,6 +112,8 @@ class World:
             return 200, {"data": [{"id": "fake:1"}]}
         if path == "/api/v1/map/buildings?map_id=0":
             return 200, {"success": True, "data": self.built}
+        if path.startswith("/api/v1/buildings/bills"):
+            return 200, {"success": True, "data": self.bills}
         if path == "/api/v1/game/state":
             return 200, {"success": True, "data": {
                 **self.routes[path], "program_state": "Playing", "colonist_count": 3, "game_tick": self.tick,
@@ -121,11 +139,13 @@ class World:
                 "terrain": [], "ores": [], "buildings": [], "zones": zones}}}
         with self.lock:
             self.posts.append((path, body))
+            if path.startswith("/api/v1/buildings/bills/add"):
+                self.bills.append({"load_id": len(self.bills) + 1, **body})
             if path == "/api/v1/map/zone/growing":
                 self.farms.append(body)
             if path.startswith("/api/v1/game/save"):
                 (self.saves / f"{body['file_name']}.rws").write_text("<gameVersion>1.7.0</gameVersion>", encoding="utf-8")
-            elif "blueprint" in path or "build" in path:
+            elif "blueprint" in path:
                 self.blueprints.append(body)
             elif path.startswith("/api/v1/game/speed") and not path.endswith("speed=0"):  # time passes
                 self.tick += 2500

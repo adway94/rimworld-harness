@@ -440,8 +440,10 @@ def test_give_hands_items_to_the_pawn_the_quest_names() -> None:
 
 def test_a_met_goal_is_consumed() -> None:
     goals.write_goal("a wooden cabin")
-    assert goals.seal() and goals.read_goal() == ""
-    assert not goals.seal()  # nothing to consume twice
+    assert goals.seal("a wooden cabin") and goals.read_goal() == ""
+    assert not goals.seal("a wooden cabin")  # nothing to consume twice
+    goals.write_goal("a stone castle")  # the player changed it while the planner was thinking
+    assert not goals.seal("a wooden cabin") and goals.read_goal() == "a stone castle"
 
 
 def test_failed_orders_come_back_to_every_agent() -> None:
@@ -570,3 +572,102 @@ def test_one_refused_work_type_does_not_lose_the_others() -> None:
     with pytest.raises(ValueError, match=r"disabled work type Hauling.*the other 2 were set"):
         asyncio.run(ActionExecutor(Client())._h_work_priority("7", {"Growing": 1, "Hauling": 2, "PlantCutting": 1}))
     assert done == ["Growing", "PlantCutting"]
+
+
+class Bench:
+    """The workbench part of the game: a stove and a butcher table."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rimharness import stock
+
+        self.calls: list[tuple[str, str, dict | None]] = []
+        self.bills: list[dict] = []
+        monkeypatch.setattr(stock, "_ask", self.ask)
+
+    def ask(self, method: str, path: str, body: dict | None = None) -> object:
+        if method != "GET":
+            self.calls.append((method, path.split("/")[-1], body))
+            return {}
+        if "work-tables" in path:
+            return [{"id": 1, "thing_def": "FueledStove", "bills_count": 3}, {"id": 2, "thing_def": "FueledStove", "bills_count": 0},
+                    {"id": 3, "thing_def": "TableButcher", "bills_count": 0}]
+        if "buildings/recipes" in path:
+            return [{"def_name": "ButcherCorpseFlesh", "products": []}] if "id=3" in path else [
+                {"def_name": "Make_Pemmican", "products": [{"thing_def": "Pemmican", "count": 16}]}]
+        if "item/recipes" in path:
+            if "Nonsense" in path:
+                raise ValueError("not found")
+            return {"recipes": [{"produced_at": [{"def_name": "FueledStove" if "Lavish" in path else "FueledSmithy"}]}]}
+        return self.bills if "id=1" in path else []
+
+
+def test_craft_turns_an_order_into_a_bill(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import stock
+
+    game = Bench(monkeypatch)
+    stock._craft({"item": "pemmican", "count": 20})  # 16 at a time: two rounds, on the stove with less to do
+    assert game.calls.pop() == ("POST", "add?building_id=2", {
+        "recipe_def_name": "Make_Pemmican", "repeat_mode": "RepeatCount", "repeat_count": 2})
+    stock._craft({"item": "ButcherCorpseFlesh", "keep": 1})
+    assert game.calls.pop()[2] == {"recipe_def_name": "ButcherCorpseFlesh", "repeat_mode": "Forever"}
+
+    game.bills = [{"load_id": 9, "recipe_def_name": "Make_Pemmican", "repeat_mode": "TargetCount", "target_count": 10}]
+    stock._craft({"item": "Pemmican", "keep": 50})
+    assert game.calls.pop() == ("PUT", "update?building_id=1&bill_id=9", {"repeat_mode": "TargetCount", "target_count": 50})
+    stock._craft({"item": "Pemmican", "keep": 0})
+    assert game.calls.pop()[:2] == ("DELETE", "remove?building_id=1&bill_id=9")
+
+    for item, why in (("Gun_Revolver", "Build one of: FueledSmithy"), ("MealLavish", "research"), ("Nonsense", "no recipe")):
+        with pytest.raises(ValueError, match=why):
+            stock._craft({"item": item})
+    assert not game.calls
+
+
+def test_stock_counts_what_colonists_can_use(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rle.rimapi.schemas import ResourceData
+
+    from rimharness import stock
+
+    def thing(name: str, n: int, x: int, **more: object) -> dict:
+        return {"def_name": name, "stack_count": n, "position": {"x": x, "z": 50}, **more}
+
+    things = [thing("Steel", 10, 50), thing("Steel", 500, 240), thing("Silver", 800, 55), thing("MealSimple", 2, 50),
+              thing("MealSurvivalPack", 9, 51), thing("WoodLog", 5, 50, is_forbidden=True), thing("Plant_Grass", 1, 50)]
+    monkeypatch.setattr(stock, "_ask", lambda method, path, body=None: things if "things" in path else [])
+
+    class State(SimpleNamespace):
+        def model_copy(self, update: dict) -> "State":
+            return State(**{**vars(self), **update})
+
+    told = ResourceData(food=1, medicine=0, steel=1, wood=0, components=0, silver=11935, power_net=0, items={"total": 1400})
+    state = State(map=SimpleNamespace(terrain=SimpleNamespace(colony_center=(50, 50))), colonists=[1, 2, 3], resources=told)
+    real = asyncio.run(stock.survey(state)).resources
+    assert (real.steel, real.silver, real.wood, real.items["MealSurvivalPack"]) == (10, 800, 0, 9)
+    said = stock.text(False)
+    assert "Steel: 10, reserve 120 -> LOW (500 more far away)" in said and "meals ready to eat: 11, reserve 12 -> LOW" in said
+    assert "WORKBENCHES" not in said and "none built yet" in stock.text(True)
+
+    def down(*a: object) -> None:
+        raise ValueError("the game is not answering")
+
+    monkeypatch.setattr(stock, "_ask", down)
+    assert asyncio.run(stock.survey(state)) is state and stock.text(False) == ""
+
+
+def test_give_looks_at_the_real_stock(monkeypatch: pytest.MonkeyPatch) -> None:
+    """It used to look at a list that RLE leaves empty, and refused everything."""
+    from rle.orchestration import game_loop
+    from rle.orchestration.action_executor import ActionExecutor
+
+    sent: list[dict] = []
+
+    class Client:
+        async def call(self, method: str, path: str, json: dict | None = None) -> None:
+            sent.append(json or {})
+
+    monkeypatch.setattr(game_loop, "_rimharness", lambda: SimpleNamespace(available=lambda item: 30))
+    order = {"target_pawn_id": "5", "def_name": "MedicineIndustrial"}
+    asyncio.run(ActionExecutor(Client())._h_give("", {**order, "count": 2}))
+    with pytest.raises(ValueError, match="has 30 MedicineIndustrial, not 31"):
+        asyncio.run(ActionExecutor(Client())._h_give("", {**order, "count": 31}))
+    assert len(sent) == 1

@@ -68,9 +68,9 @@ def write_goal(text: str) -> None:
     GOAL.write_text(text, encoding="utf-8")
 
 
-def seal() -> bool:
-    """A met player goal is consumed: the file goes away and the colony keeps living on its own."""
-    if not read_goal():
+def seal(goal: str) -> bool:
+    """A met goal is consumed and the colony keeps living on its own. One set meanwhile by the player stays."""
+    if not goal or read_goal() != goal:
         return False
     write_goal("")
     return True
@@ -224,7 +224,7 @@ async def review(harness: Any, state: Any) -> None:
         control.report("goal_error", reason=f"{type(exc).__name__}: {exc}"[:200])
         return
     _plan["tick"] = state.colony.tick  # an interrupted turn does not need to plan again
-    consumed = seal() if _plan["status"] == "done" else False
+    consumed = seal(goal) if _plan["status"] == "done" else False
     control.report("goal", goal=goal, status=_plan["status"], note=_plan["note"], consumed=consumed, steps=[
         {k: s[k] for k in ("text", "owner", "status", "measured", "evidence")} for s in _plan["steps"]])
 
@@ -247,7 +247,8 @@ def remember(step: Any, execution: Any) -> None:
 
 
 def _what(order: Any) -> str:
-    return str(order.parameters.get("def_name") or order.parameters.get("type") or "") if order.parameters else ""
+    p = order.parameters or {}
+    return str(p.get("def_name") or p.get("item") or p.get("type") or "")
 
 
 def last_failures() -> list[str]:

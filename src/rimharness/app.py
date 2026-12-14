@@ -326,7 +326,9 @@ class HarnessApp(App[None]):
                                    (f"  {owner}{': ' + proof if proof else ''}", "grey62")))
 
     def describe(self, kind: str, params: dict[str, Any], who: object) -> str:
-        what = params.get("def_name") or params.get("project") or params.get("plant_def") or params.get("type") or ""
+        what = next((params[k] for k in ("def_name", "item", "project", "plant_def", "type") if params.get(k)), "")
+        if kind == "craft":
+            what = f"{what}, keep {params['keep']}" if params.get("keep") is not None else f"{what} x{params.get('count') or 1}"
         target = f" → {self.names.get(str(who), f'colonist {who}')}" if who else ""
         return f"{ACTIONS.get(kind, kind)} {what}".strip() + target
 

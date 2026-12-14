@@ -108,6 +108,17 @@ def test_playing_turns_from_start_to_finish(world: World) -> None:
     # a stockpile in one corner of the farm: every order still reaches the game, which is the one to judge
     assert len(world.farms) == 2 and "already" not in said
 
+    # crafting: ordered on the first turn, updated instead of repeated on the second; what can't be made says why
+    assert [(b["recipe_def_name"], b["target_count"]) for b in world.bills] == [("CookMealSimple", 10)], said
+    assert sum("bill/update" in path for path, _ in world.posts) == 1
+    assert "craft MealSimple, keep 10" in said and "Build one of: CraftingSpot" in " ".join(said.split())
+    cook = world.prompts("resource_manager")
+    assert "NONE, it stands idle" in cook[0] and "CookMealSimple keep 10" in cook[1]
+
+    # they know what they really have: near and not forbidden, stored or not
+    assert "ComponentIndustrial: 30, reserve 6" in cook[0] and "Steel: 9, reserve 120 -> LOW" in cook[0]
+    assert "WORKBENCHES" not in world.prompts("construction_planner")[0] and "STOCK near" in world.prompts("construction_planner")[0]
+
     # the sites they got are free ones worked out this turn, and they know where the wood is
     for p in world.prompts("resource_manager"):
         assert "FARM SITE (free fertile soil" in p and "TREES (the source of WoodLog)" in p and "(verified" not in p

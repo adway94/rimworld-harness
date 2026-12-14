@@ -33,6 +33,8 @@ DEFAULTS: dict[str, Any] = {
     "mode": "queue",  # what Enter does with an order: queue, steer or interrupt
     "language": "English",  # what the agents write their reasons in
     "save_keep": 10,  # turn-saves kept between turns; 0 turns them off
+    # stock worth keeping per colonist, as a hint for the agents: "meals", "medicine" or any def name
+    "reserve": {"meals": 4, "medicine": 3, "WoodLog": 40, "Steel": 40, "ComponentIndustrial": 2},
 }
 
 
