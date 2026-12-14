@@ -20,7 +20,8 @@ from rich.text import Text
 from textual.widgets import Static
 
 from rimharness import (
-    agents, chief, control, engine, games, goals, history, knowledge, layout, models, prompts, quests, screens, stock, supply,
+    agents, chief, control, engine, games, goals, guides, history, knowledge, layout, models, prompts, quests, screens,
+    stock, supply, wiki,
 )
 from rimharness.app import HarnessApp, Picker, model_rows
 
@@ -49,7 +50,9 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     control._started.clear()
     control._taken.clear()
     control._active.clear()
-    prompts._questions.clear()
+    for name, value in (("_questions", {}), ("_answers", {}), ("_answered", []), ("FOLDER", tmp_path / "guides")):
+        monkeypatch.setattr(guides, name, value)
+    monkeypatch.setattr(wiki, "FILE", tmp_path / "wiki.json")
     return tmp_path
 
 
@@ -183,13 +186,15 @@ def test_pause_holds_until_resumed(sandbox: Path) -> None:
 
 
 @pytest.mark.skipif(not knowledge.DB.exists(), reason="knowledge base not built")
-def test_knowledge_and_prompt(sandbox: Path) -> None:
+def test_knowledge_and_prompt(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     assert knowledge.search("camas")[0].startswith("Bed ")
     assert knowledge.search("butcher table")[0].startswith("TableButcher ")
     goals.write_goal("a wooden cabin")
     put(sandbox, 0, False, (1, "build 3 beds"))
     control._take(control._new())
     prompts.receive("medical_officer", {"questions": ["hospital bed", 3, "", "x", "y"]})
+    monkeypatch.setattr(wiki, "look_up", lambda q: "")
+    guides.look_up(1)
     p = prompts.extend("medical_officer")
     assert "a wooden cabin" in p and "build 3 beds" in p and "Q: hospital bed" in p and "HospitalBed [Building]" in p
 
@@ -1192,3 +1197,49 @@ def test_a_quiet_turn_is_cut_by_what_is_new(monkeypatch: pytest.MonkeyPatch) -> 
     assert watch.trouble() == "Raid"
     people.pop()
     assert watch.trouble() == "Leo is no longer with the colony"
+
+
+def test_guides_fit_the_moment_and_the_player_adds_their_own(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    for name, value in (("FOLDER", tmp_path / "guides"), ("_pieces", []), ("_seen", [])):
+        monkeypatch.setattr(guides, name, value)
+    monkeypatch.setattr(knowledge, "tips", lambda: [("Tip", "Boomrats explode when they die.")])
+    first = lambda q: guides.search(q, 1)[0].title  # noqa: E731
+    assert first("Conseguir madera talando") == "Wood runs out" and first("Bob está sangrando") == "Wounds"
+    assert first("Pen needed") == "Animals and pens" and first("sembrar arroz") == "How much to plant"
+    assert guides.search("boomrats die", 1)[0].source == "game" and not guides.search("zzz qqq")
+    assert all(len(p.text) <= guides.LONG and p.about for p in guides.pieces())
+
+    guides.FOLDER.mkdir()
+    (guides.FOLDER / "moat.txt").write_text("A moat of deep water around the base stops every raider.", encoding="utf-8")
+    assert guides.search("moat around the base", 1)[0].source == "moat.txt"
+    assert "- moat: A moat of deep water" in guides.text("moat", 1)
+
+
+def test_questions_go_to_the_game_the_guides_and_then_the_wiki(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    asked: list[dict] = []
+
+    def api(**params: object) -> dict:
+        asked.append(params)
+        if params["action"] == "query":
+            return {"query": {"search": [{"title": "Deep drill"}] if "drill" in str(params["srsearch"]) else []}}
+        return {"parse": {"text": {"*": "<table><p>" + "x " * 90 + "</p></table><p>Nothing about that here, only a long line of other matters.</p>"
+                                        "<p>A <b>deep drill</b> digs metals from under the ground &amp; needs power to work.</p>"}}}
+
+    monkeypatch.setattr(knowledge, "search", lambda q, n: [])
+    monkeypatch.setattr(wiki, "FILE", tmp_path / "wiki.json")
+    monkeypatch.setattr(wiki, "_api", api)
+    monkeypatch.setattr(engine, "CONFIG", tmp_path / "config.json")
+    guides.ask("research_director", ["deep drill", "rice field"])
+    guides.look_up(10)
+    said = guides.answers("research_director")
+    assert "deep drill digs metals from under the ground & needs power" in said and "xx" not in said.replace(" ", "")
+    assert "https://rimworldwiki.com/wiki/Deep_drill" in said and "How much to plant" in said
+    assert len(asked) == 2  # the guides know about rice: the wiki is not asked
+    guides.look_up(10)
+    assert guides.answers("research_director") == said  # the same turn, thought again
+    guides.ask("research_director", ["wiki: deep drill", "wiki: rice"])
+    guides.look_up(11)
+    assert len(asked) == 3 and "Deep_drill" in guides.answers("research_director")  # kept from before; rice was not
+
+    engine.write_json(engine.CONFIG, {"wiki": False})
+    assert wiki.look_up("gravship") == "" and len(asked) == 3

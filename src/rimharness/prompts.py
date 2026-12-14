@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from rimharness import agents, chief, control, engine, goals, knowledge, layout, quests, stock, supply
+from rimharness import agents, chief, control, engine, goals, guides, knowledge, layout, quests, stock, supply
 
 logger = logging.getLogger("rimharness")
 MAX_FACTS = 7000  # characters per agent: about 2K tokens
@@ -22,7 +22,6 @@ BASICS = [
     "SolarGenerator", "WindTurbine", "Battery", "PowerConduit", "Sandbags", "Barricade", "TrapSpike",
     "Turret_MiniTurret", "Grave",
 ]
-_questions: dict[str, list[str]] = {}
 
 
 def extend(role: str) -> str:
@@ -80,16 +79,15 @@ def _extend(role: str) -> str:
     if text:
         p.append("GAME FACTS (from this game's own data files; trust them over memory, use these exact "
                  "def names):\n" + text)
-    if _questions.get(role):
-        t = "ANSWERS TO YOUR QUESTIONS FROM LAST TURN (game data lookup):\n"
-        for q in _questions[role]:
-            hits = knowledge.search(q, 4)
-            t += f"Q: {q}\n" + ("".join(f"- {x}\n" for x in hits) or "- nothing found in the game data\n")
-        p.append(t)
+    if (task := chief.task(role)) and (advice := guides.text(" ".join([task, *orders[:1]]), 2)):
+        p.append(advice)
+    if told := guides.answers(role):
+        p.append(told)
     p.append(
-        "If you are unsure about an object, cost, size, plant, recipe or research, do not guess: add an optional "
-        'top-level key "questions": ["short keywords", ...] (max 3) next to "actions". The game data for them '
-        "arrives next turn."
+        "If you are unsure about an object, cost, recipe or research, or about how something is done well, do not guess: "
+        'add an optional top-level key "questions": ["short keywords in English", ...] (max 3) next to "actions". The game '
+        "data, the guides and, when they do not know, the RimWorld wiki answer them next turn. Start one with "
+        '"wiki:" to ask the wiki directly.'
     )
     p.append(
         f'Write every "reason" and the "summary" in {engine.language()}. Keep JSON '
@@ -101,6 +99,4 @@ def _extend(role: str) -> str:
 def receive(role: str, plan: dict[str, Any]) -> None:
     """Keep the questions of an agent so its next prompt answers them, and what it tells the chief."""
     chief.listen(role, plan)
-    asked = plan.get("questions")
-    asked = asked if isinstance(asked, list) else []
-    _questions[role] = [str(x).strip()[:120] for x in asked if str(x).strip()][:3]
+    guides.ask(role, plan.get("questions"))

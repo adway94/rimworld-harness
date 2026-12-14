@@ -23,7 +23,7 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.suggester import SuggestFromList
 from textual.widgets import Footer, Input, RichLog, Static
 
-from rimharness import agents, engine, games, history, knowledge, models
+from rimharness import agents, engine, games, guides, history, knowledge, models
 from rimharness.goals import read_goal, write_goal
 from rimharness.screens import Editor, NewGame, Picker, Team, TurnView, game_rows, model_rows, run_rows, turn_rows
 
@@ -68,7 +68,7 @@ COMMANDS = {
     "/push": "push the queue now (or Ctrl+S)",
     "/edit": "fix a queued order (/edit 2; Up arrow = the last one)",
     "/remove": "drop a queued order (/remove 2)",
-    "/search": "look up game data (/search bed)",
+    "/search": "look up the game data and the guides (/search bed)",
     "/interval": "seconds the game runs between turns (/interval 60)",
     "/help": "this help",
     "/quit": "stop everything and close",
@@ -279,6 +279,9 @@ class HarnessApp(App[None]):
             self.agents = dict.fromkeys(self.roster, "thinking")
         elif kind == "goal":
             self.on_goal(e)
+        elif kind == "wiki":
+            self.say(f"  ? {self.roster.get(e['agent'], (e['agent'], ''))[0]} looked up \"{e['question']}\" in the wiki: "
+                     f"{e['found'][:160]}…", "yellow")
         elif kind == "alarm":
             self.say(f"⚠ {e['reason']}: the next turn starts now", "bold yellow")
         elif kind == "supply":
@@ -446,7 +449,7 @@ class HarnessApp(App[None]):
                 self.say(f"  ⎿ {self.describe(str(a.get('action_type')), params, a.get('target_colonist_id'))}: "
                          f"{str(a.get('reason', ''))[:220]}", "grey62")
         for q in questions[:3] if isinstance(questions, list) else []:
-            self.say(f"  ? asks: {q} (answered from the game data next turn)", "yellow")
+            self.say(f"  ? asks: {q} (answered next turn)", "yellow")
 
     @work(thread=True, exclusive=True, group="names")
     def load_names(self) -> None:

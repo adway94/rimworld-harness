@@ -48,6 +48,7 @@ parallel → merge their actions → send them → run the game for `interval` s
 | `history.py` | Reads the files of a run into turns: times, tokens, orders. The live screen and `/turns` share it |
 | `supply.py` | What the ordered buildings still need, and the agent who gets it |
 | `stock.py` | What the colony really has, suggested reserves, and the `craft` action |
+| `guides.py`, `guide.md`, `wiki.py` | How to play well: pieces of guides that fit the moment, answers to the agents' questions, and the wiki as the last resort |
 | `quests.py`, `knowledge.py` | Active quests; search index over the game's own data files |
 | `hooks.py` | The only module the patched RLE imports |
 
@@ -69,6 +70,12 @@ $env:PYTHONPATH = "src"; RLE\.venv\Scripts\python -m pytest tests
 - `test_end_to_end.py`: the real app and RLE play turns against `fake_world.py`, a pretend game and model over HTTP.
 
 No test may touch `data/`, the real saves, the real game or a real model: patch the paths, as the fixtures do.
+
+## Knowledge and copyright
+
+`guide.md` is written for this repository in our own words. Never paste a wiki or somebody's guide into it: the tips of
+the game and the player's guides are read from their computer, and `wiki.py` takes one short excerpt of one page when an
+agent asks, with its address. The wiki's robots.txt does not allow training on it nor copying it whole.
 
 ## Things that already went wrong
 

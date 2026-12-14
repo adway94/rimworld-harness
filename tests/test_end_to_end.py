@@ -15,7 +15,7 @@ import pytest
 from fake_world import World
 from textual.widgets import RichLog
 
-from rimharness import HOME, agents, engine, games, goals, history, models
+from rimharness import HOME, agents, engine, games, goals, guides, history, models, wiki
 from rimharness.app import HarnessApp
 
 pytestmark = pytest.mark.skipif(not (HOME / "RLE/scripts/run_scenario.py").exists(), reason="RLE is not installed")
@@ -36,7 +36,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
             (engine, "DATA", data), (engine, "CONFIG", data / "config.json"), (engine, "RUNS", tmp_path / "runs"),
             (models, "FILE", data / "models.toml"), (agents, "FOLDER", data / "agents"), (goals, "GOAL", data / "goal.txt"),
             (games, "SAVES", tmp_path / "saves"), (games, "INDEX", data / "games.json"),
-            (games, "BACKUPS", data / "backups"), (engine, "another_run", lambda: False)):
+            (games, "BACKUPS", data / "backups"), (guides, "FOLDER", data / "guides"), (wiki, "FILE", data / "wiki.json"), (engine, "another_run", lambda: False)):
         monkeypatch.setattr(module, name, value)
     games.SAVES.mkdir()
     roles = {"You are the chief of a RimWorld colony": "chief", "NIGHT-WATCH": "night_watch"}
@@ -55,7 +55,7 @@ max_tokens = 7000
 [models."fake:1".request]
 top_p = 0.9
 """, encoding="utf-8")
-    engine.write_json(engine.CONFIG, {"server": "box", "model": "fake:1", "interval": 1, "game": "Home"})
+    engine.write_json(engine.CONFIG, {"server": "box", "model": "fake:1", "interval": 1, "game": "Home", "wiki": False})
     yield w
     w.close()
 
@@ -328,7 +328,7 @@ def test_quiet_turns_ask_only_the_chief_and_an_alarm_ends_them(world: World) -> 
     world.quiet = True
 
     def player(app: HarnessApp) -> None:
-        if app.turn == 2 and app.state.startswith("running"):
+        if app.turn == 2 and app.state.startswith("running") and len(world.prompts("chief")) == 2:
             world.routes["/api/v1/ui/alerts?map_id=0"] = [{"label": "Raid", "priority": "Critical"}]
             world.quiet = False
 

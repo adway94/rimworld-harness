@@ -22,7 +22,7 @@ from pathlib import Path
 from rimharness import DATA
 
 DB = DATA / "knowledge.db"
-VERSION = 2  # of what is stored for each object; an older index is built again
+VERSION = 3  # of what is stored for each object; an older index is built again
 
 DEF_TYPES = {
     "ThingDef", "TerrainDef", "RecipeDef", "ResearchProjectDef", "HediffDef", "TraitDef",
@@ -262,6 +262,35 @@ def ready() -> bool:
         con.close()
 
 
+def _read_tips(data: Path) -> list[tuple[str, str]]:
+    """What the game itself teaches, without the parts about its windows, the mouse or the keyboard."""
+    out = []
+    for f in (f for pack in sorted(data.iterdir()) for f in (pack / "Defs").rglob("*.xml")):
+        raw = f.read_bytes()
+        if b"<ConceptDef" not in raw and b"<TipSetDef" not in raw:
+            continue
+        try:
+            root = ET.fromstring(raw)
+        except ET.ParseError:
+            continue
+        out += [(n.findtext("label") or "", n.findtext("helpText") or "") for n in root.iter("ConceptDef")]
+        out += [("Tip", x) for n in root.iter("TipSetDef") for x in _items(n, "tips")]
+    clean = ((title.strip().capitalize(), re.sub(r"\\n|\s+", " ", text).strip()) for title, text in out)
+    return [(title, text) for title, text in clean
+            if text and not re.search(r"(?i)\{|click|mouse|button|camera|\btab\b|hotkey|controller", f"{title} {text}")]
+
+
+def tips() -> list[tuple[str, str]]:
+    """(title, text) of the game's own advice."""
+    if not ready():
+        return []
+    con = _connect()
+    try:
+        return con.execute("SELECT title, text FROM tip").fetchall()
+    finally:
+        con.close()
+
+
 def build() -> int:
     data = data_dir()
     spanish = load_spanish(data)
@@ -270,6 +299,8 @@ def build() -> int:
     tmp.unlink(missing_ok=True)
     con = sqlite3.connect(tmp)
     con.execute(f"PRAGMA user_version = {VERSION}")
+    con.execute("CREATE TABLE tip(title TEXT, text TEXT)")
+    con.executemany("INSERT INTO tip VALUES(?,?)", _read_tips(data))
     con.execute("CREATE TABLE entry(id INTEGER PRIMARY KEY, def TEXT, type TEXT, kind TEXT, pack TEXT, "
                 "label TEXT, label_es TEXT, facts TEXT, description TEXT)")
     con.execute("CREATE VIRTUAL TABLE idx USING fts5(name, body, tokenize='unicode61 remove_diacritics 2')")

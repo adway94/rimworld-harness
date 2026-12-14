@@ -51,6 +51,10 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   each of the last turns (`<save> (AI) t12`) to go back to. `/save <name>` keeps the open colony under another name. If the game is closed, the mod is missing or the save does not exist, it says so.
 - **Game knowledge.** A local search index is built from your own copy of the game, DLC included. Agents get
   the facts that matter for the goal and can ask questions that are answered on their next turn.
+- **Guides on playing well.** The chief and the agents get short advice that fits the moment, from a
+  [guide](src/rimharness/guide.md) written for this harness, the tips inside your copy of the game, and your own
+  guides: leave `.md` or `.txt` files in `data/guides/`. When none of them answers an agent's question, it looks for it
+  in the [RimWorld wiki](https://rimworldwiki.com) (CC BY-SA 3.0). Only the words of the question are sent there.
 - **Nothing runs behind your back.** Closing the window kills the AI and pauses the game. A turn that
   failed is not played: if the model stops answering, the game stays paused and the turn is tried again until it
   does; if less than half of the agents answer twice in a row, the run stops there and waits for you. The computer
@@ -112,6 +116,7 @@ temperature = 0.6
 | --- | --- |
 | `language` | Language the agents write their reasons in |
 | `save_keep` | Turn snapshots to keep (10); `0` turns them off |
+| `wiki` | Look up in the RimWorld wiki what nothing else answers (`true`); `false` keeps the agents offline |
 | `reserve` | Suggested stock per colonist: `meals`, `medicine` or any def name, e.g. `{"meals": 4, "Steel": 40}` |
 
 Set `RIMWORLD_DATA` if the game is not in a usual Steam folder.

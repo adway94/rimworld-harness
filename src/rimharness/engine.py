@@ -33,6 +33,7 @@ DEFAULTS: dict[str, Any] = {
     "mode": "queue",  # what Enter does with an order: queue, steer or interrupt
     "language": "English",  # what the agents write their reasons in
     "save_keep": 10,  # copies of the last turns to go back to; 0 = none. The game itself is saved every turn
+    "wiki": True,  # look up in the RimWorld wiki what the game's data and the guides do not answer
     # stock worth keeping per colonist, as a hint for the agents: "meals", "medicine" or any def name
     "reserve": {"meals": 4, "medicine": 3, "WoodLog": 40, "Steel": 40, "ComponentIndustrial": 2},
 }

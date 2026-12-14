@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import agents, control, engine, goals, knowledge, layout, quests, stock, supply
+from rimharness import agents, control, engine, goals, guides, knowledge, layout, quests, stock, supply
 
 logger = logging.getLogger("rimharness")
 NAME = "colony_chief"
@@ -35,7 +35,7 @@ Reply with ONLY one JSON object:
 "work": {"<colonist name>": {"<WorkType>": <1-4>}}, \
 "steps": [{"text": "<concrete outcome>", "owner": "<agent name>", "status": "todo|doing|done|blocked", \
 "check": {...} or null, "evidence": "<what in the data shows its status>"}], "goal_met": true|false, \
-"blocked": true|false, "note": "<one or two sentences for the player: progress, or what blocks it>"}
+"blocked": true|false, "note": "<one or two sentences for the player: progress, or what blocks it>", "questions": ["<short keywords in English>"]}
 
 quiet: true when nobody needs a new order: people have work, food and beds, what was ordered is on its way with its \
 materials, and nothing is wrong. Then no agent is asked, the game runs longer, and it stops by itself if somebody is hurt, \
@@ -77,6 +77,8 @@ one means three separate bedrooms, a single room with three beds counts as one
   {"type": "days", "count": 10}                                    colony age in days
 - "measured" in the previous plan is the real result. If a step you believed done measures false, it is not done.
 - goal_met is true only when the whole goal, as the player wrote it, is achieved right now.
+- questions: up to 3 things you would play better knowing, such as how to face a danger or what something needs. The game \
+data, the guides or the RimWorld wiki answer them next turn. Usually [].
 - blocked is true only when no agent can move the goal forward; say in note what the player could do."""
 
 
@@ -131,6 +133,10 @@ def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now
     if asking := quests.active():
         parts.append("ACTIVE QUESTS (the quest_runner handles them):\n"
                      + "\n".join(f"- {q['name']}: {q['description'][:200]}" for q in asking))
+    if advice := guides.text(_moment(goal, orders, facts), 3):
+        parts.append(advice)
+    if told := guides.answers(NAME):
+        parts.append(told)
     if steps := goals.previous(facts):
         parts.append(f"PREVIOUS PLAN FOR THE GOAL:\n{json.dumps(steps, ensure_ascii=False)}")
     if _turn["priorities"]:
@@ -141,6 +147,15 @@ def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now
         parts.append("LAST TURN:\n" + "\n".join(last))
     parts.append(f"Write priorities, tasks, text, evidence and note in {engine.language()}. Reply with ONLY the JSON object.")
     return "\n\n".join(parts)
+
+
+def _moment(goal: str, orders: list[str], facts: dict[str, Any]) -> str:
+    """What is going on, in words the guides can be searched by."""
+    heat = facts.get("temperature")
+    return " ".join([
+        goal, *orders, *facts.get("alerts", ()), "first days start" if facts.get("day", 9) < 4 else "",
+        "raid enemy fight" if any(t["enemies"] for t in facts.get("threats", ())) else "",
+        "" if heat is None else "winter cold" if heat < 3 else "heat summer" if heat > 35 else ""])
 
 
 # ---------------------------------------------------------------- what it decides
@@ -238,6 +253,7 @@ async def review(harness: Any, state: Any) -> Any:
         _lead(harness, False)
         return None
     _turn.update(key=key, plan=plan)
+    guides.ask(NAME, answer.get("questions"))
     _notes.clear()
     _lead(harness, True)
     names = {c.colonist_id: c.name for c in state.colonists}
@@ -255,6 +271,11 @@ async def review(harness: Any, state: Any) -> Any:
 
 
 # ---------------------------------------------------------------- the rest of the team
+
+def task(role: str) -> str:
+    """What the chief gave an agent to do this turn."""
+    return _turn["tasks"].get(role) or ""
+
 
 def for_agent(role: str) -> str:
     """The chief's decisions, as one agent reads them."""
