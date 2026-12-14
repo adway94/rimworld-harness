@@ -1,0 +1,14 @@
+# Personal settings, goal and the knowledge base (built from your own copy of the game)
+/data/
+/runs/
+/backup-saves-*/
+
+# Third-party code and local tooling
+/RLE/
+/rle-harness-opencode/
+/python/
+/tools/
+
+__pycache__/
+.pytest_cache/
+*.log

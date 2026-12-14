@@ -1,0 +1,172 @@
+"""Offline tests: no game, no model server."""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+import pytest
+
+from rimharness import control, engine, knowledge, prompts
+from rimharness.app import HarnessApp, ModelPicker
+
+
+@pytest.fixture(autouse=True)
+def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    monkeypatch.setenv("RIMHARNESS_RUN_DIR", str(tmp_path))
+    monkeypatch.setattr(prompts, "GOAL", tmp_path / "goal.txt")
+    monkeypatch.setattr(engine, "CONFIG", tmp_path / "config.json")
+    monkeypatch.setattr(engine, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(engine, "GAME", "http://127.0.0.1:9")
+    monkeypatch.setattr(control, "_push", 0)
+    monkeypatch.setattr(control, "_last", {})
+    control._taken.clear()
+    control._active.clear()
+    prompts._questions.clear()
+    return tmp_path
+
+
+def put(folder: Path, push: int = 0, paused: bool = False, *orders: tuple[int, str]) -> None:
+    engine.write_json(folder / "control.json", {
+        "push": push, "paused": paused, "orders": [{"id": i, "text": t} for i, t in orders]})
+
+
+def kinds(folder: Path) -> list[str]:
+    return [e["kind"] for e in engine.Tail(folder / "harness.jsonl").read()]
+
+
+def test_push_cancels_the_turn_and_thinks_again_with_the_order(sandbox: Path) -> None:
+    cancelled, seen = [], []
+
+    async def think() -> str:
+        seen.append(control.orders())
+        if len(seen) == 1:
+            put(sandbox, 1, False, (7, "build a wall"))
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelled.append(True)
+                raise
+        return "plan"
+
+    put(sandbox)
+    assert asyncio.run(control.turn(think, 0)) == "plan"
+    assert cancelled == [True] and seen == [[], ["build a wall"]]
+    assert kinds(sandbox) == ["thinking", "interrupted", "taken", "thinking"]
+
+
+def test_orders_expire() -> None:
+    folder = Path(engine.CONFIG).parent
+
+    async def think() -> list[str]:
+        return control.orders()
+
+    async def go() -> list[list[str]]:
+        put(folder, 0, False, (1, "x"))
+        return [await control.turn(think, i) for i in range(control.ORDER_TURNS + 1)]
+
+    assert asyncio.run(go()) == [["x"]] * control.ORDER_TURNS + [[]]
+
+
+def test_push_during_the_wait_or_the_execution_cuts_the_wait(sandbox: Path) -> None:
+    async def pause() -> None: ...
+
+    put(sandbox, 1)
+    t = time.monotonic()
+    asyncio.run(control.wait(20, pause))
+    assert time.monotonic() - t < 2
+
+
+def test_pause_holds_until_resumed(sandbox: Path) -> None:
+    calls = []
+
+    async def pause() -> None:
+        calls.append("game paused")
+
+    async def go() -> None:
+        put(sandbox, 0, True)
+        held = asyncio.create_task(control.wait(20, pause))
+        await asyncio.sleep(0.6)
+        assert not held.done() and calls == ["game paused"]
+        put(sandbox)
+        await asyncio.wait_for(held, 10)
+
+    asyncio.run(go())
+
+
+@pytest.mark.skipif(not knowledge.DB.exists(), reason="knowledge base not built")
+def test_knowledge_and_prompt(sandbox: Path) -> None:
+    assert knowledge.search("camas")[0].startswith("Bed ")
+    assert knowledge.search("butcher table")[0].startswith("TableButcher ")
+    prompts.write_goal("a wooden cabin")
+    put(sandbox, 0, False, (1, "build 3 beds"))
+    control._take_orders()
+    prompts.receive("medical_officer", {"questions": ["hospital bed", 3, "", "x", "y"]})
+    p = prompts.extend("medical_officer")
+    assert "a wooden cabin" in p and "build 3 beds" in p and "Q: hospital bed" in p and "HospitalBed [Building]" in p
+
+
+def test_stopping_does_not_wait_for_a_slow_call() -> None:
+    import threading
+
+    stop = threading.Event()
+    threading.Timer(0.3, stop.set).start()
+    t = time.monotonic()
+    with pytest.raises(engine.Cancelled):
+        engine.interruptible(lambda: time.sleep(15), stop)
+    assert time.monotonic() - t < 3
+
+
+def test_app_queue_edit_push_and_run(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def go() -> None:
+        app = HarnessApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            box = app.query_one("#prompt")
+
+            async def enter(s: str) -> None:
+                box.value = s
+                await pilot.press("enter")
+                await pilot.pause()
+
+            await enter("build a cabin")
+            await enter("plant rice")
+            await pilot.press("up")  # recall the last one to fix it
+            assert box.value == "plant rice" and [o["text"] for o in app.queue] == ["build a cabin"]
+            await enter("plant corn")
+            await enter("/remove 1")
+            assert [o["text"] for o in app.queue] == ["plant corn"]
+            await enter("/goal survive")
+            assert prompts.read_goal() == "survive"
+
+            # a run whose RLE is a stand-in process
+            run = engine.Run({**app.cfg, "turns": 2})
+            run.proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            monkeypatch.setattr(run, "start", lambda n: None)
+            app.run_ = run
+            app.launch(run, 1)
+            box.value = "fire!"
+            await pilot.press("ctrl+s")
+            c = json.loads((run.dir / "control.json").read_text(encoding="utf-8"))
+            assert c["push"] == 1 and [o["text"] for o in c["orders"]] == ["plant corn", "fire!"]
+            with open(run.dir / "harness.jsonl", "w", encoding="utf-8") as f:
+                f.write(json.dumps({"ts": 1, "kind": "taken", "ids": [o["id"] for o in c["orders"]]}) + "\n")
+                f.write(json.dumps({"ts": 2, "kind": "thinking", "turn": 1, "active": []}) + "\n")
+            app.poll()
+            assert app.queue == [] and app.state.startswith("thinking")
+            await enter("/pause")
+            assert json.loads((run.dir / "control.json").read_text(encoding="utf-8"))["paused"] is True
+            await enter("/stop")
+            assert app.run_ is None and run.proc.poll() is not None
+
+            app.pick_model({"off": [], "box": [("m1", ""), ("m2", "loaded")]})
+            await pilot.pause()
+            assert isinstance(app.screen, ModelPicker)
+            await pilot.press("down", "enter")
+            await pilot.pause()
+            assert (app.cfg["server"], app.cfg["model"]) == ("box", "m2")
+
+    asyncio.run(go())

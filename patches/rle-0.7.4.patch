@@ -1,0 +1,389 @@
+diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
+index eea9783..5a2407d 100644
+--- a/src/rle/harness/felix/agents/base_role.py
++++ b/src/rle/harness/felix/agents/base_role.py
+@@ -5,6 +5,8 @@ from __future__ import annotations
+ import asyncio
+ import json
+ import logging
++import os
++import sys
+ import time
+ from abc import abstractmethod
+ from typing import Any, ClassVar, Tuple
+@@ -55,6 +57,9 @@ _SHARED_SYSTEM_PREFIX = (
+     "Hauling, Cleaning, Research. Use EXACTLY these names.\n"
+     "- blueprint: Place a building. params: {\"def_name\": \"Wall\", \"x\": int, "
+     "\"z\": int, \"stuff_def\": \"WoodLog\", \"rotation\": 0}.\n"
++    "- room: Build a whole closed room (walls + one door) at once. params: {\"x1\": int, "
++    "\"z1\": int, \"x2\": int, \"z2\": int, \"stuff_def\": \"WoodLog\", \"door_x\": int, "
++    "\"door_z\": int}. Outer corners, 4-15 cells per side; the door goes on an edge, not a corner.\n"
+     "- growing_zone: Create growing zone. params: {\"plant_def\": \"Plant_Potato\", "
+     "\"x1\": int, \"z1\": int, \"x2\": int, \"z2\": int}. "
+     "If a growing zone already covers the cells, do not recreate it.\n"
+@@ -121,13 +126,11 @@ _BOOTSTRAP_PLAYBOOK = (
+     "plant_def=Plant_Rice (fastest food). Create this zone ONCE — if a "
+     "growing zone already exists, do NOT create another.\n\n"
+     "TICK 2 (SHELTER — most critical):\n"
+-    "- blueprint Wall: place 5x5 rectangle using SHELTER SITE from MAP_SUMMARY. "
+-    "Use stuff_def=WoodLog. Leave one gap for a Door.\n"
+-    "- blueprint Door: in the gap of the wall rectangle\n"
++    "- room: one closed room using the SHELTER SITE corners from MAP_SUMMARY, stuff_def=WoodLog\n"
+     "- blueprint Bed: inside the shelter for EACH colonist (3 beds)\n\n"
+     "TICK 3 (COOKING + RESEARCH):\n"
+     "- blueprint Campfire or FueledStove: inside shelter for cooking\n"
+-    "- blueprint ResearchBench: inside shelter\n"
++    "- blueprint SimpleResearchBench: inside shelter\n"
+     "- research_target: set to Electricity or Smithing\n\n"
+     "TICK 4+ (EXPAND):\n"
+     "- designate_area Mine: target ore from MAP_SUMMARY\n"
+@@ -140,6 +143,18 @@ _BOOTSTRAP_PLAYBOOK = (
+ )
+ 
+ 
++def _rimharness() -> Any:
++    """Local change: rimharness.prompts, or None when RLE runs without the harness app."""
++    src = os.environ.get("RIMHARNESS_SRC")
++    if not src:
++        return None
++    if src not in sys.path:
++        sys.path.insert(0, src)
++    from rimharness import prompts  # type: ignore[import-not-found]
++
++    return prompts
++
++
+ class RimWorldRoleAgent(LLMAgent):
+     """Base class for RLE role agents.
+ 
+@@ -173,7 +188,8 @@ class RimWorldRoleAgent(LLMAgent):
+             velocity=velocity,
+             agent_type=self.ROLE_NAME,
+             temperature_range=temperature_range or self.TEMPERATURE_RANGE,
+-            max_tokens=max_tokens or 4096,
++            # Local change: reasoning models spend 4096 thinking and return an empty answer.
++            max_tokens=max_tokens or int(os.environ.get("RLE_MAX_TOKENS") or 4096),
+             token_budget=token_budget,
+         )
+         self._last_action_plan: ActionPlan | None = None
+@@ -510,6 +526,7 @@ class RimWorldRoleAgent(LLMAgent):
+         allowed = ", ".join(sorted(self.ALLOWED_ACTIONS))
+         user_prompt = (
+             "\n".join(parts)
++            + (own.extend(self.ROLE_NAME) if (own := _rimharness()) else "")
+             + _RESPONSE_FORMAT_REMINDER
+             + f" Valid action_type values for this role: {allowed}."
+         )
+@@ -550,6 +567,9 @@ class RimWorldRoleAgent(LLMAgent):
+                 f'"actions" must be a list, got {type(data["actions"]).__name__}',
+             )
+ 
++        if own := _rimharness():
++            own.receive(self.ROLE_NAME, data)
++
+         actions: list[Action] = []
+         for raw_action in data["actions"]:
+             action_type = raw_action.get("action_type", "")
+diff --git a/src/rle/harness/felix/agents/construction_planner.py b/src/rle/harness/felix/agents/construction_planner.py
+index cba891b..9cb094c 100644
+--- a/src/rle/harness/felix/agents/construction_planner.py
++++ b/src/rle/harness/felix/agents/construction_planner.py
+@@ -14,6 +14,7 @@ class ConstructionPlanner(RimWorldRoleAgent):
+     ROLE_NAME: ClassVar[str] = "construction_planner"
+     ALLOWED_ACTIONS: ClassVar[set[str]] = {
+         "blueprint",
++        "room",
+         "designate_area",
+         "work_priority",
+         "no_action",
+@@ -74,13 +75,16 @@ class ConstructionPlanner(RimWorldRoleAgent):
+ 
+     def _get_role_description(self) -> str:
+         return (
+-            "You manage colony infrastructure. Use blueprint to place buildings: "
++            "You manage colony infrastructure. To build a shelter or any closed room use ONE room action "
++            "(walls + door), never wall by wall, and put furniture strictly INSIDE its outline with "
++            "blueprint. Do not queue a room again if its walls already exist. "
++            "Use blueprint to place single buildings: "
+             "Wall, Door, Bed, StandingLamp, Campfire, FueledStove, "
+-            "Butcher, ResearchBench, SolarGenerator, Battery. "
++            "TableButcher, SimpleResearchBench, SolarGenerator, Battery. "
+             "Use designate_area with type=Deconstruct to remove obstacles. "
+-            "Early game priority: 1) Walls+Door for shelter (5x5 minimum), "
++            "Early game priority: 1) room for shelter (outer size 7x7 is good), "
+             "2) Beds inside shelter, 3) Campfire or FueledStove for cooking, "
+-            "4) ResearchBench. Materials: WoodLog (early), BlocksGranite (late). "
++            "4) SimpleResearchBench. Materials: WoodLog (early), BlocksGranite (late). "
+             "Check colonist Construction skill — assign best builder via "
+             "work_priority Construction=1."
+         )
+diff --git a/src/rle/harness/felix/harness.py b/src/rle/harness/felix/harness.py
+index 8b494f1..4da352f 100644
+--- a/src/rle/harness/felix/harness.py
++++ b/src/rle/harness/felix/harness.py
+@@ -10,7 +10,9 @@ feedback, helix visualisation, generation-id / token accounting.
+ from __future__ import annotations
+ 
+ import asyncio
++import os
+ import logging
++import sys
+ import time as _time
+ from contextlib import AbstractContextManager, nullcontext
+ from importlib.metadata import PackageNotFoundError, version
+@@ -59,6 +61,18 @@ def phase_for(macro_time: float) -> str:
+     return "synthesis"
+ 
+ 
++def _rimharness() -> Any:
++    """Local change: rimharness.control, or None when RLE runs without the harness app."""
++    src = os.environ.get("RIMHARNESS_SRC")
++    if not src:
++        return None
++    if src not in sys.path:
++        sys.path.insert(0, src)
++    from rimharness import control  # type: ignore[import-not-found]
++
++    return control
++
++
+ class FelixHarness(BaseHarness):
+     name: ClassVar[str] = "felix"
+ 
+@@ -134,6 +148,18 @@ class FelixHarness(BaseHarness):
+     async def step(
+         self, state: GameState, tick: int, macro_time: float,
+         events: list[RimAPIEvent],
++    ) -> StepResult:
++        control = _rimharness()
++        if control is None:
++            return await self._step_once(state, tick, macro_time, events)
++        result: StepResult = await control.turn(
++            lambda: self._step_once(state, tick, macro_time, events), tick,
++        )
++        return result
++
++    async def _step_once(
++        self, state: GameState, tick: int, macro_time: float,
++        events: list[RimAPIEvent],
+     ) -> StepResult:
+         # Route previous tick's messages to agent spokes + broadcast phase changes
+         messages_before = self.hub.total_messages_processed
+@@ -307,10 +333,18 @@ class FelixHarness(BaseHarness):
+     async def _deliberate_parallel(
+         self, state: GameState, macro_time: float, tick: int,
+     ) -> list[tuple[RimWorldRoleAgent, ActionPlan | None]]:
+-        return list(await asyncio.gather(*[
+-            self._deliberate_agent_with_timeout(a, state, macro_time, tick)
+-            for a in self._role_agents
+-        ]))
++        # Local change: cap simultaneous LLM calls (RLE_MAX_PARALLEL, 0 = no cap).
++        # Waiting for a turn happens outside the per-agent timeout.
++        limit = int(os.environ.get("RLE_MAX_PARALLEL", "0") or 0)
++        gate = asyncio.Semaphore(limit if limit > 0 else max(1, len(self._role_agents)))
++
++        async def run(
++            agent: RimWorldRoleAgent,
++        ) -> tuple[RimWorldRoleAgent, ActionPlan | None]:
++            async with gate:
++                return await self._deliberate_agent_with_timeout(agent, state, macro_time, tick)
++
++        return list(await asyncio.gather(*[run(a) for a in self._role_agents]))
+ 
+     async def _deliberate_sequential(
+         self, state: GameState, macro_time: float, tick: int,
+diff --git a/src/rle/harness/felix/provider_factory.py b/src/rle/harness/felix/provider_factory.py
+index ff51497..4fbf648 100644
+--- a/src/rle/harness/felix/provider_factory.py
++++ b/src/rle/harness/felix/provider_factory.py
+@@ -2,6 +2,9 @@
+ 
+ from __future__ import annotations
+ 
++import os
++from typing import Any
++
+ from felix_agent_sdk.core import HelixConfig, HelixGeometry
+ from felix_agent_sdk.providers import (
+     AnthropicProvider,
+@@ -33,7 +36,10 @@ def build_provider(provider: str, model: str, base_url: str | None = None) -> Ba
+         raise ValueError(
+             f"Unknown provider {provider!r}. Choose from: {list(PROVIDER_CLASSES)}"
+         )
+-    kwargs: dict[str, str] = {"model": model}
++    kwargs: dict[str, Any] = {"model": model}
++    # Local change: long answers from a local model outlive the SDK's 120 s default.
++    if os.environ.get("RLE_REQUEST_TIMEOUT_S") and provider == "openai":
++        kwargs["timeout"] = float(os.environ["RLE_REQUEST_TIMEOUT_S"])
+     if base_url:
+         kwargs["base_url"] = base_url
+     return cls(**kwargs)  # type: ignore[arg-type]  # subclasses accept kwargs
+diff --git a/src/rle/orchestration/action_executor.py b/src/rle/orchestration/action_executor.py
+index 2649a3f..836d30f 100644
+--- a/src/rle/orchestration/action_executor.py
++++ b/src/rle/orchestration/action_executor.py
+@@ -250,6 +250,45 @@ class ActionExecutor:
+             map_id=int(params.get("map_id", 0)),
+         )
+ 
++    async def _h_room(self, cid: str, params: dict[str, Any]) -> None:
++        """Local change: closed rectangular room (walls + one door) as one blueprint."""
++        try:
++            xs = sorted((int(params["x1"]), int(params["x2"])))
++            zs = sorted((int(params["z1"]), int(params["z2"])))
++        except (KeyError, TypeError, ValueError) as exc:
++            raise ValueError("room requires integer x1, z1, x2, z2 (outer corners)") from exc
++        w, h = xs[1] - xs[0] + 1, zs[1] - zs[0] + 1
++        if not (4 <= w <= 15 and 4 <= h <= 15):
++            raise ValueError(f"room outer size must be 4..15 cells per side, got {w}x{h}")
++        border = [(i, j) for i in range(w) for j in range(h) if i in (0, w - 1) or j in (0, h - 1)]
++        corners = {(0, 0), (0, h - 1), (w - 1, 0), (w - 1, h - 1)}
++        door = (w // 2, 0)
++        if params.get("door_x") is not None and params.get("door_z") is not None:
++            asked = (int(params["door_x"]) - xs[0], int(params["door_z"]) - zs[0])
++            if asked in border and asked not in corners:
++                door = asked
++        # Never overwrite what is already standing on the outline.
++        taken: set[tuple[int, int]] = set()
++        if self._tick_state is not None:
++            for s in self._tick_state.map.structures:
++                taken.add((int(s.position[0]) - xs[0], int(s.position[1]) - zs[0]))
++        stuff = str(params.get("stuff_def") or "WoodLog")
++        buildings = [
++            {
++                "def_name": "Door" if c == door else "Wall",
++                "stuff_def_name": stuff, "rel_x": c[0], "rel_z": c[1], "rotation": 0,
++            }
++            for c in border if c not in taken
++        ]
++        if not buildings:
++            return
++        await self._client.place_blueprint({
++            "map_id": int(params.get("map_id", 0)),
++            "position": {"x": xs[0], "y": 0, "z": zs[0]},
++            "blueprint": {"width": w, "height": h, "floors": [], "buildings": buildings},
++            "clear_obstacles": True,
++        })
++
+     async def _h_growing_zone(self, cid: str, params: dict[str, Any]) -> None:
+         x1 = int(params.get("x1", params.get("x", 0)))
+         z1 = int(params.get("z1", params.get("z", 0)))
+@@ -418,6 +457,7 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+     "bed_rest": ActionExecutor._h_bed_rest,
+     "tend": ActionExecutor._h_tend,
+     "blueprint": ActionExecutor._h_blueprint,
++    "room": ActionExecutor._h_room,
+     "growing_zone": ActionExecutor._h_growing_zone,
+     "stockpile_zone": ActionExecutor._h_stockpile_zone,
+     "designate_area": ActionExecutor._h_designate_area,
+diff --git a/src/rle/orchestration/action_resolver.py b/src/rle/orchestration/action_resolver.py
+index 875449c..6016aa7 100644
+--- a/src/rle/orchestration/action_resolver.py
++++ b/src/rle/orchestration/action_resolver.py
+@@ -118,6 +118,25 @@ def _merge_work_priority(candidates: list[_TaggedAction]) -> Action:
+     )
+ 
+ 
++# Local change: colony writes that act on a place only conflict when they hit the same
++# place. Upstream kept ONE action per type, so a plan with beds + door + walls lost
++# everything but a single blueprint.
++_PLACED: frozenset[str] = frozenset({
++    "blueprint", "room", "growing_zone", "stockpile_zone", "designate_area",
++    "repair_rect", "destroy_rect", "toggle_power",
++})
++MAX_PLACED_PER_TURN = 16
++
++
++def _colony_key(action: Action) -> tuple[str, ...]:
++    kind = resolve_endpoint(action.action_type)
++    if kind not in _PLACED:
++        return (kind,)
++    p = action.parameters
++    fields = ("x", "z", "x1", "z1", "x2", "z2", "type", "building_id")
++    return (kind, *(str(p.get(f, "")) for f in fields))
++
++
+ class ActionResolver:
+     """Merges multiple ActionPlans into a single conflict-free plan."""
+ 
+@@ -282,18 +301,27 @@ class ActionResolver:
+ 
+         Returns (resolved_actions, conflicts_detected, conflicts_resolved).
+         """
+-        by_type: dict[str, list[_TaggedAction]] = {}
++        by_type: dict[tuple[str, ...], list[_TaggedAction]] = {}
+         for ta in actions:
+-            kind = resolve_endpoint(ta.action.action_type)
+-            by_type.setdefault(kind, []).append(ta)
++            by_type.setdefault(_colony_key(ta.action), []).append(ta)
+ 
+-        resolved: list[Action] = []
++        winners: list[_TaggedAction] = []
+         detected = 0
+         resolved_count = 0
+         for _action_type, candidates in by_type.items():
+             if len(candidates) > 1:
+                 detected += 1
+                 resolved_count += 1
+-            winner = min(candidates, key=_winner_key)
+-            resolved.append(winner.action)
++            winners.append(min(candidates, key=_winner_key))
++        # Most important first; the rest of the placed writes wait for another turn.
++        winners.sort(key=lambda ta: (ta.action.priority, ta.role_priority, ta.seq))
++        resolved: list[Action] = []
++        placed = 0
++        for ta in winners:
++            if resolve_endpoint(ta.action.action_type) in _PLACED:
++                placed += 1
++                if placed > MAX_PLACED_PER_TURN:
++                    logger.info("Deferred (turn cap): %s", ta.action.action_type)
++                    continue
++            resolved.append(ta.action)
+         return resolved, detected, resolved_count
+diff --git a/src/rle/orchestration/game_loop.py b/src/rle/orchestration/game_loop.py
+index 560b3a0..d921212 100644
+--- a/src/rle/orchestration/game_loop.py
++++ b/src/rle/orchestration/game_loop.py
+@@ -13,6 +13,8 @@ import asyncio
+ import contextlib
+ import json
+ import logging
++import os
++import sys
+ import time as _time
+ from collections.abc import Sequence
+ from pathlib import Path
+@@ -62,6 +64,18 @@ class TickResult(BaseModel):
+     extras: dict[str, Any] = {}
+ 
+ 
++def _rimharness() -> Any:
++    """Local change: rimharness.control, or None when RLE runs without the harness app."""
++    src = os.environ.get("RIMHARNESS_SRC")
++    if not src:
++        return None
++    if src not in sys.path:
++        sys.path.insert(0, src)
++    from rimharness import control  # type: ignore[import-not-found]
++
++    return control
++
++
+ class RLEGameLoop:
+     """Turn-based loop: pause → read → harness.step → execute → score → unpause."""
+ 
+@@ -556,7 +570,13 @@ class RLEGameLoop:
+                     )
+                     if max_ticks and tick_count >= max_ticks:
+                         break
+-                    await asyncio.sleep(self._config.tick_interval)
++                    control = _rimharness()
++                    if control is None:
++                        await asyncio.sleep(self._config.tick_interval)
++                    else:
++                        await control.wait(
++                            self._config.tick_interval, self._client.pause_game,
++                        )
+         finally:
+             if keepalive is not None:
+                 keepalive.cancel()

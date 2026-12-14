@@ -1,0 +1,535 @@
+"""RimWorld Harness: the terminal app.
+
+Type and Enter queues an order for the next turn. Ctrl+S pushes it now: whatever the AI is thinking is
+cancelled and thought again with your order.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import threading
+from typing import Any
+
+import httpx
+from rich.text import Text
+from textual import work
+from textual.app import App, ComposeResult
+from textual.binding import Binding
+from textual.containers import Horizontal, Vertical
+from textual.screen import ModalScreen
+from textual.suggester import SuggestFromList
+from textual.widgets import Footer, Input, Label, OptionList, RichLog, Static
+from textual.widgets.option_list import Option
+
+from rimharness import engine, knowledge
+from rimharness.prompts import read_goal, write_goal
+
+GOLD = "#e8b15c"
+PURPLE = "#b48eff"
+LOGO = r"""
+       .-''''-.
+  _..-'  .-.   '-.._     █▀█ █ █▀▄▀█ █ █ █ █▀█ █▀█ █   █▀▄
+ '-._   (   )    _.-'    █▀▄ █ █ ▀ █ ▀▄▀▄▀ █▄█ █▀▄ █▄▄ █▄▀
+     ''--.....--''       H   A   R   N   E   S   S
+        '-..-'
+"""
+ROLES = {
+    "map_analyst": ("Map", "cyan"), "resource_manager": ("Resources", "green"),
+    "defense_commander": ("Defense", "red"), "research_director": ("Research", PURPLE),
+    "social_overseer": ("Mood", "yellow"), "construction_planner": ("Construction", "orange1"),
+    "medical_officer": ("Medical", "bright_white"),
+}
+ACTIONS = {
+    "work_priority": "work priorities", "blueprint": "build", "room": "build room", "growing_zone": "growing zone",
+    "stockpile_zone": "stockpile", "designate_area": "designate", "research_target": "research",
+    "time_assignment": "schedule", "bed_rest": "bed rest", "job_assign": "assign job",
+}
+COMMANDS = {
+    "/play": "start a run (/play 10 = only 10 turns)",
+    "/stop": "stop the AI and leave the game paused",
+    "/pause": "hold the AI when this turn ends (or Esc)",
+    "/resume": "carry on after a pause (or Esc)",
+    "/model": "pick the model and server (or Ctrl+O)",
+    "/goal": "show or set the standing goal (/goal text)",
+    "/clear": "remove the goal",
+    "/push": "push the queue now (or Ctrl+S)",
+    "/edit": "fix a queued order (/edit 2; Up arrow = the last one)",
+    "/remove": "drop a queued order (/remove 2)",
+    "/search": "look up game data (/search bed)",
+    "/interval": "seconds the game runs between turns (/interval 60)",
+    "/help": "this help",
+    "/quit": "stop everything and close",
+}
+
+
+class ModelPicker(ModalScreen[tuple[str, str] | None]):
+    BINDINGS = [Binding("escape", "dismiss(None)", "Cancel")]
+
+    def __init__(self, servers: dict[str, list[tuple[str, str]]], current: tuple[str, str]) -> None:
+        super().__init__()
+        self.options: list[Option] = []
+        self.values: list[tuple[str, str] | None] = []
+        self.start: int | None = None
+        for server, models in servers.items():
+            head = server if models else f"{server}  (not reachable)"
+            self.options.append(Option(Text(head, style="bold cyan"), disabled=True))
+            self.values.append(None)
+            for model, status in models:
+                if (server, model) == current or self.start is None:
+                    self.start = len(self.values)
+                self.options.append(Option(Text.assemble(
+                    f"  {model}", ("  ● loaded" if status == "loaded" else "", "green"))))
+                self.values.append((server, model))
+
+    def compose(self) -> ComposeResult:
+        with Vertical(id="modal"):
+            yield Label("Pick a model (Enter accepts, Esc cancels)")
+            yield OptionList(*self.options)
+
+    def on_mount(self) -> None:
+        o = self.query_one(OptionList)
+        o.highlighted = self.start
+        o.focus()
+
+    def on_option_list_option_selected(self, event: OptionList.OptionSelected) -> None:
+        self.dismiss(self.values[event.option_index])
+
+
+class Prompt(Input):
+    BINDINGS = [Binding("up", "app.recall", show=False), Binding("tab", "cursor_right", show=False)]
+
+
+class HarnessApp(App[None]):
+    TITLE = "RimWorld Harness"
+    ENABLE_COMMAND_PALETTE = False
+    CSS = """
+    Screen { background: #14110f; }
+    #log { width: 1fr; padding: 0 1; background: #14110f; scrollbar-size-vertical: 1; }
+    #side { width: 38; height: 100%; padding: 0 1; background: #1d1916; border-left: solid #5a4632; overflow-y: auto; }
+    #prompt { border: round #b5803f; background: #1d1916; }
+    #prompt:focus { border: round #e8b15c; }
+    Footer { background: #1d1916; }
+    ModelPicker { align: center middle; background: #14110f 60%; }
+    #modal { width: 70; height: auto; max-height: 80%; padding: 1 2; border: round #e8b15c; background: #1d1916; }
+    #modal OptionList { height: auto; max-height: 24; background: #1d1916; border: none; }
+    """
+    BINDINGS = [
+        Binding("ctrl+s", "push", "Push now", priority=True),
+        Binding("escape", "pause", "Pause/resume"),
+        Binding("ctrl+o", "model", "Model", priority=True),
+        Binding("ctrl+d", "detail", "Detail", priority=True),
+        Binding("pageup", "page(-1)", show=False, priority=True),
+        Binding("pagedown", "page(1)", show=False, priority=True),
+        Binding("ctrl+q", "quit_all", "Quit", priority=True),
+    ]
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.cfg = engine.load_config()
+        self.run_: engine.Run | None = None
+        self.state = "no run"
+        self.queue: list[dict[str, Any]] = []
+        self.active: list[dict[str, Any]] = []
+        self.next_id, self.pushes, self.paused = 1, 0, False
+        self.turn, self.score, self.last_score = 0, 0.0, 0.0
+        self.agents: dict[str, str] = {}
+        self.names: dict[str, str] = {}
+        self.detail = True
+        self.recent: list[str] = []
+        self.tails: list[engine.Tail] = []
+        self.closing = threading.Event()
+
+    # ------------------------------------------------------------ screen
+
+    def compose(self) -> ComposeResult:
+        with Horizontal():
+            yield RichLog(id="log", wrap=True, markup=False, highlight=False, max_lines=5000, min_width=20)
+            yield Static(id="side")
+        yield Prompt(id="prompt", placeholder="Type an order and Enter queues it. ?question, /help",
+                     suggester=SuggestFromList(COMMANDS, case_sensitive=False))
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.query_one("#log").can_focus = False
+        self.say(Text(LOGO, style=GOLD, no_wrap=True))
+        self.say("An AI runs your colony and you talk to it. Open RimWorld at the main menu, then type /play.")
+        self.say("What you type is queued for the next turn; Ctrl+S pushes it now. /help shows everything.\n", "grey62")
+        self.query_one("#prompt").focus()
+        self.set_interval(0.25, self.poll)
+        self.paint()
+
+    def say(self, s: str | Text, style: str = "") -> None:
+        self.query_one("#log", RichLog).write(s if isinstance(s, Text) else Text(s, style=style))
+
+    def paint(self) -> None:
+        t = Text()
+
+        def title(s: str) -> None:
+            t.append(f"\n{s}\n", f"bold {GOLD}")
+
+        title("RUN")
+        color = {"thinking": "cyan", "running": "green", "paused": "yellow"}.get(self.state.split(" ")[0], "grey62")
+        t.append("● ", color)
+        t.append(f"{self.state}\n")
+        if self.turn:
+            total = int(self.run_.cfg["turns"]) if self.run_ else 0
+            t.append(f"Turn {self.turn}{f' of {total}' if total else ''}\n")
+        if self.score:
+            d = self.score - self.last_score
+            arrow = (" ▲" if d > 0.005 else " ▼" if d < -0.005 else " =") if self.last_score else ""
+            t.append(f"Score {self.score:.2f}{arrow}\n")
+        title("MODEL")
+        t.append(f"{self.cfg['model'] or '(none: /model)'}\n")
+        t.append(f"{self.cfg['server']}\n", "grey62")
+        goal = read_goal()
+        title("GOAL")
+        t.append(f"{goal or '(none)'}\n", "" if goal else "grey62")
+        title("AGENTS")
+        for role, (name, c) in ROLES.items():
+            s = self.agents.get(role, "")
+            mark, style = {"done": ("✔ ", "green"), "failed": ("✖ ", "red"),
+                           "thinking": ("◌ ", "cyan")}.get(s, ("· ", "grey62"))
+            t.append(mark, style)
+            t.append(f"{name}\n", c if s else "grey62")
+        title(f"QUEUE ({len(self.queue)})")
+        for i, o in enumerate(self.queue, 1):
+            t.append(f"{i}. {o['text']}\n")
+        if not self.queue:
+            t.append("empty\n", "grey62")
+        if self.active:
+            title("ORDERS IN FORCE")
+            for o in self.active:
+                t.append(f"{o['text']} ")
+                t.append(f"({o['left']} turns)\n", "grey62")
+        self.query_one("#side", Static).update(t)
+
+    # ------------------------------------------------------------ what RLE tells us
+
+    def poll(self) -> None:
+        if not self.run_ or not self.tails:
+            return
+        alive = self.run_.alive()  # checked before reading, so the last lines are never lost
+        new = [e for tail in self.tails for e in tail.read()]
+        for e in sorted(new, key=lambda e: float(e.get("ts") or e.get("timestamp") or 0)):
+            try:
+                self.on_report(e) if "kind" in e else self.on_rle_event(e)
+            except (KeyError, TypeError, ValueError):
+                continue
+        if new:
+            self.paint()
+        if not alive and self.run_.proc is not None:
+            code = self.run_.proc.returncode
+            self.say(f"\nThe run ended{f' with error {code}' if code else ''}. The game is left paused.", "bold cyan")
+            if code:
+                self.say(self.run_.log_tail(), "grey62")
+            self.end_run()
+
+    def on_report(self, e: dict[str, Any]) -> None:
+        """Reports from control.py."""
+        kind = e["kind"]
+        if kind == "taken":
+            for o in self.queue:
+                if o["id"] in e["ids"]:
+                    self.say(f"→ The AI took your order: {o['text']}", f"bold {PURPLE}")
+            self.queue = [o for o in self.queue if o["id"] not in e["ids"]]
+            self.sync()
+        elif kind == "thinking":
+            self.state, self.active = "thinking (game paused)", e["active"]
+            self.agents = dict.fromkeys(ROLES, "thinking")
+        elif kind == "interrupted":
+            self.say("⚡ Turn interrupted: thinking again with your order.", "bold yellow")
+        elif kind == "running":
+            self.state = f"running {e['seconds']:.0f} s"
+        elif kind == "paused":
+            self.state = "paused (Esc to resume)"
+            self.say("⏸ Paused. Esc or /resume to carry on.", "yellow")
+        elif kind == "resumed":
+            self.say("▶ Resumed.", "yellow")
+
+    def describe(self, kind: str, params: dict[str, Any], who: object) -> str:
+        what = params.get("def_name") or params.get("project") or params.get("plant_def") or params.get("type") or ""
+        target = f" → {self.names.get(str(who), f'colonist {who}')}" if who else ""
+        return f"{ACTIONS.get(kind, kind)} {what}".strip() + target
+
+    def on_rle_event(self, e: dict[str, Any]) -> None:
+        d, kind, role = e.get("data") or {}, e["event_type"], str(e.get("agent"))
+        name, color = ROLES.get(role, (role, "grey62"))
+        if kind == "tick_start":
+            self.turn = e["tick"] + 1
+            self.load_names()
+            self.say(f"\n━━━ Turn {self.turn} ━━━", f"bold {GOLD}")
+        elif kind == "deliberation":
+            self.agents[role] = "done"
+        elif kind == "provider_call":
+            self.on_plan(name, color, json.loads(d.get("raw_output") or ""))
+        elif kind == "error":
+            self.agents[role] = "failed"
+            self.say(f"{name}  contributed nothing this turn ({d.get('error_type')})", "red")
+        elif kind == "conflict":
+            self.say(f"▸ Orders to the game ({d.get('output_actions')})", "bold cyan")
+        elif kind == "action_exec":
+            s = self.describe(d["action_type"], d.get("parameters") or {}, d.get("target"))
+            self.say(f"  ✔ {s}" if d["success"] else f"  ✖ {s}: {d.get('error')}", "green" if d["success"] else "red")
+        elif kind == "score":
+            self.last_score, self.score = self.score, float(d["composite"])
+
+    def on_plan(self, name: str, color: str, plan: Any) -> None:
+        if not isinstance(plan, dict) or not plan.get("summary"):
+            return
+        summary = " ".join(str(plan["summary"]).split())
+        self.recent = [*self.recent, f"{name}: {summary[:400]}"][-8:]
+        self.say(Text.assemble((f"{name}  ", f"bold {color}"), summary[:500] + ("…" if len(summary) > 500 else "")))
+        actions, questions = plan.get("actions"), plan.get("questions")
+        for a in actions if self.detail and isinstance(actions, list) else []:
+            if isinstance(a, dict) and a.get("action_type") != "no_action":
+                params = a["parameters"] if isinstance(a.get("parameters"), dict) else {}
+                self.say(f"  ⎿ {self.describe(str(a.get('action_type')), params, a.get('target_colonist_id'))}: "
+                         f"{str(a.get('reason', ''))[:220]}", "grey62")
+        for q in questions[:3] if isinstance(questions, list) else []:
+            self.say(f"  ? asks: {q} (answered from the game data next turn)", "yellow")
+
+    @work(thread=True, exclusive=True, group="names")
+    def load_names(self) -> None:
+        try:
+            names = {str(c["id"]): str(c["name"]) for c in engine.game("GET", "/api/v1/colonists")}
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            return
+        self.call_from_thread(self.names.update, names)
+
+    # ------------------------------------------------------------ queue
+
+    def sync(self) -> None:
+        """Hand the queue, the pushes and the pause over to RLE."""
+        if self.run_ and self.run_.dir.exists():
+            engine.write_json(self.run_.dir / "control.json", {
+                "paused": self.paused, "push": self.pushes, "orders": self.queue})
+
+    def enqueue(self, text: str) -> None:
+        self.queue.append({"id": self.next_id, "text": text})
+        self.next_id += 1
+        self.sync()
+        self.say(f"+ Queued: {text}", PURPLE)
+        self.paint()
+
+    def action_push(self) -> None:
+        box = self.query_one("#prompt", Input)
+        s = box.value.strip()
+        if s and not s.startswith(("/", "?")):
+            box.value = ""
+            self.enqueue(s)
+        if not self.run_:
+            self.say("No active run: the queue waits until you type /play.", "yellow")
+        elif not self.queue:
+            self.say("The queue is empty: nothing to push.", "yellow")
+        else:
+            self.pushes += 1
+            self.paused = False
+            self.sync()
+            self.say("⚡ Pushing the queue now.", "bold yellow")
+
+    def action_recall(self) -> None:
+        self.edit(len(self.queue))
+
+    def edit(self, n: int) -> None:
+        box = self.query_one("#prompt", Input)
+        if not box.value.strip() and 1 <= n <= len(self.queue):
+            box.value = self.queue.pop(n - 1)["text"]
+            box.cursor_position = len(box.value)
+            self.sync()
+            self.paint()
+
+    def action_pause(self) -> None:
+        if not self.run_:
+            return
+        self.paused = not self.paused
+        self.sync()
+        if self.paused:
+            self.say("⏸ Will pause when this turn ends.", "yellow")
+
+    def action_detail(self) -> None:
+        self.detail = not self.detail
+        self.say(f"Show each agent's proposals: {'on' if self.detail else 'off'}", "grey62")
+
+    def action_page(self, direction: int) -> None:
+        log = self.query_one("#log", RichLog)
+        log.scroll_page_up() if direction < 0 else log.scroll_page_down()
+
+    # ------------------------------------------------------------ run
+
+    def play(self, turns: int) -> None:
+        if self.run_:
+            self.say("A run is already active. /stop ends it.", "yellow")
+            return
+        self.run_ = engine.Run({**self.cfg, "turns": turns})
+        self.state, self.paused, self.pushes = "getting ready", False, 0
+        self.turn, self.score, self.last_score = 0, 0.0, 0.0
+        self.agents, self.active, self.recent, self.tails = {}, [], [], []
+        self.paint()
+        self.prepare(self.run_)
+
+    @work(thread=True, group="run")
+    def prepare(self, run: engine.Run) -> None:
+        try:
+            parallel = run.prepare(lambda s: self.call_from_thread(self.say, f"· {s}", "grey62"))
+        except engine.Cancelled:
+            return
+        except Exception as exc:
+            known = isinstance(exc, engine.Problem)
+            self.call_from_thread(self.failed, run, str(exc) if known else f"{type(exc).__name__}: {exc}")
+            return
+        self.call_from_thread(self.launch, run, parallel)
+
+    def failed(self, run: engine.Run, why: str) -> None:
+        if self.run_ is run:
+            self.say(f"✖ {why}", "red")
+            self.end_run()
+
+    def launch(self, run: engine.Run, parallel: int) -> None:
+        if self.run_ is not run:  # stopped while it was loading
+            return
+        run.dir.mkdir(parents=True, exist_ok=True)
+        self.sync()
+        self.tails = [engine.Tail(run.dir / "events.jsonl"), engine.Tail(run.dir / "harness.jsonl")]
+        run.start(parallel)
+        self.state = "loading the colony"
+        self.say("· Loading the colony (about 30 seconds)...", "grey62")
+        self.paint()
+
+    def end_run(self) -> None:
+        run, self.run_ = self.run_, None
+        if run:
+            run.stop()
+        self.state, self.agents, self.active, self.paused = "no run", {}, [], False
+        self.paint()
+
+    def action_quit_all(self) -> None:
+        self.closing.set()
+        self.end_run()
+        self.exit()
+
+    # ------------------------------------------------------------ models and questions
+
+    def action_model(self) -> None:
+        self.say("· Looking for models...", "grey62")
+        self.load_models()
+
+    @work(thread=True, exclusive=True, group="models")
+    def load_models(self) -> None:
+        servers = engine.list_models(self.cfg)
+        self.call_from_thread(self.pick_model, servers)
+
+    def pick_model(self, servers: dict[str, list[tuple[str, str]]]) -> None:
+        self.push_screen(ModelPicker(servers, (self.cfg["server"], self.cfg["model"])), self.model_picked)
+
+    def model_picked(self, choice: tuple[str, str] | None) -> None:
+        if not choice:
+            return
+        self.cfg["server"], self.cfg["model"] = choice
+        engine.write_json(engine.CONFIG, self.cfg)
+        self.say(f"Model: {choice[1]} on {choice[0]}.{' Used from the next run.' if self.run_ else ''}", "cyan")
+        self.paint()
+
+    @work(thread=True, group="questions")
+    def ask(self, question: str) -> None:
+        try:
+            colonists = json.dumps(engine.game("GET", "/api/v1/colonists/detailed"), ensure_ascii=False)[:9000]
+        except (httpx.HTTPError, ValueError):
+            colonists = "(the game is not answering)"
+        system = (
+            "You are the AI running a RimWorld colony, talking with the player. Answer in the player's language, "
+            "short and concrete. Use only this data; if something is not there, say so.\n\n"
+            f"Player's goal: {read_goal() or 'none'}\nLatest decisions:\n" + "\n".join(self.recent)
+            + "\n\nGame data:\n" + "\n".join(knowledge.search(question, 6)) + f"\n\nColonists now:\n{colonists}"
+        )
+        messages = [{"role": "system", "content": system}, {"role": "user", "content": question}]
+        try:
+            answer = engine.interruptible(lambda: engine.ask(self.cfg, messages), self.closing)
+        except engine.Cancelled:
+            return
+        except (httpx.HTTPError, ValueError, KeyError) as exc:
+            self.call_from_thread(self.say, f"✖ Could not ask the model: {exc}", "red")
+            return
+        self.call_from_thread(self.say, Text.assemble(("AI  ", f"bold {GOLD}"), answer or "(no answer)"))
+
+    # ------------------------------------------------------------ input
+
+    def on_input_submitted(self, event: Input.Submitted) -> None:
+        s, event.input.value = event.value.strip(), ""
+        if s.startswith("?"):
+            if s[1:].strip():
+                self.say(f"\n> {s[1:].strip()}", "bold")
+                self.ask(s[1:].strip())
+        elif s.startswith("/"):
+            cmd, _, arg = s.partition(" ")
+            self.command(cmd.lower(), arg.strip())
+            if cmd.lower() != "/quit":
+                self.paint()
+        elif s:
+            self.enqueue(s)
+
+    def command(self, cmd: str, arg: str) -> None:
+        num = int(arg) if arg.isdigit() else 0
+        if cmd == "/play":
+            self.play(num)
+        elif cmd == "/stop":
+            if self.run_:
+                self.end_run()
+                self.say("■ Run stopped. The game is left paused.", "bold yellow")
+            else:
+                self.say("No active run.", "yellow")
+        elif cmd in ("/pause", "/resume"):
+            if self.paused != (cmd == "/pause"):
+                self.action_pause()
+        elif cmd == "/model":
+            self.action_model()
+        elif cmd == "/goal":
+            if arg:
+                write_goal(arg)
+            self.say(f"◎ Goal: {read_goal() or '(none)'}", f"bold {PURPLE}")
+        elif cmd == "/clear":
+            write_goal("")
+            self.say("◎ No goal: back to the default strategy.", PURPLE)
+        elif cmd == "/push":
+            if arg:
+                self.enqueue(arg)
+            self.action_push()
+        elif cmd == "/edit":
+            self.edit(num or len(self.queue))
+        elif cmd == "/remove":
+            n = num or len(self.queue)
+            if 1 <= n <= len(self.queue):
+                self.say(f"- Removed: {self.queue.pop(n - 1)['text']}", PURPLE)
+                self.sync()
+        elif cmd == "/search":
+            for x in knowledge.search(arg, 5) or ["no results"]:
+                self.say(f"  ⎿ {x}", "grey62")
+        elif cmd == "/interval" and num:
+            self.cfg["interval"] = num
+            engine.write_json(engine.CONFIG, self.cfg)
+            self.say(f"The game will run {num} s between turns, from the next run on.", "cyan")
+        elif cmd == "/quit":
+            self.action_quit_all()
+        else:
+            for c, d in COMMANDS.items():
+                self.say(Text.assemble((f"  {c:<11}", "cyan"), d))
+            self.say(Text.assemble((f"  {'?question':<11}", "cyan"), "talk to the AI without giving it an order"))
+
+
+def main() -> None:
+    app = HarnessApp()
+
+    def on_close() -> None:
+        if app.run_:
+            app.run_.stop()
+
+    engine.tie_to_window(on_close)
+    try:
+        app.run()
+    finally:
+        on_close()
+    os._exit(app.return_code or 0)  # do not wait for network threads still in flight
+
+
+if __name__ == "__main__":
+    main()

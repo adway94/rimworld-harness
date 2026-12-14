@@ -1,0 +1,328 @@
+"""Engine: settings, model servers, the game and the RLE process."""
+
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from collections.abc import Callable
+from ctypes import wintypes
+from pathlib import Path
+from typing import Any, TypeVar
+
+import httpx
+
+from rimharness import DATA, HOME, knowledge
+
+T = TypeVar("T")
+CONFIG = DATA / "config.json"
+RUNS = HOME / "runs"
+GAME = os.environ.get("RIMAPI_URL", "http://localhost:8765")
+NO_WINDOW = subprocess.CREATE_NO_WINDOW
+DEFAULTS: dict[str, Any] = {
+    # name -> {"url": OpenAI-compatible base URL, "connect": optional command that makes it reachable}
+    "servers": {
+        "llama.cpp": {"url": "http://127.0.0.1:8080/v1"},
+        "ollama": {"url": "http://127.0.0.1:11434/v1"},
+    },
+    "server": "llama.cpp",
+    "model": "",
+    "scenario": "crashlanded",
+    "turns": 0,  # 0 = until the colony wins or dies
+    "interval": 30,  # seconds the game runs between turns
+    "parallel": 0,  # agents thinking at once; 0 = as many as the server has free
+    "agent_timeout": 300,
+    "max_tokens": 10000,  # per answer, thinking included; must fit the model's context
+    "language": "English",  # what the agents write their reasons in
+}
+
+
+class Problem(Exception):
+    """Something the player has to know about, already worded for them."""
+
+
+class Cancelled(Exception):
+    """The player stopped the run while it was getting ready."""
+
+
+def load_config() -> dict[str, Any]:
+    try:
+        return {**DEFAULTS, **json.loads(CONFIG.read_text(encoding="utf-8"))}
+    except (OSError, ValueError):
+        return dict(DEFAULTS)
+
+
+def write_json(p: Path, data: Any) -> None:
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=1), encoding="utf-8")
+    for i in range(20):  # Windows refuses while someone is reading it
+        try:
+            os.replace(tmp, p)
+            return
+        except PermissionError:
+            if i == 19:
+                raise
+            time.sleep(0.02)
+
+
+def interruptible(fn: Callable[[], T], stop: threading.Event) -> T:
+    """Run a slow call so that closing the app never has to wait for it."""
+    box: dict[str, Any] = {}
+
+    def work() -> None:
+        try:
+            box["value"] = fn()
+        except BaseException as exc:
+            box["error"] = exc
+
+    t = threading.Thread(target=work, daemon=True)
+    t.start()
+    while t.is_alive():
+        if stop.is_set():
+            raise Cancelled
+        t.join(0.2)
+    if "error" in box:
+        raise box["error"]
+    return box["value"]
+
+
+# ---------------------------------------------------------------- game
+
+def game(method: str, path: str, timeout: float = 4) -> Any:
+    r = httpx.request(method, GAME + path, timeout=timeout, trust_env=False)
+    r.raise_for_status()
+    return r.json().get("data")
+
+
+def pause_game() -> None:
+    try:
+        game("POST", "/api/v1/game/speed?speed=0", 3)
+    except (httpx.HTTPError, ValueError):
+        pass
+
+
+# ---------------------------------------------------------------- models
+
+def server_url(cfg: dict[str, Any]) -> str:
+    return str(cfg["servers"][cfg["server"]]["url"]).rstrip("/")
+
+
+def _connect(command: list[str]) -> None:
+    """Start e.g. an SSH tunnel outside our job, so it outlives this window."""
+    for flags in (NO_WINDOW | subprocess.CREATE_BREAKAWAY_FROM_JOB, NO_WINDOW):
+        try:
+            subprocess.run([os.path.expandvars(x) for x in command], stdin=subprocess.DEVNULL,
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60, creationflags=flags)
+            return
+        except subprocess.TimeoutExpired:
+            return
+        except OSError:
+            continue
+
+
+def list_models(cfg: dict[str, Any]) -> dict[str, list[tuple[str, str]]]:
+    """{server: [(model, status)]}; an unreachable server gives an empty list. Loads nothing."""
+    out: dict[str, list[tuple[str, str]]] = {}
+    for name, srv in cfg["servers"].items():
+        out[name] = []
+        for attempt in range(2):
+            try:
+                r = httpx.get(f"{srv['url'].rstrip('/')}/models", timeout=5, trust_env=False)
+                r.raise_for_status()
+                for m in r.json().get("data") or []:
+                    status = m.get("status")
+                    out[name].append((m["id"], str(status.get("value") or "") if isinstance(status, dict) else ""))
+                break
+            except (httpx.HTTPError, ValueError, KeyError):
+                if attempt or not srv.get("connect"):
+                    break
+                _connect(srv["connect"])
+    return out
+
+
+def free_slots(url: str, model: str) -> tuple[int, int] | None:
+    """(total, free) for llama.cpp, directly or behind llama-swap; None if the server won't say."""
+    root = url.removesuffix("/v1")
+    for base in (f"{root}/upstream/{model}", root):
+        try:
+            total = int(httpx.get(f"{base}/props", timeout=8, trust_env=False).json()["total_slots"])
+            slots = httpx.get(f"{base}/slots", timeout=8, trust_env=False).json()
+            return total, total - sum(bool(s["is_processing"]) for s in slots)
+        except (httpx.HTTPError, ValueError, KeyError, TypeError):
+            continue
+    return None
+
+
+def ask(cfg: dict[str, Any], messages: list[dict[str, str]]) -> str:
+    r = httpx.post(f"{server_url(cfg)}/chat/completions", timeout=300, trust_env=False,
+                   json={"model": cfg["model"], "messages": messages, "max_tokens": 3000})
+    r.raise_for_status()
+    return str(r.json()["choices"][0]["message"].get("content") or "").split("</think>")[-1].strip()
+
+
+# ---------------------------------------------------------------- tying RLE to this window
+
+class _Basic(ctypes.Structure):
+    _fields_ = [("a", ctypes.c_int64), ("b", ctypes.c_int64), ("LimitFlags", wintypes.DWORD),
+                ("c", ctypes.c_size_t), ("d", ctypes.c_size_t), ("e", wintypes.DWORD),
+                ("f", ctypes.c_size_t), ("g", wintypes.DWORD), ("h", wintypes.DWORD)]
+
+
+class _Extended(ctypes.Structure):
+    _fields_ = [("Basic", _Basic), ("Io", ctypes.c_uint64 * 6), ("m", ctypes.c_size_t * 4)]
+
+
+_keep: list[Any] = []  # the job and the handler must live as long as the process
+
+
+def tie_to_window(on_close: Callable[[], None]) -> None:
+    """If this process dies, Windows kills RLE too. Closing the window also calls on_close."""
+    k = ctypes.WinDLL("kernel32", use_last_error=True)
+    k.CreateJobObjectW.restype = wintypes.HANDLE
+    k.GetCurrentProcess.restype = wintypes.HANDLE
+    k.SetInformationJobObject.argtypes = [wintypes.HANDLE, ctypes.c_int, ctypes.c_void_p, wintypes.DWORD]
+    k.AssignProcessToJobObject.argtypes = [wintypes.HANDLE, wintypes.HANDLE]
+    job, info = k.CreateJobObjectW(None, None), _Extended()
+    info.Basic.LimitFlags = 0x2000 | 0x0800  # KILL_ON_JOB_CLOSE | BREAKAWAY_OK
+    if not (job and k.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info))
+            and k.AssignProcessToJobObject(job, k.GetCurrentProcess())):
+        raise OSError(ctypes.get_last_error(), "could not tie RLE to this window")
+
+    @ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.DWORD)
+    def handler(event: int) -> bool:
+        if event in (2, 5, 6):  # window closed, log off, shutdown
+            on_close()
+            return True
+        return False
+
+    k.SetConsoleCtrlHandler(handler, True)
+    _keep.extend((job, handler))
+
+
+class Run:
+    """One RLE run: its process, its files and how it is prepared."""
+
+    def __init__(self, cfg: dict[str, Any]) -> None:
+        self.cfg = dict(cfg)
+        self.dir = RUNS / time.strftime("%Y%m%d-%H%M%S")
+        self.proc: subprocess.Popen[bytes] | None = None
+        self.stopped = threading.Event()
+        self._log: Any = None
+
+    def prepare(self, say: Callable[[str], None]) -> int:
+        """Check the game, load the model and return how many agents can think at once."""
+        c, url = self.cfg, server_url(self.cfg)
+        if not knowledge.DB.exists():
+            say("Reading the game's data files (first time only)...")
+            try:
+                knowledge.build()
+            except OSError as exc:
+                say(f"No game knowledge: {exc}")
+        try:
+            version = game("GET", "/api/v1/version", 10)["rim_world_version"]
+        except (httpx.HTTPError, ValueError, KeyError, TypeError) as exc:
+            raise Problem("RimWorld is not answering. Open it with Harmony and RIMAPI enabled and wait for "
+                          "the main menu.") from exc
+        say(f"RimWorld {version} is ready")
+        if another_run():
+            raise Problem("Another AI run is already active. Close it first.")
+        ids = [m for m, _ in list_models({**c, "servers": {c["server"]: c["servers"][c["server"]]}})[c["server"]]]
+        if not ids:
+            raise Problem(f"Can't reach {c['server']} ({url}). Is it on?")
+        if c["model"] not in ids:
+            raise Problem(f"{c['server']} has no model named '{c['model']}'. Pick one with /model.")
+        say(f"Loading {c['model']} (can take minutes if the server has another model loaded)...")
+
+        def warm_up() -> None:
+            httpx.post(f"{url}/chat/completions", timeout=1200, trust_env=False, json={
+                "model": c["model"], "max_tokens": 8, "messages": [{"role": "user", "content": "OK"}],
+            }).raise_for_status()
+
+        try:
+            interruptible(warm_up, self.stopped)
+        except httpx.HTTPError as exc:
+            raise Problem(f"The model did not answer: {exc}") from exc
+        n = int(c["parallel"])
+        if n <= 0:
+            slots = free_slots(url, c["model"])
+            n = max(1, min(6, slots[1])) if slots else 1
+        say(f"Agents thinking at once: {n}")
+        return n
+
+    def start(self, parallel: int) -> None:
+        c = self.cfg
+        self.dir.mkdir(parents=True, exist_ok=True)
+        args = [c["scenario"], "--harness", "felix", "--provider", "openai", "--base-url", server_url(c),
+                "--model", c["model"], "--tick-interval", str(c["interval"]), "--camera-director",
+                "--output", str(self.dir),
+                "--harness-opt", f"parallel={'true' if parallel > 1 else 'false'}",
+                "--harness-opt", f"role_timeout_s={c['agent_timeout']}"]
+        args += ["--ticks", str(c["turns"])] if int(c["turns"]) > 0 else ["--until-death"]
+        env = {**os.environ, "PYTHONUTF8": "1", "RIMHARNESS_SRC": str(HOME / "src"),
+               "RIMHARNESS_RUN_DIR": str(self.dir), "RIMHARNESS_LANGUAGE": str(c["language"]),
+               "RLE_MAX_PARALLEL": str(parallel), "RLE_MAX_TOKENS": str(c["max_tokens"]),
+               "RLE_REQUEST_TIMEOUT_S": str(c["agent_timeout"])}
+        env.setdefault("OPENAI_API_KEY", "local")
+        self._log = open(self.dir / "rle.log", "w", encoding="utf-8")
+        self.proc = subprocess.Popen(
+            [sys.executable, r"scripts\run_scenario.py", *args], cwd=HOME / "RLE", env=env, stdout=self._log,
+            stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+
+    def alive(self) -> bool:
+        return self.proc is not None and self.proc.poll() is None
+
+    def stop(self) -> None:
+        """Kill the AI and leave the game paused."""
+        self.stopped.set()
+        if self.proc is not None:
+            if self.proc.poll() is None:
+                subprocess.run(["taskkill", "/T", "/F", "/PID", str(self.proc.pid)], capture_output=True,
+                               creationflags=NO_WINDOW)
+            pause_game()
+        if self._log:
+            self._log.close()
+            self._log = None
+
+    def log_tail(self, n: int = 12) -> str:
+        try:
+            return "\n".join((self.dir / "rle.log").read_text(encoding="utf-8", errors="replace").splitlines()[-n:])
+        except OSError:
+            return ""
+
+
+def another_run() -> bool:
+    r = subprocess.run(
+        ["powershell", "-NoProfile", "-Command",
+         "@(Get-CimInstance Win32_Process -Filter \"Name='python.exe'\" | Where-Object { $_.CommandLine -match "
+         "'run_scenario\\.py' }).Count"],
+        capture_output=True, text=True, stdin=subprocess.DEVNULL, creationflags=NO_WINDOW)
+    return r.stdout.strip() not in ("", "0")
+
+
+class Tail:
+    """A .jsonl file another process keeps writing: each call returns only what is new."""
+
+    def __init__(self, p: Path) -> None:
+        self.p, self.pos, self.rest = p, 0, b""
+
+    def read(self) -> list[dict[str, Any]]:
+        try:
+            with open(self.p, "rb") as f:
+                f.seek(self.pos)
+                b = f.read()
+        except OSError:
+            return []
+        self.pos += len(b)
+        *lines, self.rest = (self.rest + b).split(b"\n")
+        out = []
+        for x in lines:
+            try:
+                out.append(json.loads(x))
+            except ValueError:
+                continue
+        return out
