@@ -153,7 +153,8 @@ def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now
         parts.append("WHAT THE AGENTS TELL YOU:\n" + "\n".join(f"- {who}: {x}" for who, x in _notes.items()))
     if last := goals.last_turn():
         parts.append("LAST TURN:\n" + "\n".join(last))
-    parts.append(f"Write priorities, tasks, text, evidence and note in {engine.language()}. Reply with ONLY the JSON object.")
+    parts.append(f"Write priorities, tasks, text, evidence, note and questions in {engine.language()}, whatever language the "
+                 "player writes in. Reply with ONLY the JSON object.")
     return "\n\n".join(parts)
 
 

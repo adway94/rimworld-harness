@@ -5,6 +5,7 @@ from __future__ import annotations
 import ctypes
 import json
 import os
+import re
 import subprocess
 import sys
 import threading
@@ -23,6 +24,7 @@ T = TypeVar("T")
 CONFIG = DATA / "config.json"
 RUNS = HOME / "runs"
 GAME = os.environ.get("RIMAPI_URL", "http://127.0.0.1:8765")  # "localhost" costs 2 s per connection on Windows
+PREFS = Path.home() / "AppData/LocalLow/Ludeon Studios/RimWorld by Ludeon Studios/Config/Prefs.xml"
 NO_WINDOW = subprocess.CREATE_NO_WINDOW
 DEFAULTS: dict[str, Any] = {
     "server": "llama-cpp",  # servers and per-model settings live in models.toml
@@ -31,7 +33,7 @@ DEFAULTS: dict[str, Any] = {
     "turns": 0,  # 0 = until the colony wins or dies
     "interval": 30,  # seconds the game runs between turns
     "mode": "queue",  # what Enter does with an order: queue, steer or interrupt
-    "language": "English",  # what the agents write their reasons in
+    "language": "",  # what the AI writes in; "" is the language of the game
     "save_keep": 10,  # copies of the last turns to go back to; 0 = none. The game itself is saved every turn
     "wiki": True,  # look up in the RimWorld wiki what the game's data and the guides do not answer
     # stock worth keeping per colonist, as a hint for the agents: "meals", "medicine" or any def name
@@ -89,8 +91,20 @@ def interruptible(fn: Callable[[], T], stop: threading.Event) -> T:
 
 # ---------------------------------------------------------------- game
 
-def language() -> str:
-    return os.environ.get("RIMHARNESS_LANGUAGE") or "English"
+def game_language() -> str:
+    """The language RimWorld is set to, as a model knows it."""
+    try:
+        name = re.search(r"<langFolderName>([^<(]+)", PREFS.read_text(encoding="utf-8-sig"))
+    except OSError:
+        name = None
+    plain = re.sub(r"(?<=[a-z])(?=[A-Z])", " ", name[1].strip()) if name else "English"
+    return {"Spanish Latin": "Latin American Spanish", "Portuguese Brazilian": "Brazilian Portuguese"}.get(plain, plain)
+
+
+def language(config: dict[str, Any] | None = None) -> str:
+    """What the AI writes in, whatever language the player speaks to it. The same as the game unless the player chose:
+    names of things then match the screen, the game's data and the wiki."""
+    return os.environ.get("RIMHARNESS_LANGUAGE") or (config or load_config())["language"] or game_language()
 
 
 def run_hidden(command: list[str]) -> str:
@@ -296,7 +310,7 @@ class Run:
         args += ["--ticks", str(c["turns"])] if int(c["turns"]) > 0 else ["--until-death"]
         env = {**os.environ, "PYTHONUTF8": "1", "RIMHARNESS_SRC": str(HOME / "src"),
                "RIMHARNESS_DATA": str(DATA), "RIMHARNESS_RUN_DIR": str(self.dir),
-               "RIMHARNESS_LANGUAGE": str(c["language"]), "RIMAPI_URL": GAME,
+               "RIMHARNESS_LANGUAGE": language(c), "RIMAPI_URL": GAME,
                "RLE_MAX_PARALLEL": str(parallel), "RLE_MAX_TOKENS": str(own["max_tokens"]),
                "RLE_REQUEST_TIMEOUT_S": str(own["agent_timeout"]),
                # always replaced, so a key of yours for another service never reaches this server

@@ -35,7 +35,7 @@ def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
     for module, name, value in (
             (engine, "DATA", data), (engine, "CONFIG", data / "config.json"), (engine, "RUNS", tmp_path / "runs"),
             (models, "FILE", data / "models.toml"), (agents, "FOLDER", data / "agents"), (goals, "GOAL", data / "goal.txt"),
-            (games, "SAVES", tmp_path / "saves"), (games, "INDEX", data / "games.json"),
+            (engine, "PREFS", tmp_path / "Prefs.xml"), (games, "SAVES", tmp_path / "saves"), (games, "INDEX", data / "games.json"),
             (games, "BACKUPS", data / "backups"), (guides, "FOLDER", data / "guides"), (wiki, "FILE", data / "wiki.json"), (engine, "another_run", lambda: False)):
         monkeypatch.setattr(module, name, value)
     games.SAVES.mkdir()
@@ -89,6 +89,7 @@ def test_playing_turns_from_start_to_finish(world: World) -> None:
     (games.SAVES / "Home.rws").write_text(home, encoding="utf-8")
     (games.SAVES / "Autosave-1.rws").write_text("mine", encoding="utf-8")
     assert agents.save_text(OWN) == []
+    engine.PREFS.write_text("<PrefsData><langFolderName>German (Deutsch)</langFolderName></PrefsData>", encoding="utf-8")
     world.routes["/api/v1/ui/alerts?map_id=0"] = [{"label": "Colonist needs rescue", "priority": "High", "explanation": "It hurts (Ana).",
                                                    "targets": [11], "cells": []}]
     app, said, events = play("/goal three beds", "keep the door shut", turns=2)
@@ -108,6 +109,9 @@ def test_playing_turns_from_start_to_finish(world: World) -> None:
     assert "It hurts (Ana)." in world.prompts("chief")[0] and "turn 2 with it" in world.prompts("chief")[1]
     assert "Carry Ana to a bed" in world.prompts("medical_officer")[0] and "Carry Ana" not in world.prompts("quest_runner")[0]
     assert "! Colonist needs rescue → Medical: Carry Ana to a bed" in said and app.history.turns[1].alerts[0]["turns"] == 2
+
+    # everybody writes in the language of the game
+    assert all("in German, whatever language" in p for who in ("chief", "quest_runner") for p in world.prompts(who))
 
     # the chief led: everyone got its task, it alone set the work, and it heard from the agents
     told, idle = world.prompts("construction_planner")[0], world.prompts("social_overseer")[0]

@@ -121,7 +121,6 @@ temperature = 0.6
 
 | Key | Meaning |
 | --- | --- |
-| `language` | Language the agents write their reasons in |
 | `save_keep` | Turn snapshots to keep (10); `0` turns them off |
 | `wiki` | Look up in the RimWorld wiki what nothing else answers (`true`); `false` keeps the agents offline |
 | `reserve` | Suggested stock per colonist: `meals`, `medicine` or any def name, e.g. `{"meals": 4, "Steel": 40}` |

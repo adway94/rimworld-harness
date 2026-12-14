@@ -44,6 +44,8 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(engine, "CONFIG", tmp_path / "config.json")
     monkeypatch.setattr(models, "FILE", tmp_path / "models.toml")
     monkeypatch.setattr(engine, "RUNS", tmp_path / "runs")
+    monkeypatch.setattr(engine, "PREFS", tmp_path / "Prefs.xml")
+    monkeypatch.delenv("RIMHARNESS_LANGUAGE", raising=False)
     monkeypatch.setattr(engine, "GAME", "http://127.0.0.1:9")
     monkeypatch.setattr(control, "_push", 0)
     monkeypatch.setattr(control, "_last", {})
@@ -1415,3 +1417,22 @@ def test_alerts_have_someone_in_charge_until_they_are_solved(sandbox: Path, monk
     alerts.adopt(None, set())
     last = engine.Tail(sandbox / "harness.jsonl").read()[-1]
     assert last["kind"] == "alerts" and [a["label"] for a in last["solved"]] == ["2 colonists need rescue"] and last["now"][0]["turns"] == 3
+
+
+def test_the_ai_writes_in_the_language_of_the_game_unless_told(sandbox: Path) -> None:
+    assert engine.language() == "English"  # the game never ran
+    for folder, name in (("English", "English"), ("SpanishLatin (Español)", "Latin American Spanish"),
+                         ("ChineseSimplified (简体中文)", "Chinese Simplified")):
+        engine.PREFS.write_text(f"<PrefsData><langFolderName>{folder}</langFolderName></PrefsData>", encoding="utf-8")
+        assert engine.language() == name
+
+    async def go() -> None:
+        app = HarnessApp()
+        async with app.run_test(size=(140, 50)):
+            app.command("/language", "french")
+            app.paint()
+            assert engine.language() == "French" and "French" in str(app.query_one("#side_text").render())
+            app.command("/language", "game")
+            assert engine.language() == "Chinese Simplified"
+
+    asyncio.run(go())

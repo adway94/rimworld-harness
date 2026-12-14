@@ -96,7 +96,7 @@ def _extend(role: str) -> str:
         "already. Ask only what would change your orders."
     )
     p.append(
-        f'Write every "reason" and the "summary" in {engine.language()}. Keep JSON '
+        f'Write every "reason" and the "summary" in {engine.language()}, whatever language the player writes in. Keep JSON '
         "keys, action types, def names and work types exactly as given, in English."
     )
     return "\n\n" + "\n\n".join(p) + "\n"

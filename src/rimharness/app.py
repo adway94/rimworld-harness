@@ -69,6 +69,7 @@ COMMANDS = {
     "/edit": "fix a queued order (/edit 2; Up arrow = the last one)",
     "/remove": "drop a queued order (/remove 2)",
     "/search": "look up the game data and the guides (/search bed)",
+    "/language": "what the AI writes in: the game's language, or the one you say (/language Spanish, /language game)",
     "/interval": "seconds the game runs between turns (/interval 60)",
     "/help": "this help",
     "/quit": "stop everything and close",
@@ -191,6 +192,7 @@ class HarnessApp(App[None]):
                          f"wrote {history.amount(sum(x.wrote for x in some))}\n")
         title("GAME")
         t.append(f"{self.cfg['game'] or games.TEST_TITLE}\n")
+        t.append(f"AI writes in {engine.language(self.cfg)}\n", "grey62")
         title("MODEL")
         t.append(f"{self.cfg['model'] or '(none: /model)'}\n")
         t.append(f"{self.cfg['server']}\n", "grey62")
@@ -857,7 +859,8 @@ class HarnessApp(App[None]):
         except (httpx.HTTPError, ValueError):
             colonists = "(the game is not answering)"
         system = (
-            "You are the AI running a RimWorld colony, talking with the player. Answer in the player's language, "
+            "You are the AI running a RimWorld colony, talking with the player. "
+            f"Answer in {engine.language(self.cfg)}, "
             "short and concrete. Use only this data; if something is not there, say so.\n\n"
             f"Player's goal: {read_goal() or 'none'}\nPlan for it: {json.dumps(self.plan, ensure_ascii=False)}\n"
             "Latest decisions:\n" + "\n".join(self.recent)
@@ -984,6 +987,13 @@ class HarnessApp(App[None]):
             self.cfg["interval"] = num
             engine.write_json(engine.CONFIG, self.cfg)
             self.say(f"The game will run {num} s between turns, from the next run on.", "cyan")
+        elif cmd == "/language":
+            if arg:
+                self.cfg["language"] = "" if arg.lower() in ("game", "auto", "default") else arg[:40].capitalize()
+                engine.write_json(engine.CONFIG, self.cfg)
+            self.say(f"The AI writes in {engine.language(self.cfg)}"
+                     + (", the language of the game" if not self.cfg["language"] else " (/language game goes back to the game's)")
+                     + (", from the next run on." if arg and self.run_ else ". Talk to it in any language."), "cyan")
         elif cmd == "/quit":
             self.action_quit_all()
         else:

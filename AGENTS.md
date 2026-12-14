@@ -8,7 +8,8 @@ sets goals. Read [README.md](README.md) for what it does for the player; this fi
 - **This repository is public.** Never commit anything from `data/`, `runs/` or the player's saves, nor keys, emails,
   home folders, host names or addresses of real machines. `scripts/check_private.py` checks it; turn the hook on with
   `git config core.hooksPath .githooks`. Examples use `127.0.0.1` and made-up names.
-- **Everything in the repository is in English**: code, comments, UI text, commits. Talk to the player in their language.
+- **Everything in the repository is in English**: code, comments, UI text, commits. The AI writes in the language of the
+  game (`engine.language`), whatever the player speaks.
 - **Player saves are sacred.** Only write saves the harness created (`data/games.json` lists them).
 - **Prove it before saying it works.** Run the tests. If the change touches turns, agents, games or RLE, the
   end-to-end test must cover it: the bugs that reached the player lived between the pieces.
