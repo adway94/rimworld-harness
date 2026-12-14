@@ -207,6 +207,13 @@ class HarnessApp(App[None]):
                 t.append("★ Goal met\n", "bold green")
             elif self.plan["status"] == "blocked":
                 t.append("Blocked: see the log\n", "bold red")
+        if now and now.alerts:
+            title("ALERTS")
+            for a in now.alerts:
+                t.append("! ", {"Critical": "bold red", "High": "yellow"}.get(a["priority"], "grey62"))
+                t.append(a["label"], "grey62" if a["priority"] == "Medium" else "")
+                who = self.roster.get(a["agent"], (a["agent"], ""))[0]
+                t.append((f" {who}" if who else "") + (f" {a['turns']} turns" if a["turns"] > 1 else "") + "\n", "grey62")
         if now and now.needs:
             title("MATERIALS")
             for n in now.needs:
@@ -286,6 +293,8 @@ class HarnessApp(App[None]):
             self.say(f"⚠ {e['reason']}: the next turn starts now", "bold yellow")
         elif kind == "supply":
             self.on_supply(e["needs"])
+        elif kind == "alerts":
+            self.on_alerts(e)
         elif kind == "colony":
             if (before := self.history.turn(self.turn - 1)) and before.ran:
                 hours = self.history.hours(before.number)
@@ -385,6 +394,17 @@ class HarnessApp(App[None]):
         if e["note"]:
             self.say(f"  {'Blocked: ' if e['status'] == 'blocked' else ''}{e['note']}",
                      "red" if e["status"] == "blocked" else "grey62")
+
+    def on_alerts(self, e: dict[str, Any]) -> None:
+        """Say who takes an alert that is new or changes hands, and which were solved."""
+        before = self.history.turn(self.turn - 1)
+        old = {(a["label"], a["agent"]) for a in before.alerts} if before else set()
+        for a in e["now"]:
+            if a["agent"] and (a["label"], a["agent"]) not in old:
+                who = self.roster.get(a["agent"], (a["agent"], ""))[0]
+                self.say(f"! {a['label']} → {who}: {a['doing']}", "red" if a["priority"] == "Critical" else "yellow")
+        for a in e["solved"]:
+            self.say(f"! ✔ {a['label']}: solved" + (f" after {a['turns']} turns" if a["turns"] > 1 else ""), "green")
 
     def on_supply(self, needs: list[dict[str, Any]]) -> None:
         """Say once that a material is short and who gets it, and when the game shows it is there."""

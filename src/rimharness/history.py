@@ -72,6 +72,8 @@ class Turn:
     quiet: bool = False  # the chief saw nothing to order
     trouble: list[str] = field(default_factory=list)
     colony: dict[str, Any] = field(default_factory=dict)  # tick, date, people, food, wood when it began
+    alerts: list[dict[str, Any]] = field(default_factory=list)  # label, priority, turns, agent, doing
+    solved: list[dict[str, Any]] = field(default_factory=list)  # the alerts that were there the turn before
     needs: list[dict[str, Any]] = field(default_factory=list)  # item, need, have, owner of what is ordered
     player: list[str] = field(default_factory=list)  # the player's orders in force
     priorities: list[str] = field(default_factory=list)
@@ -152,6 +154,8 @@ class History:
             t.trouble.append(e["reason"])
         elif kind == "colony":
             t.colony = {k: v for k, v in e.items() if k not in ("ts", "kind")}
+        elif kind == "alerts":
+            t.alerts, t.solved = e.get("now") or [], e.get("solved") or []
         elif kind == "supply":
             t.needs = e.get("needs") or []
         elif kind == "goal":

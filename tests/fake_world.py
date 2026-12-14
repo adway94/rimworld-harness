@@ -34,6 +34,7 @@ STEPS = {"priorities": ["Wood, then beds"], "work": {"11": {"PlantCutting": 1}},
          "tasks": {"construction_planner": "Put three beds inside", "social_overseer": None},
          "steps": [{"text": "Three beds stand", "owner": "construction_planner", "status": "done", "evidence": "sure",
                     "check": {"type": "building", "defs": ["Bed"], "count": 3}}],
+         "alerts": [{"alert": "Colonists need rescue", "agent": "medical_officer", "doing": "Carry Ana to a bed"}],
          "goal_met": True, "blocked": False, "note": "Beds first."}
 
 

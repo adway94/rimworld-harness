@@ -171,6 +171,13 @@ def turn_page(h: history.History, number: int, roster: dict[str, tuple[str, str]
         page.append("".join(f"{i}. {x}\n" for i, x in enumerate(t.priorities, 1)))
     if t.note:
         page.append(f"{t.note}\n", "grey62")
+    if t.alerts or t.solved:
+        title("ALERTS", "of the game, and who answered")
+        for a in t.alerts:
+            who = roster.get(a["agent"], (a["agent"], ""))[0]
+            page.append(f"! {a['label']}", {"Critical": "bold red", "High": "yellow"}.get(a["priority"], "grey62"))
+            page.append((f" → {who}: {a['doing']}" if who else "") + (f" ({a['turns']} turns)" if a["turns"] > 1 else "") + "\n", "grey62")
+        page.append("".join(f"✔ {a['label']}: solved\n" for a in t.solved), "green")
     if t.needs:
         title("MATERIALS", "for what was ordered and not built yet")
         for n in t.needs:

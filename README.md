@@ -42,6 +42,9 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   everybody's health. A raid, a mad animal, a wound or a serious alert stops the game and starts the next turn at once.
   The chief and the defense agent then read who attacks and where, who can fight and which weapons lie around, and send
   people to fight.
+- **Alerts get an answer.** The alerts on the right of the game's screen reach the chief with the game's own explanation
+  and who they are about. It leaves each important one to an agent, and the panel shows who has it, for how many turns, and
+  which got solved.
 - **Quiet turns.** When everybody has work and nothing is wrong, the chief may order nothing: the team is not asked and the
   game runs four times longer, unless something happens.
 - **Crafting and reserves.** Agents order workbenches to make things, meals included: a fixed amount, or "keep 10 in

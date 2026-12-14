@@ -89,6 +89,8 @@ def test_playing_turns_from_start_to_finish(world: World) -> None:
     (games.SAVES / "Home.rws").write_text(home, encoding="utf-8")
     (games.SAVES / "Autosave-1.rws").write_text("mine", encoding="utf-8")
     assert agents.save_text(OWN) == []
+    world.routes["/api/v1/ui/alerts?map_id=0"] = [{"label": "Colonist needs rescue", "priority": "High", "explanation": "It hurts (Ana).",
+                                                   "targets": [11], "cells": []}]
     app, said, events = play("/goal three beds", "keep the door shut", turns=2)
 
     # every agent thought in both turns, the player's own included, and none failed
@@ -101,6 +103,11 @@ def test_playing_turns_from_start_to_finish(world: World) -> None:
     # the order reached them, and the quest reached the agent in charge of quests
     assert all("keep the door shut" in p for p in world.prompts("construction_planner"))
     assert "Vagabonds" in world.prompts("quest_runner")[0]
+
+    # the game's alert went to the chief with its meaning, and from there to who answers it
+    assert "It hurts (Ana)." in world.prompts("chief")[0] and "turn 2 with it" in world.prompts("chief")[1]
+    assert "Carry Ana to a bed" in world.prompts("medical_officer")[0] and "Carry Ana" not in world.prompts("quest_runner")[0]
+    assert "! Colonist needs rescue → Medical: Carry Ana to a bed" in said and app.history.turns[1].alerts[0]["turns"] == 2
 
     # the chief led: everyone got its task, it alone set the work, and it heard from the agents
     told, idle = world.prompts("construction_planner")[0], world.prompts("social_overseer")[0]

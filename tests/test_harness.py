@@ -21,7 +21,7 @@ from rich.text import Text
 from textual.widgets import Static
 
 from rimharness import (
-    agents, chief, control, engine, games, goals, guides, history, knowledge, layout, models, prompts, quests, screens,
+    agents, alerts, chief, control, engine, games, goals, guides, history, knowledge, layout, models, prompts, quests, screens,
     stock, supply, watch, wiki,
 )
 from rimharness.app import HarnessApp, Picker, model_rows
@@ -1013,7 +1013,7 @@ def test_without_a_chief_everyone_sets_work_again(sandbox: Path, monkeypatch: py
     bad._role_agents, state.colony.tick = crew._role_agents, 2
     assert asyncio.run(chief.review(bad, state)) is None
     assert "work_priority" in crew._role_agents[0].ALLOWED_ACTIONS and "CHIEF" not in prompts.extend("resource_manager")
-    assert kinds(sandbox) == ["chief", "chief_error"]
+    assert kinds(sandbox) == ["chief", "alerts", "chief_error", "alerts"]
     assert len(bad.asked) == 2 and "YOUR PREVIOUS ANSWER WAS NO USE" in bad.asked[1] and "I would rather not" in bad.asked[1]
 
 
@@ -1385,3 +1385,33 @@ def test_questions_go_to_the_game_the_guides_and_then_the_wiki(tmp_path: Path, m
 
     engine.write_json(engine.CONFIG, {"wiki": False})
     assert wiki.look_up("gravship") == "" and len(asked) == 6 + guides.PER_TURN
+
+
+def test_alerts_have_someone_in_charge_until_they_are_solved(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace as N
+
+    for name in ("_now", "_solved", "_tick"):
+        monkeypatch.setattr(alerts, name, [])
+
+    def state(tick: int, *found: tuple) -> N:
+        return N(colony=N(tick=tick), colonists=[N(colonist_id="5", name="Bob", position=(12, 14))], alerts=[
+            N(label=label, priority=p, explanation=why, target_ids=ids) for label, p, why, ids in found])
+
+    pen = ("Pen needed", "Medium", "Some of your tame animals\nare roamers.", [3485])
+    alerts.survey(state(100, pen, ("Colonist needs rescue", "Critical", "Carry them to a bed.", [5])))
+    said = alerts.text()
+    assert said.index("[Critical] Colonist needs rescue: Carry them to a bed. It is about Bob at x=12,z=14.") < said.index("Pen needed: Some of your tame animals are roamers.")
+    alerts.adopt([{"alert": "Colonists need rescue", "agent": "medical_officer", "doing": "bed for Bob"}, "nonsense",
+                  {"alert": "Pen needed", "agent": "nobody"}, {"alert": "", "agent": "medical_officer"}], {"medical_officer"})
+    assert "Carry them to a bed." in alerts.task("medical_officer") and "bed for Bob" in alerts.task("medical_officer")
+    assert alerts.task("construction_planner") == ""
+
+    alerts.survey(state(100))  # the same turn, thought again
+    assert len(alerts._now) == 2
+    alerts.survey(state(200, pen, ("2 colonists need rescue", "Critical", "Carry them to a bed.", [5])))
+    assert "turn 2 with it] 2 colonists need rescue" in alerts.text() and "You left it to medical_officer: bed for Bob" in alerts.text()
+    alerts.survey(state(300, pen))
+    assert "ALERTS SOLVED since the last turn: 2 colonists need rescue." in alerts.text() and alerts.task("medical_officer") == ""
+    alerts.adopt(None, set())
+    last = engine.Tail(sandbox / "harness.jsonl").read()[-1]
+    assert last["kind"] == "alerts" and [a["label"] for a in last["solved"]] == ["2 colonists need rescue"] and last["now"][0]["turns"] == 3

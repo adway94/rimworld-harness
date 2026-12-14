@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import agents, control, engine, goals, guides, knowledge, layout, quests, stock, supply, watch
+from rimharness import agents, alerts, control, engine, goals, guides, knowledge, layout, quests, stock, supply, watch
 
 logger = logging.getLogger("rimharness")
 NAME = "colony_chief"
@@ -32,6 +32,7 @@ give each agent one task and set what each colonist works on. The agents turn yo
 
 Reply with ONLY one JSON object:
 {"quiet": true|false, "priorities": ["<what the colony needs now>"], "tasks": {"<agent name>": "<its task this turn>" or null}, \
+"alerts": [{"alert": "<its title>", "agent": "<agent name>", "doing": "<what solves it>"}], \
 "work": {"<colonist name>": {"<WorkType>": <1-4>}}, \
 "steps": [{"text": "<concrete outcome>", "owner": "<agent name>", "status": "todo|doing|done|blocked", \
 "check": {...} or null, "evidence": "<what in the data shows its status>"}], "goal_met": true|false, \
@@ -50,6 +51,10 @@ as a task, so give it the workers.
 
 tasks: one concrete sentence per agent, within its actions, with the result you expect and how much. Never the same job \
 to two agents. null when an agent has nothing useful to do this turn: that is normal and saves time.
+
+alerts: who answers each alert of ALERTS OF THE GAME. Read what the game says it means before choosing. Every critical and \
+high one gets an agent able to solve it; the rest can wait, and you leave those out. That agent gets it on top of its task: \
+do not write it twice.
 
 work: the work of the colonists, which only you decide. 1 is done first, 4 last. Colonists take the lowest number that \
 has something to do.
@@ -125,9 +130,9 @@ def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now
     if orders:
         parts.append("PLAYER'S DIRECT ORDERS (newest first; they win over the goal):\n"
                      + "\n".join(f"- <<<{o}>>>" for o in orders))
-    parts += [f"AGENTS:\n{team}", f"COLONY NOW:\n{json.dumps(facts, ensure_ascii=False, default=str)}",
+    parts += [f"AGENTS:\n{team}", f"COLONY NOW:\n{json.dumps({k: v for k, v in facts.items() if k != 'alerts'}, ensure_ascii=False, default=str)}",
               f"WORK NOW:\n{_describe_work(state, now)}"]
-    parts[:0] = [x for x in (watch.text(), watch.happened()) if x]
+    parts[:0] = [x for x in (watch.text(), alerts.text(), watch.happened()) if x]
     if problems := layout.problems():
         parts.append("PROBLEMS OF THE BASE:\n" + "\n".join(f"- {x}" for x in problems))
     parts += [x for x in (layout.text(False), supply.text(), stock.text(False)) if x]
@@ -253,6 +258,7 @@ async def review(harness: Any, state: Any) -> Any:
         control.report("chief_error", reason=_line(f"{type(exc).__name__}: {exc}", 200), usage=usage,
                        seconds=round(time.monotonic() - began, 1))
         _turn.update(key=None, priorities=[], tasks={}, plan=None, quiet=False)
+        alerts.publish()
         _lead(harness, False)
         return None
     _turn.update(key=key, plan=plan)
@@ -263,6 +269,7 @@ async def review(harness: Any, state: Any) -> Any:
     control.report("chief", quiet=quiet(), priorities=_turn["priorities"], tasks=_turn["tasks"],
                    work={names[cid]: types for cid, types in work.items()}, usage=usage,
                    seconds=round(time.monotonic() - began, 1), finish=result.finish_reason)
+    alerts.adopt(answer.get("alerts"), {a.name for a in agents.load() if a.enabled})
     if goal:
         try:
             goals.adopt(answer, facts)
@@ -290,7 +297,7 @@ def for_agent(role: str) -> str:
             + "\n".join(f"{i}. {x}" for i, x in enumerate(_turn["priorities"], 1))
             + (f"\nYOUR TASK: {task}\nDo it with your actions. Add something else only if it serves these priorities and is "
                "nobody else's task." if task else
-               "\nYOUR TASK: only the materials listed below." if supply.task(role) else
+               "\nYOUR TASK: only what is listed below." if supply.task(role) or alerts.task(role) else
                "\nYOUR TASK: nothing this turn. Answer no_action, unless you see an emergency the chief missed.")
             + (f"\nTHE OTHERS' TASKS, leave them to them:\n{others}" if others else ""))
 
