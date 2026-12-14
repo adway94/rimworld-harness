@@ -54,7 +54,7 @@ def model_rows(servers: dict[str, list[tuple[str, str]]]) -> list[Row]:
 
 def game_rows(saves: list[games.Save], version: str) -> list[Row]:
     """`version` is the running game's, or "" when it is closed."""
-    rows: list[Row] = [(Text.assemble(games.TEST_TITLE, ("  always starts over, progress is not kept", "grey62")), "")]
+    rows: list[Row] = [(Text.assemble(games.TEST_TITLE, ("  starts a new one; progress is kept in a save of its own", "grey62")), "")]
 
     def add(title: str, some: list[games.Save]) -> None:
         if some:

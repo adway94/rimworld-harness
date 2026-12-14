@@ -32,7 +32,7 @@ DEFAULTS: dict[str, Any] = {
     "interval": 30,  # seconds the game runs between turns
     "mode": "queue",  # what Enter does with an order: queue, steer or interrupt
     "language": "English",  # what the agents write their reasons in
-    "save_keep": 10,  # turn-saves kept between turns; 0 turns them off
+    "save_keep": 10,  # copies of the last turns to go back to; 0 = none. The game itself is saved every turn
     # stock worth keeping per colonist, as a hint for the agents: "meals", "medicine" or any def name
     "reserve": {"meals": 4, "medicine": 3, "WoodLog": 40, "Steel": 40, "ComponentIndustrial": 2},
 }

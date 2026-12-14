@@ -250,12 +250,29 @@ def test_what_is_missing_is_explained(world: World, monkeypatch: pytest.MonkeyPa
     assert expected in asyncio.run(go())
 
 
+def test_the_test_colony_is_kept_every_turn(world: World) -> None:
+    """With no game chosen nothing was saved, and closing the app lost the colony."""
+    (games.SAVES / f"{games.TEST}.rws").write_text("new", encoding="utf-8")
+    engine.write_json(engine.CONFIG, {**engine.load_config(), "game": ""})
+    after_a_turn: list[set[str]] = []
+
+    def watch(app: HarnessApp) -> None:
+        if app.run_ and app.turn == 2 and not after_a_turn:  # still playing
+            after_a_turn.append({p.stem for p in games.SAVES.glob("*.rws")})
+
+    app, said, _ = play(turns=2, each=watch)
+    assert {"Test colony (AI)", "Test colony (AI) t1"} <= after_a_turn[0], said
+    assert app.cfg["game"] == "Test colony (AI)"  # the next run carries on from there
+    assert (games.SAVES / f"{games.TEST}.rws").read_text(encoding="utf-8") == "new"
+
+
 def test_stopping_during_a_snapshot_still_saves_the_game(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
     saved: list[str] = []
 
     def slow(name: str, wait: bool = True) -> None:
         time.sleep(0.5)
         saved.append(name)
+        (games.SAVES / f"{name}.rws").write_text("x", encoding="utf-8")
 
     monkeypatch.setattr(games, "save", slow)
 
@@ -272,7 +289,8 @@ def test_stopping_during_a_snapshot_still_saves_the_game(world: World, monkeypat
                     break
             return app.cfg["game"]
 
-    assert asyncio.run(go()) == "Home (AI)" and saved == ["Home (AI) t4", "Home (AI)"]
+    assert asyncio.run(go()) == "Home (AI)" and saved == ["Home (AI)", "Home (AI)"]
+    assert (games.SAVES / "Home (AI) t4.rws").exists()
 
 
 def test_nothing_the_agents_need_is_left_out_of_the_run_folder(world: World) -> None:

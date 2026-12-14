@@ -39,8 +39,8 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   fed` has the AI write one for you to review. Each is a small text file in `data/agents/`, and changes apply
   from the next turn. There is a sample in [examples/agents](examples/agents).
 - **Your games.** `/games` picks a save, `/new` creates a colony. The AI never writes over a save of yours: it
-  continues on a copy named `<save> (AI)`, and keeps a snapshot of the last turns (`<save> (AI) t12`) to go
-  back to. `/save <name>` keeps the open colony, the test one included. If the game is closed, the mod is missing or the save does not exist, it says so.
+  continues on a copy named `<save> (AI)`, saved every turn, so a crash loses one turn at most. It also keeps a copy of
+  each of the last turns (`<save> (AI) t12`) to go back to. `/save <name>` keeps the open colony under another name. If the game is closed, the mod is missing or the save does not exist, it says so.
 - **Game knowledge.** A local search index is built from your own copy of the game, DLC included. Agents get
   the facts that matter for the goal and can ask questions that are answered on their next turn.
 - **Nothing runs behind your back.** Closing the window kills the AI and pauses the game. A turn that
@@ -71,7 +71,8 @@ RLE\.venv\Scripts\python -m pip install -e "RLE[felix,openai]" textual pytest
 ```
 
 Open RimWorld at the main menu (or type `/open`), choose a model with `/model` and a game with `/games`, and type
-`/play`. Without a game chosen it plays a small test colony that starts over every time.
+`/play`. Without a game chosen it starts a small test colony and keeps it as `Test colony (AI)`, where the next
+`/play` carries on.
 
 ## Settings
 

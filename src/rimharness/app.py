@@ -562,32 +562,31 @@ class HarnessApp(App[None]):
             self.save_game(self.loaded.save_to)
 
     def save_turn(self) -> None:
-        """A snapshot of the game under its turn, so the colony can be rewound to any turn."""
-        keep = int(self.cfg.get("save_keep") or 0)
-        if keep and self.loaded and self.loaded.save_to and not self.busy and self.turn:
+        """Save the AI's game every turn, plus a copy under its turn to go back to."""
+        if self.loaded and self.loaded.save_to and not self.busy and self.turn:
             self.busy = "Saving the game"
-            self.save_game(games.turn_save_name(self.loaded.save_to, self.turn))
+            self.save_game(self.loaded.save_to, self.turn)
 
     @work(thread=True, group="save")
-    def save_game(self, name: str) -> None:
+    def save_game(self, name: str, turn: int = 0) -> None:
         try:
             games.save(name)
-            self.call_from_thread(self.saved, name, "")
+            if turn:
+                games.snapshot(name, turn, int(self.cfg.get("save_keep") or 0))
+            self.call_from_thread(self.saved, name, "", turn)
         except Exception as exc:
-            self.call_from_thread(self.saved, name, str(exc))
+            self.call_from_thread(self.saved, name, str(exc), turn)
 
-    def saved(self, name: str, problem: str) -> None:
+    def saved(self, name: str, problem: str, turn: int = 0) -> None:
         self.busy = ""
         if problem:
             self.say(f"✖ {problem}", "red")
         else:
-            self.say(f"· Saved as '{name}'", "grey62")
-            if m := games.TURN_SAVE.fullmatch(name):
-                games.trim_turn_saves(m["base"], int(self.cfg.get("save_keep") or 0))
-            if name == self.loaded.save_to and self.cfg["game"] == self.loaded.title != name:
+            self.say(f"· Saved as '{name}'{f', turn {turn}' if turn else ''}", "grey62")
+            if name == self.loaded.save_to and (self.cfg["game"] or games.TEST_TITLE) == self.loaded.title != name:
                 self.choose_game(name, quiet=True)  # next time, carry on from the AI's copy
-        if not self.run_ and self.loaded and self.turn and games.TURN_SAVE.fullmatch(name):
-            self.keep_progress()  # the run ended during this snapshot, before its final save
+        if turn and not self.run_:
+            self.keep_progress()  # the run ended during this save, before its final one
             if self.busy:
                 return
         if self.closing.is_set():

@@ -296,7 +296,9 @@ def load(name: str, say: Say, stop: threading.Event) -> Loaded:
     engine.pause_game()
     if not name:
         _unforbid()
-        return Loaded(TEST_TITLE, "", population, day)
+        target = _copy_name(TEST_TITLE)
+        say(f"The AI's progress goes to '{target}'.")
+        return Loaded(TEST_TITLE, target, population, day)
     target = name if ours and not TURN_SAVE.fullmatch(name) else _copy_name(name)
     if target != name:
         say(f"'{name}' stays untouched: the AI's progress goes to '{target}'.")
@@ -351,9 +353,16 @@ def save(name: str, wait: bool = True) -> None:
 # ---------------------------------------------------------------- turn snapshots
 
 
-def turn_save_name(base: str, turn: int) -> str:
-    """The name of the snapshot of one game taken at one of its turns."""
-    return f"{base} t{turn}"
+def snapshot(base: str, turn: int, keep: int) -> None:
+    """Keep the save of one game, just written, also under its turn."""
+    if keep:
+        name = f"{base} t{turn}"
+        shutil.copy2(_file(base), _file(name))
+        i = _index()
+        if name not in i["ours"]:
+            i["ours"].append(name)
+            engine.write_json(INDEX, i)
+    trim_turn_saves(base, keep)
 
 
 def trim_turn_saves(base: str, keep: int) -> int:

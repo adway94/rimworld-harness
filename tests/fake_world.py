@@ -70,7 +70,7 @@ class World:
             "/api/v1/map/things?map_id=0": [
                 {"def_name": "ComponentIndustrial", "stack_count": 30, "position": {"x": 41, "z": 41}},
                 {"def_name": "Steel", "stack_count": 9, "position": {"x": 40, "z": 41}},
-                {"def_name": "Steel", "stack_count": 70, "position": {"x": 40, "z": 42}, "is_forbidden": True}],
+                {"thing_id": 9, "def_name": "Steel", "stack_count": 70, "position": {"x": 40, "z": 42}, "is_forbidden": True}],
             "/api/v1/map/work-tables": [{"id": 7, "thing_def": "Campfire", "bills_count": 0}],
             "/api/v1/buildings/recipes": [{"def_name": "CookMealSimpleBulk", "products": [{"thing_def": "MealSimple", "count": 4}]},
                                           {"def_name": "CookMealSimple", "products": [{"thing_def": "MealSimple", "count": 1}]}],
