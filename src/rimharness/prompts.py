@@ -66,7 +66,8 @@ def _extend(role: str) -> str:
     if failed := goals.last_failures():
         p.append("FAILED ORDERS OF THE LAST TURNS (the game refused them, for the reason given; "
                  "another approach may work):\n" + "\n".join(failed))
-    found = knowledge.facts(BASICS) if role == "construction_planner" else []
+    found = [f + ("; NOT RESEARCHED YET" if layout.locked(f.split(" ")[0]) else "")
+             for f in (knowledge.facts(BASICS) if role == "construction_planner" else [])]
     for o in orders[:3]:
         found += knowledge.search(o, 4)
     if goal:

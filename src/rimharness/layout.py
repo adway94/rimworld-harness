@@ -64,6 +64,7 @@ _laying: dict[Cell, str] = {}  # floors ordered, not laid yet
 _scanned: list[bool] = []  # whether this run looked for plans of its own already
 _people: dict[str, Cell] = {}
 _blocks: list[tuple[int, int, int]] = []  # x, z, columns: two rows of lots with a hall between
+_researched: list[set[str]] = []  # the finished projects, once the game told them
 _seen: dict[str, Any] = {"rooms": [], "problems": [], "drawing": "", "loose": []}
 
 
@@ -490,9 +491,21 @@ def room(params: dict[str, Any]) -> dict[str, Any]:
         "clear_obstacles": True}
 
 
+def locked(name: str) -> list[str]:
+    """The research a building or floor still waits for: the game leaves it out of its build menu until then."""
+    needs = re.search(r"requires research ([^;]+)", " ".join(knowledge.facts([name])))
+    return [x for x in needs[1].split(", ") if x not in _researched[0]] if needs and _researched else []
+
+
+def _check_research(name: str) -> None:
+    if missing := locked(name):
+        raise ValueError(f"{name} can't be built yet, it needs the research {' and '.join(missing)} (research_target)")
+
+
 def building(params: dict[str, Any]) -> None:
     """Check a single building the way the game's own build menu does, because the mod skips it."""
     name, at = str(params.get("def_name") or "Wall"), (int(params["x"]), int(params["z"]))
+    _check_research(name)
     size, turn = _size(name), int(params.get("rotation") or 0)
     cells, there = footprint(*at, size, turn), _to_be()
     if not IN_WALLS.search(name):
@@ -588,6 +601,7 @@ def floor(params: dict[str, Any]) -> None:
     """Order a floor for a whole room."""
     name, cells = _cells_of(params)
     kind = str(params.get("def_name") or "WoodPlankFloor")
+    _check_research(kind)
     todo = sorted(cells - _floors - _rock - _laying.keys())
     if not todo:
         raise ValueError(f"{name} has a floor already, laid or ordered")
@@ -613,6 +627,7 @@ def _look(center: Cell) -> None:
 async def survey(state: Any) -> Any:
     """Look at the base before the agents think. Returns the state without its long list of sound walls."""
     _seen.update(rooms=[], problems=[], drawing="", loose=[])
+    _researched[:] = [set(state.research.completed)]
     terrain = state.map.terrain
     if not terrain:
         return state

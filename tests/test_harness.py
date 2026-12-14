@@ -1156,3 +1156,17 @@ def test_miners_are_sent_to_ore_they_can_reach(monkeypatch: pytest.MonkeyPatch) 
     assert x1 <= 80 <= x2 and z1 <= 80 <= z2 and n == 2
     assert sites.vein("Steel", (50, 50)) is None
 
+
+def test_what_is_not_researched_comes_back_with_the_project(monkeypatch: pytest.MonkeyPatch) -> None:
+    Ground(monkeypatch)
+    said = {"Battery": "Battery [Building]; size 1x1; requires research Electricity, Batteries; hp 100"}
+    monkeypatch.setattr(knowledge, "facts", lambda names: [said[n] for n in names if n in said])
+    monkeypatch.setattr(layout, "_researched", [{"Electricity"}])
+    layout._look((60, 60))
+    with pytest.raises(ValueError, match=r"needs the research Batteries \(research_target\)"):
+        layout.building({"def_name": "Battery", "x": 10, "z": 10})
+    layout.building({"def_name": "Campfire", "x": 10, "z": 10})
+    layout._researched[0].add("Batteries")
+    layout.building({"def_name": "Battery", "x": 12, "z": 10})
+    layout._researched.clear()  # the game did not say: it is not for us to refuse
+    assert layout.locked("Battery") == []
