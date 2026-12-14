@@ -262,6 +262,8 @@ class HarnessApp(App[None]):
                      f"{e['found'][:160]}…", "yellow")
         elif kind == "alarm":
             self.say(f"⚠ {e['reason']}: the next turn starts now", "bold yellow")
+        elif kind == "tamed":
+            self.say(f"♥ {e['who']} won over {e['what']} after {e['tries']} attempts", "green")
         elif kind == "supply":
             self.on_supply(e["needs"])
         elif kind == "alerts":

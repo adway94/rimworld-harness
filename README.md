@@ -65,6 +65,8 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
 - **Alerts get an answer.** The alerts on the right of the game's screen reach the chief with the game's own explanation
   and who they are about. It leaves each important one to an agent, and the panel shows who has it, for how many turns, and
   which got solved.
+- **Not everything is for hunting.** Agents can tame the animals that are worth keeping, and win over the wild people who
+  wander in. A colonist follows the animal and tries with the game's own odds, for as many turns as it takes.
 - **Quiet turns.** When everybody has work and nothing is wrong, the chief may order nothing: the team is not asked and the
   game runs four times longer, unless something happens.
 - **Crafting and reserves.** Agents order workbenches to make things, meals included: a fixed amount, or "keep 10 in

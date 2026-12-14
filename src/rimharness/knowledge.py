@@ -22,7 +22,7 @@ from pathlib import Path
 from rimharness import DATA
 
 DB = DATA / "knowledge.db"
-VERSION = 3  # of what is stored for each object; an older index is built again
+VERSION = 4  # of what is stored for each object; an older index is built again
 
 DEF_TYPES = {
     "ThingDef", "TerrainDef", "RecipeDef", "ResearchProjectDef", "HediffDef", "TraitDef",
@@ -185,6 +185,22 @@ def _kind(def_type: str, n: ET.Element) -> str:
     return "Item"
 
 
+def _creature(n: ET.Element) -> list[str]:
+    """What tells whether an animal is worth taming."""
+    p = [f"wildness {float(n.findtext('statBases/Wildness', '0') or 0):.1%}"] if n.findtext("race/body") else []
+    for c in n.findall("comps/li"):
+        for what, often in (("woolDef", "shearIntervalDays"), ("milkDef", "milkIntervalDays"), ("eggFertilizedDef", "eggLayIntervalDays")):
+            if c.findtext(what):
+                p.append(f"gives {c.findtext(what)}" + (f" every {c.findtext(often)} days" if c.findtext(often) else ""))
+    if n.findtext("race/roamMtbDays"):
+        p.append("needs a pen")
+    if n.findtext("race/packAnimal", "").lower() == "true":
+        p.append("carries loads in caravans")
+    if n.findtext("race/predator", "").lower() == "true":
+        p.append("hunts other animals")
+    return p
+
+
 def describe(def_type: str, n: ET.Element) -> tuple[str, str]:
     """(kind, facts line) for one object."""
     kind = _kind(def_type, n)
@@ -213,6 +229,8 @@ def describe(def_type: str, n: ET.Element) -> tuple[str, str]:
         p.append("made from " + _pairs(n, "costList"))
     if def_type == "ThingDef" and n.find("recipeMaker/recipeUsers") is not None:
         p.append("made at " + "/".join(_items(n, "recipeMaker/recipeUsers")[:4]))
+    if kind == "Creature":
+        p += _creature(n)
     plant = n.find("plant") if kind == "Plant" else None
     if plant is not None:
         for tag, name in (("growDays", "grow_days"), ("harvestYield", "yield"), ("harvestedThingDef", "gives"),

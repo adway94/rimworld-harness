@@ -103,6 +103,14 @@ Wooden bases burn whole. Build in stone when it can be done, leave a gap without
 hunt hunting animal meat leather predator manhunter
 Good meat and leather, early on. Only with a ranged weapon and some skill in shooting. Leave big herds and large predators alone: a wounded one brings the rest against the hunter. Butcher soon, meat rots fast.
 
+## Taming animals
+tame taming animal animals wild handler pet wool milk eggs
+A tamed animal gives something for years, a hunted one only meat today. Tame when there is food to spare and somebody with a decent Animals skill: grazing animals for wool, milk or eggs are easy, and can live on grass alone. Leave the wildest ones and the big predators: they take many attempts, eat meat and may turn on the handler. Two or three useful ones are better than ten. A male and a female of the same kind breed. The pen comes first, since grazing animals walk away without one.
+
+## Wild people
+wild man woman person recruit tame join population
+A wild person who wanders in can be won over like an animal, and then is one more colonist. It asks for Animals 7 and several attempts. Have a bed and food for them before.
+
 ## Animals and pens
 animal animals pen fence tame hay graze livestock
 Grazing animals wander off without a pen: a fence all around, a gate and a pen marker inside. They eat the grass in it; plant hay for the winter. Every animal takes food and work, so keep those that give something back.

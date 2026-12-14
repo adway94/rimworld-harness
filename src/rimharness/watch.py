@@ -45,6 +45,7 @@ _kinds: dict[int, dict[str, Any]] = {}  # what each creature is; it never change
 _people: list[dict[str, Any]] = []
 _weapons: list[dict[str, Any]] = []  # lying around
 _listening: list[threading.Thread] = []
+strangers: dict[str, tuple[int, str]] = {}  # people that a calm letter was about: when, and its title. Some are wild
 
 
 # ---------------------------------------------------------------- what the game announces
@@ -88,6 +89,8 @@ def _hear() -> str:
             f" at x={at[0]},z={at[1]}" if at else "")
         if line not in _news:
             _news.append(line)
+        if sort == "NeutralEvent" and target.get("primaryDefName") == "Human" and who:
+            strangers[who.split(",")[0]] = (int(data.get("ticks") or 0), text)
         if sort in ("ThreatBig", "ThreatSmall") and at and target.get("primaryDefName"):
             _targets.append((str(target["primaryDefName"]), at))
         if sort in URGENT and _new(f"{text} {who}"):

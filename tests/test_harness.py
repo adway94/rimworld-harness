@@ -22,7 +22,7 @@ from textual.widgets import RichLog, Static
 
 from rimharness import (
     agents, alerts, chief, control, engine, games, goals, guides, help, history, knowledge, layout, models, prompts, quests, screens,
-    stock, supply, watch, wiki,
+    stock, supply, taming, watch, wiki,
 )
 from rimharness.app import MODES, HarnessApp, Picker, model_rows
 
@@ -1463,3 +1463,121 @@ def test_help_covers_every_command(sandbox: Path, monkeypatch: pytest.MonkeyPatc
     text = asyncio.run(go())
     assert "SEEING WHAT HAPPENS" in text and "Did you mean /steer?" in text and "runs 30 s between turns" in text
     assert engine.load_config()["interval"] == 45
+
+
+@pytest.fixture
+def zoo(watched: dict, monkeypatch: pytest.MonkeyPatch) -> dict:
+    """A colony with Bob, good with animals, and Vivo, who is not; an alpaca, a hare and a tamed donkey."""
+    for name, value in (("_tasks", {}), ("_around", {}), ("_ours", {}), ("_handlers", []), ("_facts", {})):
+        monkeypatch.setattr(taming, name, value)
+    monkeypatch.setattr(watch, "strangers", {})
+    monkeypatch.setattr(knowledge, "facts", lambda defs: {
+        "Alpaca": ["Alpaca [Creature]; wildness 25.0%; gives WoolAlpaca every 10 days; needs a pen; value 350"],
+        "Hare": ["Hare [Creature]; wildness 75.0%; value 50"]}[defs[0]])
+    world = {"tick": 100_000, "job": "Sow", "faction": None, "refuse": False, "posts": [], "incidents": [],
+             "at": {1: (10, 10), 2: (12, 10), 50: (40, 10), 60: (20, 10), 70: (30, 30)}}
+    watch._people[:] = [{"id": 1, "name": "Bob", "at": (10, 10), "skills": {"animals": 6}},
+                        {"id": 2, "name": "Vivo", "at": (12, 10), "skills": {"animals": 1}}]
+
+    def game(method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
+        place = lambda i: {"x": world["at"][i][0], "y": 0, "z": world["at"][i][1]}  # noqa: E731
+        if method == "POST":
+            if "interactions" in path and world["refuse"]:
+                raise httpx.HTTPStatusError("busy", request=httpx.Request("POST", "http://x"), response=httpx.Response(400))
+            world["posts"].append(body)
+            if "job_def" in body:
+                world["job"] = body["job_def"]
+            return None
+        if path.endswith("state"):
+            return {"game_tick": world["tick"]}
+        if "incidents" in path:
+            return {"incidents": world["incidents"]}
+        if "animals" in path:
+            beasts = {50: ("Alpaca", world["faction"]), 60: ("Hare", None), 70: ("Donkey", "PlayerColony")}
+            return [{"id": i, "def": d, "position": {"x": world["at"][i][0], "y": world["at"][i][1], "z": 0}, **({"faction": f} if f else {})}
+                    for i, (d, f) in beasts.items() if i in world["at"]]
+        if "detailed?id=" in path:
+            return {"colonist_work_info": {"current_job": world["job"]}}
+        everyone = [{"id": i, "name": {1: "Bob", 2: "Vivo", 80: "Fizz"}.get(i, "Unknown"), "position": place(i)} for i in world["at"]]
+        return [p for p in everyone if p["id"] < 10] if "colonists" in path else everyone
+
+    monkeypatch.setattr(engine, "game", game)
+    return world
+
+
+def test_an_animal_is_followed_and_tried_until_it_is_ours(zoo: dict, sandbox: Path) -> None:
+    taming._look(zoo["tick"])
+    said = taming.text()
+    assert "- Alpaca x1: target 50, 28 cells away, wildness 25%, asks for Animals 2; gives WoolAlpaca every 10 days; needs a pen" in said
+    assert "Hare" not in said and "OUR ANIMALS: 1 Donkey" in said  # nobody is able to tame a hare
+    for who, target, why in ((2, 50, "asks for Animals 2 and Vivo has 1; the best is Bob"), (1, 60, "asks for Animals 8"), (1, 70, "not one"),
+                             (1, None, "nothing is not one"), (9, 50, "nobody")):
+        with pytest.raises(ValueError, match=why):
+            taming.tame({"colonist_id": who, "target": target})
+    taming.step()
+    assert not zoo["posts"]  # nothing was ordered
+
+    taming.tame({"colonist_id": 1, "target": 50})
+    zoo["job"] = "Ingest"
+    taming.step()
+    assert not zoo["posts"]  # lunch first
+    zoo["job"] = "Sow"
+    taming.step()
+    taming.step()
+    assert zoo["posts"] == [{"pawn_id": 1, "job_def": "Follow", "queue": False, "target_thing_id": 50}]
+    zoo["at"][1], zoo["refuse"] = (38, 10), True
+    taming.step()
+    assert taming._tasks[50]["tries"] == 0  # it sleeps: he stays there
+    zoo["refuse"] = False
+    taming.step()
+    assert zoo["posts"][1] == {"initiator_id": 1, "recipient_id": 50, "interaction_def_name": "TameAttempt"}
+    assert zoo["posts"][2]["job_def"] == "Goto" and "BEING TAMED: Bob after Alpaca 50, 1 attempts so far." in taming.text()
+    zoo["tick"] += taming.AGAIN - 1
+    taming.step()
+    assert len(zoo["posts"]) == 3  # the game allows one attempt every 12 hours
+    zoo["tick"] += 1
+    taming.step()
+    assert zoo["posts"][3]["job_def"] == "Follow"
+    taming.step()
+    zoo["faction"] = "PlayerColony"
+    taming.step()
+    assert not taming._tasks and engine.Tail(sandbox / "harness.jsonl").read()[-1] | {"ts": 0} == {
+        "ts": 0, "kind": "tamed", "who": "Bob", "what": "Alpaca", "tries": 2}
+    taming.step()
+    assert len(zoo["posts"]) == 6
+
+
+def test_taming_gives_way_to_danger_and_to_what_cannot_be(zoo: dict) -> None:
+    taming._look(0)
+    taming.tame({"colonist_id": 1, "target": 50})
+    watch._attackers[5] = {"name": "squirrel", "down": False}
+    taming.step()
+    assert not zoo["posts"]
+    watch._attackers.clear()
+    taming.step()
+    zoo["tick"] += taming.TIRED + 1
+    taming.step()
+    assert [p["job_def"] for p in zoo["posts"]] == ["Follow", "Goto"]  # it cannot be reached: back to work for a while
+    del zoo["at"][50]
+    taming.step()
+    assert not taming._tasks
+
+
+def test_a_wild_person_is_told_from_a_visitor(zoo: dict) -> None:
+    zoo["at"][80] = (200, 10)
+    watch._people[0]["skills"]["animals"] = 7
+    for name in ("Fizz", "Unknown"):
+        watch._events.append(("letter_received", {"letter": {"label": "Somebody comes", "def": "NeutralEvent"}, "ticks": 90_000 if name == "Fizz" else 40_000,
+                                                  "targets": {"primaryLabel": f"{name}<color=#999>, Sheriff</color>", "primaryDefName": "Human"}}))
+    watch._hear()
+    taming._look(zoo["tick"])
+    assert "Wild person" not in taming.text()  # nobody wild came
+    watch.strangers["Fizz"] = (90_000, "Wild woman wanders in")
+    taming._look(zoo["tick"])
+    assert "Wild person Fizz" in taming.text()
+    watch.strangers["Fizz"] = (90_000, "Llega una salvaje")
+    zoo["incidents"] = [{"incident_def": "WildManWandersIn", "days_since_occurred": 10_000 / 60_000}]
+    taming._look(zoo["tick"])
+    assert "- Wild person Fizz: target 80, 188 cells away, wildness 75%, asks for Animals 7; joins as one more colonist" in taming.text()
+    assert sum(a["kind"] == taming.WILD for a in taming._around.values()) == 1
+    assert "target" not in taming.text(False) and "resource_manager orders it" in taming.text(False)

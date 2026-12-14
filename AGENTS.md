@@ -49,6 +49,7 @@ parallel → merge their actions → send them → run the game for `interval` s
 | `history.py` | Reads the files of a run into turns: times, tokens, orders. The live screen and `/turns` share it |
 | `supply.py` | What the ordered buildings still need, and the agent who gets it |
 | `stock.py` | What the colony really has, suggested reserves, and the `craft` action |
+| `taming.py` | Which animals and wild people can be won over, and the `tame` action that goes on while the game runs |
 | `help.py` | Every command by topic, for `/help` and for completing: a new command goes here and in the README |
 | `alerts.py` | The game's alerts: what each means, which agent answers it and which got solved |
 | `guides.py`, `guide.md`, `wiki.py` | How to play well: pieces of guides that fit the moment, answers to the agents' questions, and the wiki as the last resort |
@@ -103,6 +104,10 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
 - The mod counts only human enemies and its creatures have no name, and RLE reads every past incident as a threat with 0
   enemies: a mad squirrel nearly killed a colony while the defense agent said all was calm. `watch.survey` replaces the
   threats with the attackers that wounds and letters give away. Drafting somebody unarmed does not fight; `AttackMelee` does.
+- The game drops a direct `Tame` job: it wants the animal marked, and the mod cannot mark it. Following it with the job `Follow`
+  and forcing the interaction `TameAttempt` up close works, with the real odds. Forcing it skips the skill the game asks for and
+  the 12 hours between attempts, so `taming.py` keeps both. `map/animals` gives z as y. A prison bed cannot be set through the
+  mod, so a prisoner walks away: capturing is still missing.
 - Loading saves many times in a row may bring the game down. Real checks load once or twice.
 - `give` creates the item in the receiver's hands; the stock does not go down. The mod has no real delivery.
 - Reasoning models spend tokens thinking: too low a `max_tokens` gives empty answers.

@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from rimharness import agents, alerts, chief, control, engine, goals, guides, knowledge, layout, quests, stock, supply, watch
+from rimharness import agents, alerts, chief, control, engine, goals, guides, knowledge, layout, quests, stock, supply, taming, watch
 
 logger = logging.getLogger("rimharness")
 MAX_FACTS = 7000  # characters per agent: about 2K tokens
@@ -60,6 +60,8 @@ def _extend(role: str) -> str:
             + (f", expires in {q['hours_left']:.0f} h" if isinstance(q["hours_left"], (int, float)) else "")
             + f"\n  {q['description']}" for q in asking))
     if role != "map_analyst":
+        if "tame" in can and (animals := taming.text()):
+            p.append(animals)
         if have := stock.text("craft" in can):
             p.append(have)
         if can & {"room", "blueprint", "stockpile_zone"} and (base := layout.text(bool(can & {"room", "blueprint"}))):
