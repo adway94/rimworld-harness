@@ -1,0 +1,159 @@
+"""A RimWorld with RIMAPI and a model server, both pretend, over real HTTP.
+
+Enough for the whole app to play turns with the real RLE: the game accepts every order, saves files, and
+builds the beds it is asked for once time passes.
+"""
+
+from __future__ import annotations
+
+import json
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from typing import Any
+
+ORDERS = {  # what each kind of agent proposes; the rest only talk
+    "construction_planner": [
+        {"action_type": "blueprint", "target_colonist_id": None, "priority": 8, "reason": "everyone needs a bed",
+         "parameters": {"def_name": "Bed", "x": 20 + 3 * i, "z": 20, "stuff_def": "WoodLog"}} for i in range(3)],
+    "resource_manager": [
+        {"action_type": "work_priority", "target_colonist_id": "11", "priority": 5, "reason": "we need wood",
+         "parameters": {"PlantCutting": 1}},
+        {"action_type": "growing_zone", "target_colonist_id": None, "priority": 9, "reason": "food",
+         "parameters": {"plant_def": "Plant_Rice", "x1": 36, "z1": 14, "x2": 43, "z2": 21}}],
+}
+STEPS = {"steps": [{"text": "Three beds stand", "owner": "construction_planner", "status": "done", "evidence": "sure",
+                    "check": {"type": "building", "defs": ["Bed"], "count": 3}}],
+         "goal_met": True, "blocked": False, "note": "Beds first."}
+
+
+class World:
+    stockpile = (36, 14)  # one cell, inside the first farm the AI asks for
+
+    def __init__(self, saves: Path, roles: dict[str, str]) -> None:
+        """`roles` maps a text only that agent's prompt contains to the agent's name."""
+        from rle.testing.mock_rimapi import MOCK_ROUTES
+
+        self.saves, self.roles = saves, roles
+        self.lock = threading.Lock()
+        self.posts: list[tuple[str, Any]] = []  # what the game was told to do
+        self.asked: list[tuple[str, dict[str, Any], str]] = []  # (agent, request, Authorization)
+        self.stray: list[str] = []
+        self.blueprints: list[dict[str, Any]] = []
+        self.built: list[dict[str, Any]] = []
+        self.tick = 300_000
+        self.mute: set[str] = set()  # agents that get an error instead of an answer
+        self.silence = 0  # how many more requests the model leaves unanswered
+        self.ran_silent = 0  # times the game ran while the model was not answering
+        self.farms: list[dict[str, Any]] = []
+        people = [{**c, "id": 11 + i, "colonist_id": str(11 + i)}
+                  for i, c in enumerate(MOCK_ROUTES["/api/v1/colonists"])]
+        self.routes = {
+            **MOCK_ROUTES, "/api/v1/version": {"rim_world_version": "1.7.0", "mod_version": "2.0.0"},
+            "/api/v1/colonists": people, "/api/v1/colonists/detailed": people, "/api/v1/ui/windows": [],
+            "/api/v1/map/terrain?map_id=0": {"width": 80, "height": 80, "palette": ["Soil", "WaterShallow"],
+                                             "grid": [80 * 5, 1, 80 * 75, 0], "floor_palette": [], "floor_grid": []},
+            "/api/v1/map/plants?map_id=0": [{"def_name": "Plant_TreeOak", "position": {"x": 60 + i % 5, "y": 0, "z": 30 + i // 5}}
+                                            for i in range(25)],
+            "/api/v1/map/things?map_id=0": [], "/api/v1/work-list": {"work": ["PlantCutting", "Doctor"]},
+            "/api/v1/quests?map_id=0": {"active_quests": [
+                {"quest_def": "Beggars", "name": "Vagabonds", "state": "Ongoing", "expiry_hours": 8, "reward": [],
+                 "description": "They want <color=#fff>2 medicine</color>."}]},
+        }
+        world = self
+
+        class Handler(BaseHTTPRequestHandler):
+            def log_message(self, *a: object) -> None: ...
+
+            def answer(self, code: int, data: Any) -> None:
+                b = json.dumps(data).encode()
+                self.send_response(code)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(b)))
+                self.end_headers()
+                self.wfile.write(b)
+
+            def do_GET(self) -> None:
+                self.answer(*world.get(self.path))
+
+            def do_POST(self) -> None:
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                body = json.loads(raw) if raw else {}
+                self.answer(*world.post(self.path, body, self.headers.get("Authorization") or ""))
+
+        self.http = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.url = f"http://127.0.0.1:{self.http.server_port}"
+        threading.Thread(target=self.http.serve_forever, daemon=True).start()
+
+    def close(self) -> None:
+        self.http.shutdown()
+        self.http.server_close()
+
+    # ------------------------------------------------------------ game
+
+    def get(self, path: str) -> tuple[int, Any]:
+        if path == "/v1/models":
+            return 200, {"data": [{"id": "fake:1"}]}
+        if path == "/api/v1/map/buildings?map_id=0":
+            return 200, {"success": True, "data": self.built}
+        if path == "/api/v1/game/state":
+            return 200, {"success": True, "data": {
+                **self.routes[path], "program_state": "Playing", "colonist_count": 3, "game_tick": self.tick,
+                "tick": self.tick, "is_paused": True, "map_count": 1}}
+        for key in (path, path.split("?")[0]):
+            if key in self.routes:
+                return 200, {"success": True, "data": self.routes[key]}
+        return 404, {"success": False, "errors": ["no such route"]}
+
+    def post(self, path: str, body: dict[str, Any], auth: str) -> tuple[int, Any]:
+        if path == "/v1/chat/completions":
+            with self.lock:
+                if self.silence and body["messages"][0]["content"] != "OK":
+                    self.silence -= 1
+                    return 401, {"error": {"message": "nobody home"}}  # an error the client does not retry by itself
+            answer = self.think(body, auth)
+            return (200, answer) if answer else (401, {"error": {"message": "not for you"}})
+        if path == "/api/v1/builder/check-zone":
+            a, b = body["point_a"], body["point_b"]
+            zones = [{"x": x, "z": z, "zone_type": "Stockpile"} for x, z in [self.stockpile]
+                     if a["x"] <= x <= b["x"] and a["z"] <= z <= b["z"]]
+            return 200, {"success": True, "data": {"can_build": not zones, "issues": {
+                "terrain": [], "ores": [], "buildings": [], "zones": zones}}}
+        with self.lock:
+            self.posts.append((path, body))
+            if path == "/api/v1/map/zone/growing":
+                self.farms.append(body)
+            if path.startswith("/api/v1/game/save"):
+                (self.saves / f"{body['file_name']}.rws").write_text("<gameVersion>1.7.0</gameVersion>", encoding="utf-8")
+            elif "blueprint" in path or "build" in path:
+                self.blueprints.append(body)
+            elif path.startswith("/api/v1/game/speed") and not path.endswith("speed=0"):  # time passes
+                self.tick += 2500
+                self.ran_silent += bool(self.silence or len(self.mute) > 1)
+                self.built = [{"id": i, "def": "Bed", "def_name": "Bed", "position": {"x": 20 + 3 * i, "y": 0, "z": 20},
+                               "hit_points": 100.0, "max_hit_points": 100.0} for i in range(len(self.blueprints))]
+        return 200, {"success": True, "data": {}, "errors": [], "warnings": []}
+
+    # ------------------------------------------------------------ model
+
+    def think(self, body: dict[str, Any], auth: str) -> dict[str, Any] | None:
+        text = "\n".join(str(m["content"]) for m in body["messages"])
+        who = next((name for mark, name in self.roles.items() if mark in text), "")
+        if body["messages"][0]["content"] == "OK":
+            who = "warm_up"
+        with self.lock:
+            self.asked.append((who, body, auth))
+            if not who:
+                self.stray.append(text[:300])
+        if who in self.mute:
+            return None
+        plan = STEPS if who == "planner" else {
+            "actions": ORDERS.get(who, [{"action_type": "no_action", "parameters": {}, "reason": "all good"}]),
+            "summary": f"{who} is on it.", "confidence": 0.8}
+        return {"id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": body["model"],
+                "choices": [{"index": 0, "finish_reason": "stop",
+                             "message": {"role": "assistant", "content": json.dumps(plan)}}],
+                "usage": {"prompt_tokens": 10, "completion_tokens": 10, "total_tokens": 20}}
+
+    def prompts(self, who: str) -> list[str]:
+        return ["\n".join(str(m["content"]) for m in b["messages"]) for w, b, _ in self.asked if w == who]

@@ -6,6 +6,7 @@ import ast
 import asyncio
 import inspect
 import json
+import os
 import subprocess
 import sys
 import time
@@ -16,7 +17,7 @@ import pytest
 from rich.text import Text
 from textual.widgets import Static
 
-from rimharness import agents, control, engine, games, goals, knowledge, prompts, quests
+from rimharness import agents, control, engine, games, goals, knowledge, models, prompts, quests
 from rimharness.app import HarnessApp, Picker, model_rows
 
 
@@ -32,6 +33,7 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     goals._last_turn.clear()
     goals._failed.clear()
     monkeypatch.setattr(engine, "CONFIG", tmp_path / "config.json")
+    monkeypatch.setattr(models, "FILE", tmp_path / "models.toml")
     monkeypatch.setattr(engine, "RUNS", tmp_path / "runs")
     monkeypatch.setattr(engine, "GAME", "http://127.0.0.1:9")
     monkeypatch.setattr(control, "_push", 0)
@@ -277,6 +279,7 @@ def test_the_game_overrules_a_goal_claimed_as_done() -> None:
 
 @pytest.mark.parametrize(("check", "met"), [
     ({"type": "room", "beds": 2}, True), ({"type": "room", "beds": 3}, False),
+    ({"type": "room", "beds": 1, "count": 3}, False),  # three beds in one barracks are not three bedrooms
     ({"type": "resource", "name": "WoodLog", "count": 100}, True), ({"type": "colonists", "count": 4}, False),
     ({"type": "research", "project": "electricity"}, True), ({"type": "nonsense"}, None), (None, None)])
 def test_measure(check: dict | None, met: bool | None) -> None:
@@ -312,6 +315,44 @@ def test_games_never_write_over_yours_and_explain_errors(sandbox: Path, monkeypa
     monkeypatch.setattr(games, "running", lambda: False)
     with pytest.raises(engine.Problem, match="not open"):
         games.ensure_ready()
+
+
+def test_turn_snapshots_keep_only_the_newest(sandbox: Path) -> None:
+    games.SAVES.mkdir()
+    for turn in range(1, 6):
+        p = games.SAVES / f"Mine (AI) t{turn}.rws"
+        p.write_text("x", encoding="utf-8")
+        os.utime(p, (1000 + turn, 1000 + turn))
+    (games.SAVES / "Mine (AI).rws").write_text("x", encoding="utf-8")
+    i = games._index()
+    i["ours"] = ["Mine (AI)"] + [f"Mine (AI) t{t}" for t in range(1, 6)]
+    engine.write_json(games.INDEX, i)
+    assert games.trim_turn_saves("Mine (AI)", 3) == 2
+    assert sorted(p.stem for p in games.SAVES.glob("*.rws")) == [
+        "Mine (AI)", "Mine (AI) t3", "Mine (AI) t4", "Mine (AI) t5"]
+    assert json.loads(games.INDEX.read_text(encoding="utf-8"))["ours"] == [
+        "Mine (AI)", "Mine (AI) t3", "Mine (AI) t4", "Mine (AI) t5"]
+
+
+def test_refresh_rebuilds_the_team_with_the_helix_the_sdk_stores(sandbox: Path) -> None:
+    """The SDK keeps the helix as _helix; no agent ever carries a plain helix, and reading
+    model.helix crashed the first turn the team changed."""
+    from rle.harness.felix.provider_factory import build_helix
+
+    helix, provider = build_helix("default"), SimpleNamespace(provider_name="test")
+    analyst = SimpleNamespace(ROLE_NAME="map_analyst", provider=provider, _helix=helix,
+                              _provider_kwargs={}, _no_think=False)
+    spokes = SimpleNamespace(remove_spoke=lambda name: None,
+                             create_spoke=lambda name, agent=None: agent)
+    harness = SimpleNamespace(_agents=[analyst], _map_analyst=analyst, _role_agents=[],
+                              spoke_manager=spokes)
+    agents.refresh(harness)
+    built = {a.ROLE_NAME: a for a in harness._agents}
+    assert set(built) == {a.name for a in agents.load() if a.enabled}
+    quest = built["quest_runner"]
+    assert quest._helix is helix and quest.provider is provider and quest._spoke is quest
+    assert harness._map_analyst is analyst
+    assert harness._role_agents == [a for a in harness._agents if a.ROLE_NAME != "map_analyst"]
 
 
 def test_every_call_from_thread_callback_is_a_plain_method() -> None:
@@ -386,11 +427,12 @@ def test_give_hands_items_to_the_pawn_the_quest_names() -> None:
             calls.append((method, path, json))
 
         async def _get(self, path: str) -> list[dict]:
+            assert path.startswith("/api/v1/")
             return [{"id": 41622, "name": "Wakark"}]
 
     ex = ActionExecutor(FakeClient())
     asyncio.run(ActionExecutor._h_give(ex, "", {"target": "Wakark", "def_name": "MedicineIndustrial", "count": 2}))
-    assert calls == [("POST", "/pawn/edit/inventory",
+    assert calls == [("POST", "/api/v1/pawn/edit/inventory",
                       {"pawn_id": 41622, "add_items": [{"def_name": "MedicineIndustrial", "count": 2}]})]
     with pytest.raises(ValueError, match="no pawn"):
         asyncio.run(ActionExecutor._h_give(ex, "", {"target": "Nobody", "def_name": "Medicine", "count": 1}))
@@ -412,6 +454,9 @@ def test_failed_orders_come_back_to_every_agent() -> None:
     assert "FAILED ORDERS" in ext and "Hauling" in ext
     goals.remember(step, SimpleNamespace(outcomes=[
         SimpleNamespace(action_type="blueprint", parameters=None, success=True, error="")]))
+    assert goals.last_failures()  # it is not asked for again as soon as it is out of sight
+    for _ in range(goals.REMEMBER_TURNS):
+        goals.remember(step, SimpleNamespace(outcomes=[]))
     assert not goals.last_failures() and "FAILED ORDERS" not in prompts.extend("construction_planner")
 
 
@@ -430,3 +475,98 @@ def test_names_reach_the_screen_through_textual(monkeypatch: pytest.MonkeyPatch)
             assert app.names == {"1": "Ruta", "2": "Yuki"}
 
     asyncio.run(go())
+
+
+def test_closing_while_a_thread_reports_does_not_freeze(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The thread waited for the app and the app for the thread."""
+    async def go() -> None:
+        app = HarnessApp()
+        async with app.run_test() as pilot:
+            def late(*a: object, **k: object) -> list[dict]:
+                while app.is_running and not app._closing:
+                    time.sleep(0.01)
+                return [{"id": 1, "name": "Ruta"}]
+
+            monkeypatch.setattr(engine, "game", late)
+            app.load_names()
+            await pilot.pause(0.1)
+
+    t = time.monotonic()
+    asyncio.run(asyncio.wait_for(go(), 20))
+    assert time.monotonic() - t < 10
+
+
+def test_save_as_keeps_the_open_game(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The test colony is not kept: /save turns it into a game to carry on with."""
+    games.SAVES.mkdir()
+    monkeypatch.setattr(games, "ensure_ready", lambda: "1.7")
+    monkeypatch.setattr(engine, "game", lambda *a, **k: None)
+
+    async def go() -> None:
+        app = HarnessApp()
+        async with app.run_test() as pilot:
+            app.run_, app.loaded = engine.Run(app.cfg), games.Loaded(games.TEST_TITLE, "", 3, 0)
+            app.command("/save", "a/b")
+            assert not app.busy
+            app.command("/save", "Keeper")
+            for _ in range(50):
+                await pilot.pause(0.05)
+                if not app.busy:
+                    break
+            assert app.cfg["game"] == app.loaded.save_to == "Keeper" and "Keeper" in games._index()["ours"]
+            app.run_ = None
+
+    asyncio.run(go())
+
+
+def test_sites_avoid_what_is_there(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import sites
+
+    size = 40
+    def world(method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
+        if "terrain" in path:
+            return {"width": size, "height": size, "palette": ["Soil", "WaterDeep", "Granite_Rough"],
+                    "grid": [size * 10, 1, size * 5, 2, size * 25, 0]}
+        if "buildings" in path:
+            return [{"def": "Bed", "position": {"x": 20, "z": 20}, "size": {"x": 1, "z": 2}}]
+        if "plants" in path:
+            return [{"def_name": "Plant_TreeOak", "position": {"x": 5 + i % 4, "z": 30 + i // 4}} for i in range(16)] + [
+                {"def_name": "Plant_TreeAnima", "position": {"x": 21 + i, "z": 22}} for i in range(8)]
+        a, b = body["point_a"], body["point_b"]
+        return {"issues": {"zones": [{"x": 24, "z": 24}] if a["x"] <= 24 <= b["x"] and a["z"] <= 24 <= b["z"] else []}}
+
+    monkeypatch.setattr(engine, "game", world)
+    monkeypatch.setattr(sites, "_ground", {})
+    lines = sites._look((20, 20))
+    rects = {x.split(" ")[0]: [int(n.split("=")[1].strip(",.")) for n in
+                              x.replace(",", " ").split() if n[:3] in ("x1=", "z1=", "x2=", "z2=")] for x in lines}
+    squares = [set(sites._cells(tuple(rects[k]))) for k in ("SHELTER", "FARM", "STOCKPILE")]
+    assert not (squares[0] & squares[1] or squares[1] & squares[2] or squares[0] & squares[2])
+    for s in squares:
+        assert not s & {(20, 20), (24, 24)} and min(z for _, z in s) >= 15  # not on the bed, the zone, water or rock
+    assert "about 16 trees" in lines[-1]  # never the anima tree
+    sites._lines[:] = lines
+    out = sites.place("Colony center: (20, 20).\nSHELTER SITE (verified): old\nFARM SITE (verified): old\nZones: none")
+    assert "old" not in out and out.startswith("Colony center") and out.endswith("Zones: none")
+    sites._lines.clear()
+    assert sites.place("as it was") == "as it was"
+
+
+def test_one_refused_work_type_does_not_lose_the_others() -> None:
+    from rle.orchestration.action_executor import ActionExecutor
+    from rle.rimapi.client import RimAPIResponseError
+
+    done: list[str] = []
+
+    class Client:
+        async def get_work_list(self) -> list[str]:
+            return ["Hauling", "Growing", "PlantCutting"]
+
+        async def set_work_priorities(self, cid: str, wanted: dict[str, int]) -> None:
+            if "Hauling" in wanted:
+                raise RimAPIResponseError(500, '{"errors": ["Cannot set priority for disabled work type Hauling"]}')
+            done.extend(wanted)
+
+    with pytest.raises(ValueError, match=r"disabled work type Hauling.*the other 2 were set"):
+        asyncio.run(ActionExecutor(Client())._h_work_priority("7", {"Growing": 1, "Hauling": 2, "PlantCutting": 1}))
+    assert done == ["Growing", "PlantCutting"]

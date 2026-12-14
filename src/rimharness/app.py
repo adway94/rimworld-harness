@@ -10,6 +10,8 @@ import json
 import os
 import threading
 import time
+from collections.abc import Callable
+from dataclasses import replace
 from typing import Any
 
 import httpx
@@ -21,9 +23,9 @@ from textual.containers import Horizontal, VerticalScroll
 from textual.suggester import SuggestFromList
 from textual.widgets import Footer, Input, RichLog, Static
 
-from rimharness import agents, engine, games, knowledge
+from rimharness import agents, engine, games, knowledge, models
 from rimharness.goals import read_goal, write_goal
-from rimharness.screens import AgentEditor, NewGame, Picker, Team, game_rows, model_rows
+from rimharness.screens import Editor, NewGame, Picker, Team, game_rows, model_rows
 
 GOLD = "#e8b15c"
 PURPLE = "#b48eff"
@@ -40,7 +42,7 @@ ACTIONS = {
     "time_assignment": "schedule", "bed_rest": "bed rest", "job_assign": "assign job", "give": "give item",
 }
 STEP_MARKS = {"done": ("✔", "green"), "doing": ("▸", "cyan"), "blocked": ("✖", "red"), "todo": ("·", "grey62")}
-SAVE_EVERY = 5  # turns
+
 MODES = {
     "queue": ("waits for the next turn", PURPLE),
     "steer": ("adds to what the AI is doing, without discarding it", "#6cc3d5"),
@@ -52,10 +54,12 @@ COMMANDS = {
     "/games": "choose which game the AI plays",
     "/game": "choose a game by name (/game My colony)",
     "/new": "create a game (/new My colony)",
+    "/save": "save the open game under a new name and keep playing it (/save My colony)",
     "/open": "open RimWorld",
     "/pause": "hold the AI when this turn ends (or Esc)",
     "/resume": "carry on after a pause (or Esc)",
     "/model": "pick the model and server (or Ctrl+O)",
+    "/config": "edit the model servers and the settings of each model",
     "/goal": "show the goal and its plan, or set it (/goal text)",
     "/clear": "remove the goal",
     "/agents": "turn agents on or off, edit them, add your own",
@@ -116,11 +120,11 @@ class HarnessApp(App[None]):
         self.state = "no run"
         self.queue: list[dict[str, Any]] = []
         self.active: list[dict[str, Any]] = []
-        self.next_id, self.pushes, self.paused = 1, 0, False
+        self.next_id, self.pushes, self.resumes, self.paused = 1, 0, 0, False
         self.turn, self.score, self.last_score = 0, 0.0, 0.0
         self.busy = ""  # creating or saving a game: a run can't start meanwhile
         self.loaded: games.Loaded | None = None
-        self.saved_turn, self.run_started = 0, 0.0
+        self.run_started = 0.0
         self.plan: dict[str, Any] = {}
         self.roster = agents.look(agents.load())
         self.agents: dict[str, str] = {}
@@ -256,17 +260,43 @@ class HarnessApp(App[None]):
             self.on_goal(e)
         elif kind == "goal_error":
             self.say(f"Goal  could not be reviewed this turn ({e['reason']})", "red")
+        elif kind == "silent":
+            self.state = f"waiting for the model ({e['seconds']} s)"
+            if not e["answered"]:
+                self.agents = dict.fromkeys(self.roster, "failed")
+            self.say(f"✖ {self.who_failed(e)} The game stays paused; trying again in {e['seconds']} s.", "red")
+            self.reconnect()
+        elif kind == "held":
+            self.state, self.paused = "stopped by a failure (Esc to try again)", True
+            self.sync()
+            self.say(f"■ Stopped. {self.who_failed(e)} It happened twice, so the turn was not played and the game "
+                     "stays paused. Esc or /resume tries it again, /stop ends the run.", "bold red")
         elif kind == "interrupted":
             self.say("⚡ Turn interrupted: thinking again.", "bold yellow")
         elif kind == "running":
             self.state = f"running {e['seconds']:.0f} s"
-            if self.turn - self.saved_turn >= SAVE_EVERY:
-                self.keep_progress()
+            self.save_turn()
         elif kind == "paused":
             self.state = "paused (Esc to resume)"
             self.say("⏸ Paused. Esc or /resume to carry on.", "yellow")
         elif kind == "resumed":
             self.say("▶ Resumed.", "yellow")
+
+    def who_failed(self, e: dict[str, Any]) -> str:
+        if not e["answered"]:
+            return "The model is not answering."
+        names = ", ".join(self.roster.get(r, (r, ""))[0] for r in e["missing"])
+        return f"Only {e['answered']} of {e['team']} agents answered (missing: {names})."
+
+    @work(thread=True, exclusive=True, group="reconnect")
+    def reconnect(self) -> None:
+        """Asking for the models runs the server's "connect" command if it can't be reached."""
+        if run := self.run_:
+            try:
+                srv = models.load().server(run.cfg["server"])
+                engine.list_models({srv.name: srv})
+            except engine.Problem as exc:
+                self.call_from_thread(self.say, f"✖ {exc}", "red")
 
     def on_goal(self, e: dict[str, Any]) -> None:
         before = self.plan if self.plan.get("goal") == e["goal"] else {"steps": [], "status": ""}
@@ -315,7 +345,7 @@ class HarnessApp(App[None]):
             self.agents[role] = "failed"
             self.say(f"{name}  contributed nothing this turn ({d.get('error_type')})", "red")
         elif kind == "conflict":
-            self.say(f"▸ Orders to the game ({d.get('output_actions')})", "bold cyan")
+            self.say(f"▸ The team agreed on {d.get('output_actions')} orders", "bold cyan")
         elif kind == "action_exec":
             s = self.describe(d["action_type"], d.get("parameters") or {}, d.get("target"))
             self.say(f"  ✔ {s}" if d["success"] else f"  ✖ {s}: {d.get('error')}", "green" if d["success"] else "red")
@@ -356,7 +386,7 @@ class HarnessApp(App[None]):
         """Hand the queue, the pushes and the pause over to RLE."""
         if self.run_ and self.run_.dir.exists():
             engine.write_json(self.run_.dir / "control.json", {
-                "paused": self.paused, "push": self.pushes, "orders": self.queue})
+                "paused": self.paused, "resumes": self.resumes, "push": self.pushes, "orders": self.queue})
 
     def order(self, text: str, mode: str) -> None:
         if not self.run_:
@@ -415,6 +445,7 @@ class HarnessApp(App[None]):
         if not self.run_:
             return
         self.paused = not self.paused
+        self.resumes += not self.paused
         self.sync()
         if self.paused:
             self.say("⏸ Will pause when this turn ends.", "yellow")
@@ -436,10 +467,14 @@ class HarnessApp(App[None]):
             return
         self.run_ = engine.Run({**self.cfg, "turns": turns})
         self.state, self.paused, self.pushes, self.loaded = "getting ready", False, 0, None
-        self.turn, self.score, self.last_score, self.saved_turn = 0, 0.0, 0.0, 0
+        self.turn, self.score, self.last_score = 0, 0.0, 0.0
         self.agents, self.active, self.recent, self.tails, self.plan = {}, [], [], [], {}
         self.paint()
         self.prepare(self.run_)
+
+    def call_from_thread(self, callback: Callable[..., Any], *args: Any, **kwargs: Any) -> None:  # type: ignore[override]
+        """Textual waits for the callback to finish. Closing waits for the threads, so both would wait forever."""
+        self.call_later(callback, *args, **kwargs)
 
     def tell(self, s: str) -> None:
         """Progress line from a worker thread."""
@@ -478,12 +513,14 @@ class HarnessApp(App[None]):
         self.sync()
         self.tails = [engine.Tail(run.dir / "events.jsonl"), engine.Tail(run.dir / "harness.jsonl")]
         run.start(parallel, loaded.population, loaded.day)
+        engine.keep_awake(True)
         self.state = "starting the AI"
         self.say(f"▶ {loaded.title}: day {loaded.day}, {loaded.population} colonists.", "bold green")
         self.paint()
 
     def end_run(self) -> None:
         run, self.run_ = self.run_, None
+        engine.keep_awake(False)
         if run:
             run.stop()
             if self.turn:
@@ -495,8 +532,15 @@ class HarnessApp(App[None]):
 
     def keep_progress(self) -> None:
         if self.loaded and self.loaded.save_to and not self.busy:
-            self.busy, self.saved_turn = "Saving the game", self.turn
+            self.busy = "Saving the game"
             self.save_game(self.loaded.save_to)
+
+    def save_turn(self) -> None:
+        """A snapshot of the game under its turn, so the colony can be rewound to any turn."""
+        keep = int(self.cfg.get("save_keep") or 0)
+        if keep and self.loaded and self.loaded.save_to and not self.busy and self.turn:
+            self.busy = "Saving the game"
+            self.save_game(games.turn_save_name(self.loaded.save_to, self.turn))
 
     @work(thread=True, group="save")
     def save_game(self, name: str) -> None:
@@ -512,8 +556,14 @@ class HarnessApp(App[None]):
             self.say(f"✖ {problem}", "red")
         else:
             self.say(f"· Saved as '{name}'", "grey62")
-            if self.loaded and self.cfg["game"] == self.loaded.title != name:
+            if m := games.TURN_SAVE.fullmatch(name):
+                games.trim_turn_saves(m["base"], int(self.cfg.get("save_keep") or 0))
+            if name == self.loaded.save_to and self.cfg["game"] == self.loaded.title != name:
                 self.choose_game(name, quiet=True)  # next time, carry on from the AI's copy
+        if not self.run_ and self.loaded and self.turn and games.TURN_SAVE.fullmatch(name):
+            self.keep_progress()  # the run ended during this snapshot, before its final save
+            if self.busy:
+                return
         if self.closing.is_set():
             self.exit()
 
@@ -570,14 +620,30 @@ class HarnessApp(App[None]):
             problem = str(exc) if isinstance(exc, engine.Problem) else f"{type(exc).__name__}: {exc}"
         self.call_from_thread(self.created, name, problem)
 
-    def created(self, name: str, problem: str) -> None:
-        self.busy, self.state = "", "no run"
+    def created(self, name: str, problem: str, state: str = "no run") -> None:
+        self.busy, self.state = "", state
         if problem:
             self.say(f"✖ {problem}", "red")
             self.paint()
         else:
             self.say(f"✔ '{name}' is ready.", "green")
             self.choose_game(name)
+
+    @work(thread=True, group="save")
+    def save_as(self, name: str) -> None:
+        try:
+            games.ensure_ready()
+            games.save(name)
+            self.call_from_thread(self.saved_as, name, "")
+        except Exception as exc:
+            self.call_from_thread(self.saved_as, name, str(exc))
+
+    def saved_as(self, name: str, problem: str) -> None:
+        if self.run_ and self.loaded and not problem:  # from now on the run saves there
+            self.loaded = replace(self.loaded, title=name, save_to=name)
+        self.created(name, problem, self.state)
+        if self.closing.is_set():
+            self.exit()
 
     # ------------------------------------------------------------ agents
 
@@ -596,7 +662,9 @@ class HarnessApp(App[None]):
         self.open_editor(text, name)
 
     def open_editor(self, text: str, old_name: str = "") -> None:
-        self.push_screen(AgentEditor(text, old_name), lambda a: a and self.team_changed(f"{a.title} saved"))
+        hint = f"Actions: {', '.join(sorted(agents.ACTIONS))}\nSees: {', '.join(agents.SEES)}"
+        self.push_screen(Editor(text, hint, lambda t: agents.save_text(t, old_name)),
+                         lambda t: t and self.team_changed(f"{agents.parse(t)[0].title} saved"))
 
     @work(thread=True, exclusive=True, group="draft")
     def draft_agent(self, request: str) -> None:
@@ -607,7 +675,7 @@ class HarnessApp(App[None]):
             text = engine.interruptible(lambda: engine.ask(self.cfg, messages), self.closing)
         except engine.Cancelled:
             return
-        except (httpx.HTTPError, ValueError, KeyError) as exc:
+        except (httpx.HTTPError, ValueError, KeyError, engine.Problem) as exc:
             self.call_from_thread(self.say, f"✖ Could not ask the model: {exc}", "red")
             return
         text = "\n".join(x for x in text.splitlines() if not x.strip().startswith("```")).strip() + "\n"
@@ -621,8 +689,24 @@ class HarnessApp(App[None]):
 
     @work(thread=True, exclusive=True, group="models")
     def load_models(self) -> None:
-        servers = engine.list_models(self.cfg)
+        try:
+            servers = engine.list_models(models.load().servers)
+        except engine.Problem as exc:
+            self.call_from_thread(self.say, f"✖ {exc}", "red")
+            return
         self.call_from_thread(self.pick_model, servers)
+
+    def edit_models(self) -> None:
+        def save(text: str) -> list[str]:
+            if not (problems := models.parse(text)[1]):
+                models.FILE.write_text(text, encoding="utf-8")
+            return problems
+
+        models.create()
+        self.push_screen(
+            Editor(models.FILE.read_text(encoding="utf-8-sig"), f"{models.FILE}\nexamples/models.toml explains every "
+                   "setting. Never write an API key here, only the name of its variable.", save),
+            lambda t: t and self.say("Model settings saved. Used from the next run.", "cyan"))
 
     def pick_model(self, servers: dict[str, list[tuple[str, str]]]) -> None:
         self.push_screen(Picker("Pick a model (Enter accepts, Esc cancels)", model_rows(servers),
@@ -654,7 +738,7 @@ class HarnessApp(App[None]):
             answer = engine.interruptible(lambda: engine.ask(self.cfg, messages), self.closing)
         except engine.Cancelled:
             return
-        except (httpx.HTTPError, ValueError, KeyError) as exc:
+        except (httpx.HTTPError, ValueError, KeyError, engine.Problem) as exc:
             self.call_from_thread(self.say, f"✖ Could not ask the model: {exc}", "red")
             return
         self.call_from_thread(self.say, Text.assemble(("AI  ", f"bold {GOLD}"), answer or "(no answer)"))
@@ -697,6 +781,12 @@ class HarnessApp(App[None]):
                 self.say(f"{self.busy or 'A run is active: /stop it first'}.", "yellow")
             else:
                 self.push_screen(NewGame(arg), self.new_game)
+        elif cmd == "/save":
+            if problem := f"{self.busy}, wait for it." if self.busy else games.check_name(arg):
+                self.say(problem, "yellow")
+            else:
+                self.busy = "Saving the game"
+                self.save_as(arg)
         elif cmd == "/open":
             self.say("Opening RimWorld through Steam...", "cyan")
             games.open_game()
@@ -713,6 +803,8 @@ class HarnessApp(App[None]):
                 self.action_pause()
         elif cmd == "/model":
             self.action_model()
+        elif cmd == "/config":
+            self.edit_models()
         elif cmd == "/goal":
             if arg:
                 write_goal(arg)

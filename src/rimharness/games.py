@@ -38,6 +38,7 @@ MOD, MOD_URL = "redeyedev.rimapi", "https://github.com/IlyaChichkov/RIMAPI"
 STORYTELLERS = {"Cassandra Classic": "Cassandra", "Phoebe Chillax": "Phoebe", "Randy Random": "Randy"}
 DIFFICULTIES = {"Peaceful": "Peaceful", "Community builder": "Easy", "Adventure story": "Medium",
                 "Strive to survive": "Rough", "Blood and dust": "Hard", "Losing is fun": "Extreme"}
+TURN_SAVE = re.compile(r"^(?P<base>.+) t(?P<turn>\d+)$")
 Say = Callable[[str], None]
 
 
@@ -131,10 +132,13 @@ def _permadeath(p: Path) -> bool:
 
 
 def _copy_name(name: str) -> str:
-    n, out = 1, f"{name} (AI)"
+    """A free name to continue a save of yours, or a turn snapshot, without writing over it."""
+    m = TURN_SAVE.fullmatch(name)
+    base, tag = (m["base"], f"from turn {m['turn']}") if m else (name, "AI")
+    n, out = 1, f"{base} ({tag})"
     while _file(out).exists():
         n += 1
-        out = f"{name} (AI {n})"
+        out = f"{base} ({tag} {n})" if tag == "AI" else f"{base} ({tag}, {n})"
     return out
 
 
@@ -268,9 +272,9 @@ def load(name: str, say: Say, stop: threading.Event) -> Loaded:
     if not name:
         _unforbid()
         return Loaded(TEST_TITLE, "", population, day)
-    target = name if ours else _copy_name(name)
-    if not ours:
-        say(f"Your save stays untouched: the AI's progress goes to '{target}'.")
+    target = name if ours and not TURN_SAVE.fullmatch(name) else _copy_name(name)
+    if target != name:
+        say(f"'{name}' stays untouched: the AI's progress goes to '{target}'.")
     return Loaded(name, target, population, day)
 
 
@@ -317,3 +321,27 @@ def save(name: str, wait: bool = True) -> None:
     if name not in i["ours"]:
         i["ours"].append(name)
         engine.write_json(INDEX, i)
+
+
+# ---------------------------------------------------------------- turn snapshots
+
+
+def turn_save_name(base: str, turn: int) -> str:
+    """The name of the snapshot of one game taken at one of its turns."""
+    return f"{base} t{turn}"
+
+
+def trim_turn_saves(base: str, keep: int) -> int:
+    """Delete the oldest snapshots of one game beyond the newest keep; how many went."""
+    stale = [p for p in SAVES.glob("*.rws")
+             if (m := TURN_SAVE.fullmatch(p.stem)) and m["base"] == base]
+    stale.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    gone = stale[keep:]
+    for p in gone:
+        p.unlink(missing_ok=True)
+    if gone:
+        names = {p.stem for p in gone}
+        i = _index()
+        i["ours"] = [n for n in i["ours"] if n not in names]
+        engine.write_json(INDEX, i)
+    return len(gone)

@@ -1,0 +1,5 @@
+#!/bin/sh
+# Stops a commit that would publish something private. Turn on with: git config core.hooksPath .githooks
+py="RLE/.venv/Scripts/python.exe"
+[ -x "$py" ] || py=python
+exec "$py" scripts/check_private.py

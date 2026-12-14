@@ -1,0 +1,39 @@
+# Model servers and how to call each model.
+#
+# The app copies this file to data/models.toml the first time it runs. Edit that copy (/config in the app):
+# it is private, git ignores it. Never write an API key here, only the name of the variable that holds it.
+
+[servers.llama-cpp]  # llama.cpp or llama-swap
+url = "http://127.0.0.1:8080/v1"
+
+[servers.ollama]
+url = "http://127.0.0.1:11434/v1"
+
+[servers.lm-studio]
+url = "http://127.0.0.1:1234/v1"
+
+# A server on another machine, through an SSH tunnel. "connect" runs only when the server can't be reached.
+# [servers.my-server]
+# url = "http://127.0.0.1:9000/v1"
+# connect = ["ssh", "-fN", "-L", "9000:127.0.0.1:8080", "user@my-server"]
+
+# A paid service. Everything the agents read about your colony is sent there.
+# [servers.openrouter]
+# url = "https://openrouter.ai/api/v1"
+# api_key_env = "OPENROUTER_API_KEY"
+
+# Used by every model, unless the model says otherwise below.
+[defaults]
+parallel = 0         # agents thinking at once; 0 = as many as the server has free
+agent_timeout = 300  # seconds an agent may think before its turn is skipped
+max_tokens = 10000   # per answer, thinking included; too low and reasoning models answer nothing
+no_think = false     # true = ask reasoning models to answer straight away (faster, worse decisions)
+
+# One section per model that needs its own values, named exactly as /model shows it.
+# [models."qwen3:8b"]
+# max_tokens = 6000
+# parallel = 2
+#
+# [models."qwen3:8b".request]  # sent as is in every request
+# temperature = 0.6
+# top_p = 0.95

@@ -52,8 +52,8 @@ def _extend(role: str) -> str:
             + (f", expires in {q['hours_left']:.0f} h" if isinstance(q["hours_left"], (int, float)) else "")
             + f"\n  {q['description']}" for q in asking))
     if failed := goals.last_failures():
-        p.append("FAILED ORDERS FROM THE LAST TURN (the game refused them; do not repeat the same action on "
-                 "the same target: change the approach, or say why it is impossible):\n" + "\n".join(failed))
+        p.append("FAILED ORDERS OF THE LAST TURNS (the game refused them, for the reason given; "
+                 "another approach may work):\n" + "\n".join(failed))
     found = knowledge.facts(BASICS) if role == "construction_planner" else []
     for o in orders[:3]:
         found += knowledge.search(o, 4)

@@ -1,0 +1,24 @@
+name: tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  tests:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.14"
+      - name: Install as the README says
+        run: |
+          git clone --depth 1 --branch rimworld-learning-environment-v0.7.4 https://github.com/AppSprout-dev/RLE
+          git -C RLE apply ../patches/rle-0.7.4.patch
+          python -m venv RLE\.venv
+          RLE\.venv\Scripts\python -m pip install -q -e "RLE[felix,openai]" textual pytest
+      - name: Test
+        env:
+          PYTHONPATH: src
+          PYTHONUTF8: "1"
+        run: RLE\.venv\Scripts\python -m pytest tests -q

@@ -1,7 +1,7 @@
-diff --git a/scripts/run_scenario.py.orig b/scripts/run_scenario.py.orig
-index 95ecc80..3f2a70b 100644
---- a/scripts/run_scenario.py.orig
-+++ b/scripts/run_scenario.py.orig
+diff --git a/scripts/run_scenario.py b/scripts/run_scenario.py
+index 95ecc80..457eb72 100644
+--- a/scripts/run_scenario.py
++++ b/scripts/run_scenario.py
 @@ -46,7 +46,9 @@ _UNTIL_DEATH_SAFETY_CAP = 5000
  
  
@@ -13,10 +13,20 @@ index 95ecc80..3f2a70b 100644
      for path in sorted(DEFINITIONS_DIR.glob("*.yaml")):
          if path.stem.startswith(query) or query in path.stem:
              return path
-diff --git a/src/rle/harness/felix/agents/base_role.py.orig b/src/rle/harness/felix/agents/base_role.py.orig
-index eea9783..b5dc073 100644
---- a/src/rle/harness/felix/agents/base_role.py.orig
-+++ b/src/rle/harness/felix/agents/base_role.py.orig
+@@ -325,7 +327,8 @@ async def main(args: argparse.Namespace) -> None:
+     generation_ids = cost_tracker.generation_ids
+     # Provider-truth: generation IDs + key are enough. CLI/ACP harnesses
+     # often report localhost as base_url while still billing through OpenRouter.
+-    if openai_key and generation_ids:
++    # Local change: only when the key is OpenRouter's. Any other key must not be sent there.
++    if openai_key and generation_ids and "openrouter.ai" in str(config.provider_base_url):
+         print(
+             f"\nReconciling billed cost for {len(generation_ids)} generations "
+             "against OpenRouter...",
+diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
+index eea9783..35495f5 100644
+--- a/src/rle/harness/felix/agents/base_role.py
++++ b/src/rle/harness/felix/agents/base_role.py
 @@ -5,6 +5,8 @@ from __future__ import annotations
  import asyncio
  import json
@@ -26,21 +36,59 @@ index eea9783..b5dc073 100644
  import time
  from abc import abstractmethod
  from typing import Any, ClassVar, Tuple
-@@ -55,6 +57,11 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -55,13 +57,19 @@ _SHARED_SYSTEM_PREFIX = (
      "Hauling, Cleaning, Research. Use EXACTLY these names.\n"
      "- blueprint: Place a building. params: {\"def_name\": \"Wall\", \"x\": int, "
      "\"z\": int, \"stuff_def\": \"WoodLog\", \"rotation\": 0}.\n"
 +    "- room: Build a whole closed room (walls + one door) at once. params: {\"x1\": int, "
 +    "\"z1\": int, \"x2\": int, \"z2\": int, \"stuff_def\": \"WoodLog\", \"door_x\": int, "
-+    "\"door_z\": int}. Outer corners, 4-15 cells per side; the door goes on an edge, not a corner.\n"
++    "\"door_z\": int}. Outer corners; the door goes on an edge, not a corner.\n"
 +    "- give: Hand items to the pawn a quest names, colonist, visitor or animal. params: "
 +    "{\"target\": \"pawn name as the quest writes it\", \"def_name\": \"MedicineIndustrial\", \"count\": 2}.\n"
      "- growing_zone: Create growing zone. params: {\"plant_def\": \"Plant_Potato\", "
      "\"x1\": int, \"z1\": int, \"x2\": int, \"z2\": int}. "
-     "If a growing zone already covers the cells, do not recreate it.\n"
-@@ -121,13 +128,11 @@ _BOOTSTRAP_PLAYBOOK = (
+-    "If a growing zone already covers the cells, do not recreate it.\n"
++    "Cells that already belong to a zone are left out.\n"
+     "- stockpile_zone: Create stockpile. params: {\"x1\": int, \"z1\": int, "
+     "\"x2\": int, \"z2\": int, \"name\": \"Supply\"}.\n"
+-    "- designate_area: Mine/harvest/deconstruct. params: {\"type\": \"Mine\", "
+-    "\"x1\": int, \"z1\": int, \"x2\": int, \"z2\": int}.\n"
++    "- designate_area: params: {\"type\": \"Harvest\", "
++    "\"x1\": int, \"z1\": int, \"x2\": int, \"z2\": int}. type is Harvest (cuts trees for WoodLog, "
++    "picks berries and ripe crops), Mine (rock and ore, never wood), Deconstruct or Hunt.\n"
+     "- draft: Draft/undraft colonist. params: {\"is_drafted\": true/false}. "
+     "target_colonist_id required.\n"
+     "- move: Move colonist. params: {\"x\": int, \"z\": int}. "
+@@ -81,11 +89,9 @@ _SHARED_SYSTEM_PREFIX = (
+     "- no_action: Do nothing (use when colonists are already productive).\n\n"
+     "RULES:\n"
+     "- MAP SUMMARY: The game state includes MAP_SUMMARY with verified terrain "
+-    "analysis. It contains SHELTER SITE, FARM SITE, STOCKPILE SITE with exact "
+-    "coordinates on solid ground, and WATER areas to avoid. You MUST use the "
+-    "coordinates from MAP_SUMMARY for all blueprint, growing_zone, "
+-    "stockpile_zone, and designate_area actions. Do NOT invent coordinates — "
+-    "they WILL land in water or rock. Copy the x,z values exactly.\n"
++    "analysis: places that are free this turn, trees, ore and water. They are "
++    "suggestions to save you the search; build anywhere else that suits your plan. "
++    "The game is the judge: if it refuses an order, its reason comes back to you.\n"
+     "- target_colonist_id MUST be a valid colonist_id from the state.\n"
+     "- CRITICAL: Propose work_priority actions for EVERY colonist, not just one. "
+     "Each colonist needs their own work_priority action with their colonist_id. "
+@@ -112,34 +118,45 @@ _RESPONSE_FORMAT_REMINDER = (
+ # Tick-specific bootstrap playbook injected when day < 3.
+ # Uses MAP_SUMMARY coordinates — agents must copy them exactly.
+ _BOOTSTRAP_PLAYBOOK = (
+-    "BOOTSTRAP PLAYBOOK — colony just started, follow this EXACT priority:\n\n"
++    "BOOTSTRAP PLAYBOOK — colony just started, a good opening, adapt it to the colony and to the player's goal:\n\n"
+     "TICK 1 (IMMEDIATE — do ALL of these):\n"
+     "- stockpile_zone: use STOCKPILE SITE coordinates from MAP_SUMMARY\n"
+     "- work_priority for EVERY colonist: best Plants→Growing=1, "
+     "best Construction→Construction=1, best Intellectual→Research=1\n"
+     "- growing_zone: use FARM SITE coordinates from MAP_SUMMARY, "
      "plant_def=Plant_Rice (fastest food). Create this zone ONCE — if a "
-     "growing zone already exists, do NOT create another.\n\n"
+-    "growing zone already exists, do NOT create another.\n\n"
++    "growing zone already exists, do NOT create another.\n"
++    "- designate_area Harvest: use the TREES coordinates from MAP_SUMMARY. Everything you build needs wood.\n\n"
      "TICK 2 (SHELTER — most critical):\n"
 -    "- blueprint Wall: place 5x5 rectangle using SHELTER SITE from MAP_SUMMARY. "
 -    "Use stuff_def=WoodLog. Leave one gap for a Door.\n"
@@ -54,7 +102,13 @@ index eea9783..b5dc073 100644
      "- research_target: set to Electricity or Smithing\n\n"
      "TICK 4+ (EXPAND):\n"
      "- designate_area Mine: target ore from MAP_SUMMARY\n"
-@@ -140,6 +145,18 @@ _BOOTSTRAP_PLAYBOOK = (
+     "- Additional beds, storage, defenses as needed\n\n"
+     "CRITICAL RULES:\n"
+-    "- Use EXACT coordinates from MAP_SUMMARY. Do NOT make up coordinates.\n"
++    "- MAP_SUMMARY has coordinates that work.\n"
+     "- Do NOT propose no_action — the colony needs EVERYTHING.\n"
+     "- Beds and cooking are SURVIVAL CRITICAL — colonists will have "
+     "mental breaks without them.\n\n"
  )
  
  
@@ -83,7 +137,17 @@ index eea9783..b5dc073 100644
              token_budget=token_budget,
          )
          self._last_action_plan: ActionPlan | None = None
-@@ -510,6 +528,7 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -412,7 +430,8 @@ class RimWorldRoleAgent(LLMAgent):
+     @staticmethod
+     def _build_map_summary(state: GameState) -> str | None:
+         """Compact map summary shared by every agent (core builder, see rle.harness.brief)."""
+-        return build_map_summary(state)
++        own = _rimharness()  # local change: sites that are free this turn
++        return build_map_summary(state) if own is None else own.place(build_map_summary(state))
+ 
+     def build_task(
+         self,
+@@ -510,6 +529,7 @@ class RimWorldRoleAgent(LLMAgent):
          allowed = ", ".join(sorted(self.ALLOWED_ACTIONS))
          user_prompt = (
              "\n".join(parts)
@@ -91,7 +155,7 @@ index eea9783..b5dc073 100644
              + _RESPONSE_FORMAT_REMINDER
              + f" Valid action_type values for this role: {allowed}."
          )
-@@ -550,6 +569,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -550,6 +570,9 @@ class RimWorldRoleAgent(LLMAgent):
                  f'"actions" must be a list, got {type(data["actions"]).__name__}',
              )
  
@@ -101,10 +165,10 @@ index eea9783..b5dc073 100644
          actions: list[Action] = []
          for raw_action in data["actions"]:
              action_type = raw_action.get("action_type", "")
-diff --git a/src/rle/harness/felix/agents/construction_planner.py.orig b/src/rle/harness/felix/agents/construction_planner.py.orig
+diff --git a/src/rle/harness/felix/agents/construction_planner.py b/src/rle/harness/felix/agents/construction_planner.py
 index cba891b..9cb094c 100644
---- a/src/rle/harness/felix/agents/construction_planner.py.orig
-+++ b/src/rle/harness/felix/agents/construction_planner.py.orig
+--- a/src/rle/harness/felix/agents/construction_planner.py
++++ b/src/rle/harness/felix/agents/construction_planner.py
 @@ -14,6 +14,7 @@ class ConstructionPlanner(RimWorldRoleAgent):
      ROLE_NAME: ClassVar[str] = "construction_planner"
      ALLOWED_ACTIONS: ClassVar[set[str]] = {
@@ -134,10 +198,10 @@ index cba891b..9cb094c 100644
              "Check colonist Construction skill — assign best builder via "
              "work_priority Construction=1."
          )
-diff --git a/src/rle/harness/felix/harness.py.orig b/src/rle/harness/felix/harness.py.orig
-index 8b494f1..2997f50 100644
---- a/src/rle/harness/felix/harness.py.orig
-+++ b/src/rle/harness/felix/harness.py.orig
+diff --git a/src/rle/harness/felix/harness.py b/src/rle/harness/felix/harness.py
+index 8b494f1..c4ae821 100644
+--- a/src/rle/harness/felix/harness.py
++++ b/src/rle/harness/felix/harness.py
 @@ -10,7 +10,9 @@ feedback, helix visualisation, generation-id / token accounting.
  from __future__ import annotations
  
@@ -177,7 +241,7 @@ index 8b494f1..2997f50 100644
          self.spoke_manager = SpokeManager(self.hub)
          for agent in agents:
              spoke = self.spoke_manager.create_spoke(agent.agent_id, agent=agent)
-@@ -135,6 +150,22 @@ class FelixHarness(BaseHarness):
+@@ -135,6 +150,23 @@ class FelixHarness(BaseHarness):
          self, state: GameState, tick: int, macro_time: float,
          events: list[RimAPIEvent],
      ) -> StepResult:
@@ -196,11 +260,12 @@ index 8b494f1..2997f50 100644
 +        own = _rimharness()
 +        if own is not None:
 +            own.refresh(self)
++            await own.survey(state)
 +
          # Route previous tick's messages to agent spokes + broadcast phase changes
          messages_before = self.hub.total_messages_processed
          self.spoke_manager.process_all_messages()
-@@ -151,10 +182,20 @@ class FelixHarness(BaseHarness):
+@@ -151,10 +183,20 @@ class FelixHarness(BaseHarness):
          plans: list[ActionPlan] = []
  
          # MapAnalyst deliberates FIRST (sequential, timeout-wrapped)
@@ -223,7 +288,7 @@ index 8b494f1..2997f50 100644
              if ma_plan is not None:
                  plans.append(ma_plan)
                  self._update_visualizer_agent(ma_agent, ma_plan, macro_time)
-@@ -216,6 +257,8 @@ class FelixHarness(BaseHarness):
+@@ -216,6 +258,8 @@ class FelixHarness(BaseHarness):
          self, tick: int, state: GameState, step: StepResult,
          execution: ExecutionResult, score: ScoreSnapshot | None,
      ) -> None:
@@ -232,7 +297,7 @@ index 8b494f1..2997f50 100644
          # Surface per-action errors back to agents so they can avoid
          # re-proposing the same invalid action next tick.
          failed_outcomes = [o for o in execution.outcomes if not o.success and o.error]
-@@ -307,10 +350,18 @@ class FelixHarness(BaseHarness):
+@@ -307,10 +351,18 @@ class FelixHarness(BaseHarness):
      async def _deliberate_parallel(
          self, state: GameState, macro_time: float, tick: int,
      ) -> list[tuple[RimWorldRoleAgent, ActionPlan | None]]:
@@ -255,10 +320,10 @@ index 8b494f1..2997f50 100644
  
      async def _deliberate_sequential(
          self, state: GameState, macro_time: float, tick: int,
-diff --git a/src/rle/harness/felix/provider_factory.py.orig b/src/rle/harness/felix/provider_factory.py.orig
+diff --git a/src/rle/harness/felix/provider_factory.py b/src/rle/harness/felix/provider_factory.py
 index ff51497..4fbf648 100644
---- a/src/rle/harness/felix/provider_factory.py.orig
-+++ b/src/rle/harness/felix/provider_factory.py.orig
+--- a/src/rle/harness/felix/provider_factory.py
++++ b/src/rle/harness/felix/provider_factory.py
 @@ -2,6 +2,9 @@
  
  from __future__ import annotations
@@ -281,11 +346,32 @@ index ff51497..4fbf648 100644
      if base_url:
          kwargs["base_url"] = base_url
      return cls(**kwargs)  # type: ignore[arg-type]  # subclasses accept kwargs
-diff --git a/src/rle/orchestration/action_executor.py.orig b/src/rle/orchestration/action_executor.py.orig
-index 2649a3f..0951b7d 100644
---- a/src/rle/orchestration/action_executor.py.orig
-+++ b/src/rle/orchestration/action_executor.py.orig
-@@ -250,6 +250,45 @@ class ActionExecutor:
+diff --git a/src/rle/orchestration/action_executor.py b/src/rle/orchestration/action_executor.py
+index 2649a3f..63c510c 100644
+--- a/src/rle/orchestration/action_executor.py
++++ b/src/rle/orchestration/action_executor.py
+@@ -196,9 +196,17 @@ class ActionExecutor:
+         return self._work_types
+ 
+     async def _h_work_priority(self, cid: str, params: dict[str, Any]) -> None:
+-        await self._client.set_work_priorities(
+-            cid, normalize_work_priorities(params, await self._allowed_work_types()),
+-        )
++        # Local change: one work type the colonist can't do must not lose the others.
++        wanted = normalize_work_priorities(params, await self._allowed_work_types())
++        refused = []
++        for work, level in wanted.items():
++            try:
++                await self._client.set_work_priorities(cid, {work: level})
++            except RimAPIResponseError as exc:
++                refused.append(f"{work}: {_extract_rimapi_error(exc.detail)}")
++        if refused:
++            done = len(wanted) - len(refused)
++            raise ValueError("; ".join(refused) + (f" (the other {done} were set)" if done else ""))
+ 
+     async def _h_draft(self, cid: str, params: dict[str, Any]) -> None:
+         is_drafted = params.get("is_drafted", True)
+@@ -250,34 +258,56 @@ class ActionExecutor:
              map_id=int(params.get("map_id", 0)),
          )
  
@@ -297,8 +383,8 @@ index 2649a3f..0951b7d 100644
 +        except (KeyError, TypeError, ValueError) as exc:
 +            raise ValueError("room requires integer x1, z1, x2, z2 (outer corners)") from exc
 +        w, h = xs[1] - xs[0] + 1, zs[1] - zs[0] + 1
-+        if not (4 <= w <= 15 and 4 <= h <= 15):
-+            raise ValueError(f"room outer size must be 4..15 cells per side, got {w}x{h}")
++        if not (3 <= w <= 60 and 3 <= h <= 60):
++            raise ValueError(f"a room needs 3 to 60 cells per side to have an inside, got {w}x{h}")
 +        border = [(i, j) for i in range(w) for j in range(h) if i in (0, w - 1) or j in (0, h - 1)]
 +        corners = {(0, 0), (0, h - 1), (w - 1, 0), (w - 1, h - 1)}
 +        door = (w // 2, 0)
@@ -331,7 +417,64 @@ index 2649a3f..0951b7d 100644
      async def _h_growing_zone(self, cid: str, params: dict[str, Any]) -> None:
          x1 = int(params.get("x1", params.get("x", 0)))
          z1 = int(params.get("z1", params.get("z", 0)))
-@@ -407,6 +446,31 @@ class ActionExecutor:
+         x2 = int(params.get("x2", x1 + 5))
+         z2 = int(params.get("z2", z1 + 5))
+-        rect = (min(x1, x2), min(z1, z2), max(x1, x2), max(z1, z2))
+-        map_id = int(params.get("map_id", 0))
+-        if any(self._rects_overlap(rect, prev) for prev in self._created_growing_zones):
+-            # Already satisfied this run — do not recreate or score as failure.
+-            return
+-        if await self._growing_zone_covered_on_map(map_id, x1, z1, x2, z2):
+-            self._created_growing_zones.append(rect)
+-            return
+-        try:
+-            await self._client.create_growing_zone(
+-                map_id=map_id,
+-                plant_def=params.get("plant_def", "Plant_Potato"),
+-                x1=x1,
+-                z1=z1,
+-                x2=x2,
+-                z2=z2,
+-            )
+-        except RimAPIResponseError as exc:
+-            if is_already_covered_error(_extract_rimapi_error(exc.detail)):
+-                self._created_growing_zones.append(rect)
+-                return
+-            raise
+-        self._created_growing_zones.append(rect)
++        # Local change: always ask the game. RLE guessed here, and reported farms that did not exist.
++        await self._client.create_growing_zone(
++            map_id=int(params.get("map_id", 0)),
++            plant_def=params.get("plant_def", "Plant_Potato"),
++            x1=x1, z1=z1, x2=x2, z2=z2,
++        )
+ 
+     async def _growing_zone_covered_on_map(
+         self, map_id: int, x1: int, z1: int, x2: int, z2: int,
+@@ -313,13 +343,7 @@ class ActionExecutor:
+         z1 = int(params.get("z1", params.get("z", 0)))
+         x2 = int(params.get("x2", x1 + 5))
+         z2 = int(params.get("z2", z1 + 5))
+-        rect = (min(x1, x2), min(z1, z2), max(x1, x2), max(z1, z2))
+-        if any(self._rects_overlap(rect, prev) for prev in self._created_stockpile_zones):
+-            raise ValueError(
+-                "A stockpile zone already covers these cells — it was created "
+-                "earlier this run. Do NOT recreate it; pick a different, "
+-                "non-overlapping rectangle or move on to another task."
+-            )
++        # Local change: the game decides whether the cells are free, not RLE's memory.
+         await self._client.create_stockpile_zone(
+             map_id=int(params.get("map_id", 0)),
+             x1=x1,
+@@ -331,7 +355,6 @@ class ActionExecutor:
+             allowed_item_defs=params.get("allowed_item_defs"),
+             allowed_item_categories=params.get("allowed_item_categories"),
+         )
+-        self._created_stockpile_zones.append(rect)
+ 
+     async def _h_designate_area(self, cid: str, params: dict[str, Any]) -> None:
+         x1 = params.get("x1", params.get("x", 0))
+@@ -407,6 +430,35 @@ class ActionExecutor:
              x1=x1, z1=z1, x2=x2, z2=z2,
          )
  
@@ -343,16 +486,20 @@ index 2649a3f..0951b7d 100644
 +            pawn_id = await self._pawn_id_named(name)
 +        if not pawn_id:
 +            raise ValueError(f"give: no pawn on the map named {name!r}")
-+        await self._client.call("POST", "/pawn/edit/inventory", json={
-+            "pawn_id": int(pawn_id),
-+            "add_items": [{"def_name": str(params.get("def_name") or ""),
-+                           "count": int(params.get("count") or 1)}],
++        item, count = str(params.get("def_name") or ""), int(params.get("count") or 1)
++        if self._tick_state is not None:
++            stored = self._tick_state.resources
++            have = max(stored.items.get(item, 0), int(getattr(stored, item.lower(), 0) or 0))
++            if have < count:
++                raise ValueError(f"give: the colony has {have} {item}, not {count}")
++        await self._client.call("POST", "/api/v1/pawn/edit/inventory", json={
++            "pawn_id": int(pawn_id), "add_items": [{"def_name": item, "count": count}],
 +        })
 +
 +    async def _pawn_id_named(self, name: str) -> str:
 +        """The id of the pawn called name, colonist, visitor or animal."""
 +        try:
-+            pawns = await self._client._get("/map/pawns?map_id=0")
++            pawns = await self._client._get("/api/v1/map/pawns?map_id=0")
 +        except (RimAPIResponseError, RimAPIConnectionError, TypeError, AttributeError):
 +            return ""
 +        for p in pawns if isinstance(pawns, list) else []:
@@ -363,7 +510,7 @@ index 2649a3f..0951b7d 100644
  
  # String-keyed handler map (matches WRITE_CATALOG keys).
  _SPECIALIZED_HANDLERS: dict[str, Any] = {
-@@ -418,6 +482,7 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -418,6 +470,7 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "bed_rest": ActionExecutor._h_bed_rest,
      "tend": ActionExecutor._h_tend,
      "blueprint": ActionExecutor._h_blueprint,
@@ -371,16 +518,16 @@ index 2649a3f..0951b7d 100644
      "growing_zone": ActionExecutor._h_growing_zone,
      "stockpile_zone": ActionExecutor._h_stockpile_zone,
      "designate_area": ActionExecutor._h_designate_area,
-@@ -427,4 +492,5 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -427,4 +480,5 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "equip": ActionExecutor._h_equip,
      "repair_rect": ActionExecutor._h_repair_rect,
      "destroy_rect": ActionExecutor._h_destroy_rect,
 +    "give": ActionExecutor._h_give,
  }
-diff --git a/src/rle/orchestration/action_resolver.py.orig b/src/rle/orchestration/action_resolver.py.orig
-index 875449c..6016aa7 100644
---- a/src/rle/orchestration/action_resolver.py.orig
-+++ b/src/rle/orchestration/action_resolver.py.orig
+diff --git a/src/rle/orchestration/action_resolver.py b/src/rle/orchestration/action_resolver.py
+index 875449c..8c60d90 100644
+--- a/src/rle/orchestration/action_resolver.py
++++ b/src/rle/orchestration/action_resolver.py
 @@ -118,6 +118,25 @@ def _merge_work_priority(candidates: list[_TaggedAction]) -> Action:
      )
  
@@ -392,7 +539,7 @@ index 875449c..6016aa7 100644
 +    "blueprint", "room", "growing_zone", "stockpile_zone", "designate_area",
 +    "repair_rect", "destroy_rect", "toggle_power",
 +})
-+MAX_PLACED_PER_TURN = 16
++MAX_PLACED_PER_TURN = 60
 +
 +
 +def _colony_key(action: Action) -> tuple[str, ...]:
@@ -441,10 +588,10 @@ index 875449c..6016aa7 100644
 +                    continue
 +            resolved.append(ta.action)
          return resolved, detected, resolved_count
-diff --git a/src/rle/orchestration/game_loop.py.orig b/src/rle/orchestration/game_loop.py.orig
+diff --git a/src/rle/orchestration/game_loop.py b/src/rle/orchestration/game_loop.py
 index 560b3a0..7093ac8 100644
---- a/src/rle/orchestration/game_loop.py.orig
-+++ b/src/rle/orchestration/game_loop.py.orig
+--- a/src/rle/orchestration/game_loop.py
++++ b/src/rle/orchestration/game_loop.py
 @@ -13,6 +13,8 @@ import asyncio
  import contextlib
  import json

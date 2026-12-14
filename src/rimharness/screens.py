@@ -174,18 +174,18 @@ class Team(ModalScreen[str | None]):
         self.dismiss(self.team[event.option_index].name)
 
 
-class AgentEditor(ModalScreen[agents.Agent | None]):
-    """Edits the text of an agent and saves it once it is valid."""
+class Editor(ModalScreen[str | None]):
+    """Edits a text. `save` stores it and returns its problems; without any, the editor closes with the text."""
 
     BINDINGS = [Binding("escape", "dismiss(None)", "Discard"), Binding("ctrl+s", "save", "Save", priority=True)]
 
-    def __init__(self, text: str, old_name: str = "") -> None:
+    def __init__(self, text: str, hint: str, save: Callable[[str], list[str]]) -> None:
         super().__init__()
-        self.text, self.old_name = text, old_name
+        self.text, self.hint, self.save = text, hint, save
 
     def compose(self) -> ComposeResult:
         with Vertical(classes="modal wide"):
-            yield Label(f"Actions: {', '.join(sorted(agents.ACTIONS))}\nSees: {', '.join(agents.SEES)}", classes="hint")
+            yield Label(self.hint, classes="hint", markup=False)
             yield TextArea(self.text)
             yield Static("", id="problem")
         yield Footer()
@@ -194,14 +194,8 @@ class AgentEditor(ModalScreen[agents.Agent | None]):
         self.query_one(TextArea).focus()
 
     def action_save(self) -> None:
-        a, problems = agents.parse(self.query_one(TextArea).text)
-        taken = {x.name for x in agents.load()} - {self.old_name}
-        if a.name in taken:
-            problems.append(f"there is already an agent named {a.name}")
-        if self.old_name in agents.BUILTIN and a.name != self.old_name:
-            problems.append("a built-in agent keeps its name; create a new one instead")
-        if problems:
+        text = self.query_one(TextArea).text
+        if problems := self.save(text):
             self.query_one("#problem", Static).update(Text("\n".join(f"✖ {p}" for p in problems), style="red"))
             return
-        agents.save(a, self.old_name)
-        self.dismiss(a)
+        self.dismiss(text)

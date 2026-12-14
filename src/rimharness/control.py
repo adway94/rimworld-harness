@@ -1,7 +1,7 @@
 """RLE side of the player control: takes the player's orders, interrupts a turn, pauses between turns.
 
 The app writes control.json and RLE only reads it; RLE reports back through harness.jsonl.
-  control.json: {"paused": bool, "push": int, "orders": [{"id": int, "text": str, "mode": str}]}
+  control.json: {"paused": bool, "resumes": int, "push": int, "orders": [{"id": int, "text": str, "mode": str}]}
 
 Order modes, same names as Hermes Agent:
   queue      waits for the next turn
@@ -23,6 +23,7 @@ from typing import Any
 
 ORDER_TURNS = 3  # turns an order stays in front of the agents
 POLL_S = 0.25
+RETRY_S = (5, 10, 20, 40, 60)  # waits when no agent answers; the last one repeats
 _taken: set[int] = set()
 _active: list[dict[str, Any]] = []
 _started: set[str] = set()  # agents whose prompt for this turn is already written
@@ -88,12 +89,17 @@ def orders(role: str = "") -> list[str]:
 
 
 async def turn(think: Callable[[], Awaitable[Any]], number: int) -> Any:
-    """Run one turn, letting the player steer it or make it start over."""
+    """Run one turn, letting the player steer it or make it start over.
+
+    A failed turn is never played; the game stays paused. If no agent answers (server down, the computer slept)
+    it is tried again until one does. If less than half of them do, it is tried once more and then held until the
+    player decides.
+    """
     global _push, _hurry
     for a in _active:
         a["left"] -= 1
     _active[:] = [a for a in _active if a["left"] > 0]
-    incoming = _new()
+    incoming, silent, partial = _new(), 0, 0
     while True:
         _push, _hurry = int(_read().get("push", 0)), False
         _started.clear()
@@ -113,11 +119,36 @@ async def turn(think: Callable[[], Awaitable[Any]], number: int) -> Any:
             task.cancel()
             raise
         if task.done():
-            return task.result()
+            result = task.result()
+            plans = getattr(result, "proposals", None)
+            if plans is None or (plans and 2 * len(plans) >= len(_started)):
+                return result
+            who = {"answered": len(plans), "team": len(_started), "missing": sorted(_started - {p.role for p in plans})}
+            if plans and partial:
+                await _hold(number, who)
+                incoming, partial = _new(), 0
+                continue
+            seconds = RETRY_S[0 if plans else min(silent, len(RETRY_S) - 1)]
+            silent, partial = silent + (not plans), partial + bool(plans)
+            report("silent", turn=number + 1, seconds=seconds, **who)
+            end = time.monotonic() + seconds
+            while time.monotonic() < end and not _pushed() and not _new("interrupt", "steer"):
+                await asyncio.sleep(POLL_S)
+            incoming = _new() if _pushed() else _new("interrupt", "steer")
+            continue
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         report("interrupted", turn=number + 1)
         incoming = _new() if _pushed() else _new("interrupt", "steer")
+
+
+async def _hold(number: int, who: dict[str, Any]) -> None:
+    """Wait for the player to resume, push or interrupt. Resuming is a count: a quick one can't be missed."""
+    before = int(_read().get("resumes", 0))
+    report("held", turn=number + 1, **who)
+    while int(_read().get("resumes", 0)) == before and not _pushed() and not _new("interrupt"):
+        await asyncio.sleep(POLL_S)
+    report("resumed")
 
 
 async def wait(seconds: float, pause_game: Callable[[], Awaitable[Any]]) -> None:

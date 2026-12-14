@@ -172,6 +172,18 @@ def save(a: Agent, old_name: str = "") -> None:
         delete(old_name)
 
 
+def save_text(text: str, old_name: str = "") -> list[str]:
+    """Save an edited definition, or say what is wrong with it."""
+    a, problems = parse(text)
+    if a.name in {x.name for x in load()} - {old_name}:
+        problems.append(f"there is already an agent named {a.name}")
+    if old_name in BUILTIN and a.name != old_name:
+        problems.append("a built-in agent keeps its name; create a new one instead")
+    if not problems:
+        save(a, old_name)
+    return problems
+
+
 def delete(name: str) -> None:
     """Remove your own agent, or restore a built-in one."""
     _file(name).unlink(missing_ok=True)
@@ -239,6 +251,12 @@ def role_class(a: Agent) -> type:
     return type(base)(f"Own_{a.name}", (base,), members)
 
 
+def _template(team: list[Any]) -> Any:
+    """The agent whose provider and helix the rebuilt roles copy from."""
+    wanted = ("provider", "_helix", "_provider_kwargs", "_no_think")
+    return next((x for x in team if all(hasattr(x, a) for a in wanted)), team[0])
+
+
 def refresh(harness: Any) -> None:
     """Bring RLE's team in line with the files. Called at the start of every turn."""
     wanted = {a.name: a for a in load() if a.enabled}
@@ -250,12 +268,12 @@ def refresh(harness: Any) -> None:
         _built.update({n: original(n) for n in current if n in BUILTIN})
     if wanted == {n: a for n, a in _built.items() if n in current}:
         return
-    model = harness._agents[0]
+    model = _template(harness._agents)
     team = []
     for name, a in wanted.items():
         agent = current.get(name)
         if agent is None or _built.get(name) != a:
-            agent = role_class(a)(name, model.provider, model.helix, spawn_time=0.0, velocity=1.0)
+            agent = role_class(a)(name, model.provider, model._helix, spawn_time=0.0, velocity=1.0)
             agent.set_provider_kwargs(**model._provider_kwargs)
             agent.set_no_think(model._no_think)
             harness.spoke_manager.remove_spoke(name)

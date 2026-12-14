@@ -1,0 +1,243 @@
+"""The whole thing at once: the real app, engine and RLE process playing against a pretend game and model.
+
+Both crashes that reached a player so far lived between those pieces, where unit tests do not look.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import time
+from collections.abc import Callable, Iterator
+from pathlib import Path
+
+import pytest
+from fake_world import World
+from textual.widgets import RichLog
+
+from rimharness import HOME, agents, engine, games, goals, models
+from rimharness.app import HarnessApp
+
+pytestmark = pytest.mark.skipif(not (HOME / "RLE/scripts/run_scenario.py").exists(), reason="RLE is not installed")
+OWN = """---
+name: night_watch
+description: Watches over the colony at night.
+actions: move
+sees: threats
+enabled: yes
+---
+You are the NIGHT-WATCH of this colony."""
+
+
+@pytest.fixture
+def world(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[World]:
+    data = tmp_path / "data"
+    for module, name, value in (
+            (engine, "DATA", data), (engine, "CONFIG", data / "config.json"), (engine, "RUNS", tmp_path / "runs"),
+            (models, "FILE", data / "models.toml"), (agents, "FOLDER", data / "agents"), (goals, "GOAL", data / "goal.txt"),
+            (games, "SAVES", tmp_path / "saves"), (games, "INDEX", data / "games.json"),
+            (games, "BACKUPS", data / "backups"), (engine, "another_run", lambda: False)):
+        monkeypatch.setattr(module, name, value)
+    games.SAVES.mkdir()
+    roles = {"You are the planner of a RimWorld colony": "planner", "NIGHT-WATCH": "night_watch"}
+    roles |= {a.instructions.strip()[:80]: a.name for a in agents.load()}
+    w = World(games.SAVES, roles)
+    monkeypatch.setattr(engine, "GAME", w.url)
+    monkeypatch.setenv("FAKE_KEY", "the-right-key")
+    monkeypatch.setenv("OPENAI_API_KEY", "a-key-for-someone-else")
+    data.mkdir()
+    models.FILE.write_text(f"""
+[servers.box]
+url = "{w.url}/v1"
+api_key_env = "FAKE_KEY"
+[defaults]
+max_tokens = 7000
+[models."fake:1".request]
+top_p = 0.9
+""", encoding="utf-8")
+    engine.write_json(engine.CONFIG, {"server": "box", "model": "fake:1", "interval": 1, "game": "Home"})
+    yield w
+    w.close()
+
+
+def play(*typed: str, turns: int, each: Callable[[HarnessApp], None] = lambda app: None) -> tuple[HarnessApp, str, list[dict]]:
+    """Type into the app, play some turns and return (app, what the screen said, RLE's events)."""
+    async def go() -> tuple[HarnessApp, str, list[dict]]:
+        app = HarnessApp()
+        async with app.run_test(size=(140, 50)) as pilot:
+            for s in (*typed, f"/play {turns}"):
+                app.query_one("#prompt").value = s
+                await pilot.press("enter")
+            run = app.run_
+            for _ in range(900):
+                await pilot.pause(0.1)
+                each(app)
+                if app.run_ is None and not app.busy:
+                    break
+            said = "\n".join(line.text for line in app.query_one("#log", RichLog).lines)
+            never_ended = app.run_ is not None
+            if never_ended:
+                app.run_.stop()  # a failed test must not leave an AI running
+            assert not never_ended, f"the run never ended:\n{said}"
+        return app, said, engine.Tail(run.dir / "events.jsonl").read()
+
+    return asyncio.run(go())
+
+
+def test_playing_turns_from_start_to_finish(world: World) -> None:
+    (games.SAVES / "Home.rws").write_text("<gameVersion>1.7.0</gameVersion>", encoding="utf-8")
+    (games.SAVES / "Autosave-1.rws").write_text("mine", encoding="utf-8")
+    assert agents.save_text(OWN) == []
+    app, said, events = play("/goal three beds", "keep the door shut", turns=2)
+
+    # every agent thought in both turns, the player's own included, and none failed
+    assert "with error" not in said and "Traceback" not in said, said
+    errors = [(e["agent"], e["data"]) for e in events if e["event_type"] == "error"]
+    assert not errors and not world.stray
+    for a in agents.load():
+        assert len(world.prompts(a.name)) == 2, a.name
+
+    # the order reached them, and the quest reached the agent in charge of quests
+    assert all("keep the door shut" in p for p in world.prompts("construction_planner"))
+    assert "Vagabonds" in world.prompts("quest_runner")[0]
+
+    # their orders reached the game
+    sent = [x["def_name"] for b in world.blueprints for x in b["blueprint"]["buildings"]]
+    assert sent[:3] == ["Bed"] * 3 and any("PlantCutting" in json.dumps(b) for _, b in world.posts)
+
+    # a stockpile in one corner of the farm: every order still reaches the game, which is the one to judge
+    assert len(world.farms) == 2 and "already" not in said
+
+    # the sites they got are free ones worked out this turn, and they know where the wood is
+    for p in world.prompts("resource_manager"):
+        assert "FARM SITE (free fertile soil" in p and "TREES (the source of WoodLog)" in p and "(verified" not in p
+
+    # the model claimed the goal was met from the start; the game only agreed once the beds stood
+    assert "0 of 3 Bed" in said and "GOAL MET" in said and goals.read_goal() == ""
+
+    # the model's settings and key travelled, and no other key did
+    for who, body, auth in world.asked:
+        assert auth == "Bearer the-right-key"
+        assert who == "warm_up" or (body["max_tokens"], body["top_p"]) == (7000, 0.9)
+
+    # the player's saves are intact and the AI kept its own
+    names = {p.stem for p in games.SAVES.glob("*.rws")}
+    assert {"Home", "Home (AI)", "Home (AI) t1"} <= names
+    assert app.cfg["game"] == "Home (AI)"
+    assert [p.read_text(encoding="utf-8") for p in games.BACKUPS.glob("*.rws")] == ["mine"]
+    assert not [b for path, b in world.posts if "game/save" in path and b["file_name"] == "Home"]
+
+
+def test_a_silent_model_holds_the_game_until_it_answers(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The computer slept, the connection died, and the colony ran five turns with nobody thinking."""
+    (games.SAVES / "Home.rws").write_text("x", encoding="utf-8")
+    awake: list[bool] = []
+    monkeypatch.setattr(engine, "keep_awake", awake.append)
+    world.silence = 2 * (len(agents.load()) + 1)  # two whole attempts: the team and the planner
+    app, said, _ = play("/goal three beds", turns=2)
+    assert said.count("The model is not answering") >= 1 and "with error" not in said, said
+    assert world.silence == 0 and world.ran_silent == 0
+    assert app.turn == 2 and len(world.prompts("construction_planner")) == 2
+    assert awake[0] is True and awake[-1] is False
+
+
+def test_a_turn_most_agents_failed_is_not_played(world: World) -> None:
+    (games.SAVES / "Home.rws").write_text("x", encoding="utf-8")
+    team = [a.name for a in agents.load()]
+    world.mute = set(team[2:])
+    stops: list[int] = []
+
+    def player(app: HarnessApp) -> None:
+        if app.state.startswith("stopped by a failure") and app.paused:
+            stops.append(len(world.prompts(team[0])))
+            world.mute = {team[-1]}  # one agent failing is no reason to stop
+            app.action_pause()
+
+    app, said, _ = play(turns=1, each=player)
+    assert stops == [2], said  # tried again once by itself, then left it to the player
+    assert f"Only 2 of {len(team)} agents answered" in said and "■ Stopped" in said and "with error" not in said
+    assert world.ran_silent == 0 and app.turn == 1 and len(world.prompts(team[0])) == 3
+
+
+def test_a_team_changed_before_the_run_plays(world: World) -> None:
+    """Agents off, edited and added at once: the team is rebuilt on the first turn."""
+    team = {a.name: a for a in agents.load()}
+    agents.toggle(team["social_overseer"])
+    agents.toggle(team["map_analyst"])
+    medic = agents.render(team["medical_officer"]).replace("\n---\n", "\n---\nCHANGED MEDIC. ", 1)
+    world.roles = {"CHANGED MEDIC": "new_medic", **world.roles}
+    assert agents.save_text(medic, "medical_officer") == [] and agents.save_text(OWN) == []
+    (games.SAVES / "Home.rws").write_text("x", encoding="utf-8")
+    _, said, events = play(turns=1)
+    assert not [e for e in events if e["event_type"] == "error"], said
+    assert len(world.prompts("new_medic")) == len(world.prompts("night_watch")) == 1
+    assert not world.prompts("social_overseer") and not world.prompts("map_analyst")
+
+
+@pytest.mark.parametrize(("break_it", "expected"), [
+    (lambda w, m: None, "There is no saved game named 'Home'"),
+    (lambda w, m: m.delenv("FAKE_KEY"), "environment variable FAKE_KEY"),
+    (lambda w, m: m.setattr(engine, "GAME", "http://127.0.0.1:9"), "RimWorld is not open"),
+])
+def test_what_is_missing_is_explained(world: World, monkeypatch: pytest.MonkeyPatch, break_it, expected: str) -> None:
+    if "saved game" not in expected:
+        (games.SAVES / "Home.rws").write_text("x", encoding="utf-8")
+    monkeypatch.setattr(games, "mod_installed", lambda: True)
+    monkeypatch.setattr(games, "active_mods", lambda: {games.MOD})
+    monkeypatch.setattr(games, "running", lambda: False)
+    break_it(world, monkeypatch)
+
+    async def go() -> str:
+        app = HarnessApp()
+        async with app.run_test(size=(200, 50)) as pilot:
+            app.query_one("#prompt").value = "/play"
+            await pilot.press("enter")
+            for _ in range(200):
+                await pilot.pause(0.1)
+                if app.run_ is None:
+                    break
+            return " ".join(line.text.strip() for line in app.query_one("#log", RichLog).lines)
+
+    assert expected in asyncio.run(go())
+
+
+def test_stopping_during_a_snapshot_still_saves_the_game(world: World, monkeypatch: pytest.MonkeyPatch) -> None:
+    saved: list[str] = []
+
+    def slow(name: str, wait: bool = True) -> None:
+        time.sleep(0.5)
+        saved.append(name)
+
+    monkeypatch.setattr(games, "save", slow)
+
+    async def go() -> str:
+        app = HarnessApp()
+        async with app.run_test() as pilot:
+            app.run_, app.turn = engine.Run(app.cfg), 4
+            app.loaded = games.Loaded("Home", "Home (AI)", 3, 0)
+            app.save_turn()
+            app.end_run()
+            for _ in range(50):
+                await pilot.pause(0.1)
+                if len(saved) > 1 and not app.busy:
+                    break
+            return app.cfg["game"]
+
+    assert asyncio.run(go()) == "Home (AI)" and saved == ["Home (AI) t4", "Home (AI)"]
+
+
+def test_nothing_the_agents_need_is_left_out_of_the_run_folder(world: World) -> None:
+    """The scenario RLE gets never names a save: it must play the game the app loaded, not load another."""
+    run = engine.Run({**engine.load_config(), "turns": 1})
+    started: list[list[str]] = []
+
+    class Fake:
+        def __init__(self, args: list[str], **kw: object) -> None:
+            started.append([*args, json.dumps(dict(kw["env"]), default=str)])  # type: ignore[call-overload]
+
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(engine.subprocess, "Popen", Fake)
+        run.start(2, 3, 5)
+    run._log.close()
+    scenario = json.loads((run.dir / "scenario.yaml").read_text(encoding="utf-8"))
+    assert "save_name" not in scenario and "a-key-for-someone-else" not in started[0][-1]

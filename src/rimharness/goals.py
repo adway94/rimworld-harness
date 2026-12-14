@@ -25,7 +25,8 @@ ALIASES = {"woodlog": "wood", "componentindustrial": "components", "medicineindu
 
 _plan: dict[str, Any] = {"goal": "", "status": "active", "steps": [], "note": "", "tick": None}
 _last_turn: list[str] = []
-_failed: list[str] = []
+_failed: dict[str, int] = {}  # refused order -> turns it is still remembered
+REMEMBER_TURNS = 6
 
 SYSTEM = """You are the planner of a RimWorld colony run by a team of AI agents. The player set a goal. Every turn \
 you keep a short plan for it and judge, from evidence, what is already done.
@@ -43,7 +44,8 @@ approach instead of repeating it.
 - owner must be one of the listed agents, the one whose actions can achieve the step.
 - Give every step a check when one of these fits; the harness measures it and its result overrules you:
   {"type": "building", "defs": ["Bed", "DoubleBed"], "count": 3}   finished buildings, any of those def names
-  {"type": "room", "beds": 3, "size": 9}                           one enclosed room with at least that
+  {"type": "room", "beds": 1, "size": 9, "count": 3}               enclosed rooms with at least that each; this \
+one means three separate bedrooms, a single room with three beds counts as one
   {"type": "resource", "name": "WoodLog", "count": 200}            stored amount
   {"type": "zone", "zone": "growing", "plant": "Plant_Rice", "cells": 25}
   {"type": "research", "project": "Electricity"}                   finished project
@@ -94,7 +96,8 @@ def gather(state: Any) -> dict[str, Any]:
         } for c in state.colonists],
         "stored": {**{k: v for k, v in r.items.items() if v}, **stored},
         "buildings": dict(buildings.most_common(60)),
-        "enclosed_rooms": [{"role": x.role, "size": x.size, "beds": x.bed_count} for x in state.map.rooms][:30],
+        "enclosed_rooms": [{"role": x.role, "size": x.size, "beds": x.bed_count} for x in state.map.rooms
+                           if x.size > 1][:30],  # the game also calls a one-cell gap between walls a room
         "zones": [{"type": z.zone_type, "cells": z.cell_count, "plant": z.plant_def} for z in state.map.zones][:30],
         "research": {"current": state.research.current_project, "progress": state.research.progress,
                      "finished": list(state.research.completed)},
@@ -126,10 +129,8 @@ def measure(check: Any, facts: dict[str, Any]) -> tuple[bool | None, str]:
     if kind == "room":
         beds, size = _num(check.get("beds"), 0), _num(check.get("size"), 1)
         rooms = facts["enclosed_rooms"]
-        if any(x["beds"] >= beds and x["size"] >= size for x in rooms):
-            return True, "an enclosed room fits"
-        best = max((x["beds"] for x in rooms), default=0)
-        return False, f"{len(rooms)} enclosed rooms, the best has {best} beds" if rooms else "no enclosed room yet"
+        n = sum(x["beds"] >= beds and x["size"] >= size for x in rooms)
+        return n >= count, f"{n} of {count:g} rooms like that, {len(rooms)} enclosed in all"
     if kind == "resource":
         name = str(check.get("name") or "")
         stored = {k.lower(): v for k, v in facts["stored"].items()}
@@ -231,15 +232,18 @@ async def review(harness: Any, state: Any) -> None:
 def remember(step: Any, execution: Any) -> None:
     """Keep what the agents tried last turn, so the next plan reacts to it."""
     lines = [f"- {p.role}: {' '.join(p.summary.split())[:200]}" for p in step.proposals if p.role != "map_analyst"]
-    failed = []
+    for f in list(_failed):
+        _failed[f] -= 1
+        if not _failed[f]:
+            del _failed[f]
     for o in execution.outcomes[:30]:
         what = _what(o)
         lines.append(f"- order {o.action_type} {what}".rstrip() + (": sent" if o.success else f": FAILED, {o.error}"))
         if not o.success:
-            failed.append(f"- order {o.action_type} {what}".rstrip()
-                          + f" FAILED: {' '.join(str(o.error).split())[:160]}")
+            why = f"- order {o.action_type} {what}".rstrip() + f" FAILED: {' '.join(str(o.error).split())[:160]}"
+            _failed.pop(why, None)  # the newest go last
+            _failed[why] = REMEMBER_TURNS
     _last_turn[:] = lines
-    _failed[:] = failed[-8:]
 
 
 def _what(order: Any) -> str:
@@ -247,8 +251,8 @@ def _what(order: Any) -> str:
 
 
 def last_failures() -> list[str]:
-    """The orders the game refused last turn, so the agents do not repeat them."""
-    return list(_failed)
+    """The orders the game refused lately, so the agents do not repeat them."""
+    return list(_failed)[-10:]
 
 
 def for_agent(role: str) -> str:

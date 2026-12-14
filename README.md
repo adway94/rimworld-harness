@@ -8,9 +8,10 @@ steer them, in the spirit of Claude Code or opencode. Works with any OpenAI-comp
 
 ## How it works
 
-Each turn the game pauses, seven agents (map, resources, defense, research, mood, construction, medical)
+Each turn the game pauses, the agents (map, resources, defense, research, mood, construction, medical, quests)
 read the colony and propose actions, the proposals are merged and sent to the game, and the game runs for a
-while until the next turn.
+while until the next turn. The harness makes playing easier, it does not referee: agents get free places to build
+and farm and where the trees are, as suggestions, and when the game refuses an order they get its reason.
 
 - **Three ways to give an order.** Shift+Tab (or `/mode`) changes what Enter does:
 
@@ -23,12 +24,22 @@ while until the next turn.
   `/queue`, `/steer` and `/interrupt` do the same for a single order.
 - **Fix and push the queue.** Up arrow brings the last queued order back to edit it. Ctrl+S sends the whole
   queue now: the turn starts over, keeping the orders already in force.
-- **Goal.** `/goal` sets what the agents should pursue across turns. A met goal is consumed, and with no
-  goal the colony simply lives on its own playbook: surviving, building and researching while you listen
+- **Goals that are checked.** `/goal three bedrooms and a kitchen` is split into steps, each with an agent in
+  charge. Every turn the harness measures the steps on the real game (beds built, rooms closed, food stored),
+  and that measure overrules whatever the AI claims. A met goal is consumed, and with no goal the colony simply lives on its own playbook: surviving, building and researching while you listen
   to what the agents say.
+- **Your own agents.** `/agents` turns agents on or off, edits them or adds new ones; `/agent keeps the animals
+  fed` has the AI write one for you to review. Each is a small text file in `data/agents/`, and changes apply
+  from the next turn. There is a sample in [examples/agents](examples/agents).
+- **Your games.** `/games` picks a save, `/new` creates a colony. The AI never writes over a save of yours: it
+  continues on a copy named `<save> (AI)`, and keeps a snapshot of the last turns (`<save> (AI) t12`) to go
+  back to. `/save <name>` keeps the open colony, the test one included. If the game is closed, the mod is missing or the save does not exist, it says so.
 - **Game knowledge.** A local search index is built from your own copy of the game, DLC included. Agents get
   the facts that matter for the goal and can ask questions that are answered on their next turn.
-- **Nothing runs behind your back.** Closing the window kills the AI and pauses the game.
+- **Nothing runs behind your back.** Closing the window kills the AI and pauses the game. A turn that
+  failed is not played: if the model stops answering, the game stays paused and the turn is tried again until it
+  does; if less than half of the agents answer twice in a row, the run stops there and waits for you. The computer
+  is kept awake meanwhile.
 
 Type `/help` in the app for every command, or `?question` to talk to the AI without giving it an order.
 
@@ -52,21 +63,39 @@ RLE\.venv\Scripts\python -m pip install -e "RLE[felix,openai]" textual pytest
 .\rimworld-harness.cmd
 ```
 
-Open RimWorld at the main menu, choose a model with `/model` and type `/play`. Runs load RLE's scenario
-saves, not your own colonies.
+Open RimWorld at the main menu (or type `/open`), choose a model with `/model` and a game with `/games`, and type
+`/play`. Without a game chosen it plays a small test colony that starts over every time.
 
 ## Settings
 
-`data/config.json` is created when you change something in the app. Keys you may want to edit by hand:
+Everything personal lives in `data/`, which git ignores: settings, goal, agents and backups of your autosaves.
+
+**Models: `data/models.toml`.** Edit it with `/config`, which checks it before saving. It starts as a copy of
+[examples/models.toml](examples/models.toml), where every setting is explained.
+
+```toml
+[servers.ollama]
+url = "http://127.0.0.1:11434/v1"
+
+[servers.openrouter]
+url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"  # the name of the variable, never the key
+
+[defaults]
+max_tokens = 10000
+
+[models."qwen3:8b"]          # only for this model
+parallel = 2
+[models."qwen3:8b".request]  # sent as is in every request
+temperature = 0.6
+```
+
+**The app: `data/config.json`.** The app writes it when you change something. Keys without a command:
 
 | Key | Meaning |
 | --- | --- |
-| `servers` | `{"name": {"url": "http://host:8080/v1", "connect": ["command", "arg"]}}`. `connect` is optional and runs when the server is unreachable, for example to open a tunnel |
-| `parallel` | Agents thinking at once; `0` uses the free slots of the server |
-| `max_tokens` | Answer limit, thinking included. Too low and reasoning models return empty answers |
-| `interval` | Seconds the game runs between turns |
-| `mode` | `queue`, `steer` or `interrupt` |
 | `language` | Language the agents write their reasons in |
+| `save_keep` | Turn snapshots to keep (10); `0` turns them off |
 
 Set `RIMWORLD_DATA` if the game is not in a usual Steam folder.
 
@@ -74,6 +103,15 @@ Set `RIMWORLD_DATA` if the game is not in a usual Steam folder.
 
 ```powershell
 $env:PYTHONPATH = "src"; RLE\.venv\Scripts\python -m pytest tests
+```
+
+They need neither the game nor a model. The end-to-end ones play whole turns with the real app and RLE against a
+pretend game and model server.
+
+To contribute, turn on the hook that stops a commit with keys, emails, saves or home folders in it:
+
+```powershell
+git config core.hooksPath .githooks
 ```
 
 Unofficial fan project, not affiliated with Ludeon Studios.

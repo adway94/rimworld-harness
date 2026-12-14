@@ -1,0 +1,82 @@
+# RimWorld Harness: guide for coding agents
+
+A terminal app (Textual) where a team of AI agents plays a RimWorld colony and the player watches, steers and
+sets goals. Read [README.md](README.md) for what it does for the player; this file is about changing it.
+
+## Ground rules
+
+- **This repository is public.** Never commit anything from `data/`, `runs/` or the player's saves, nor keys, emails,
+  home folders, host names or addresses of real machines. `scripts/check_private.py` checks it; turn the hook on with
+  `git config core.hooksPath .githooks`. Examples use `127.0.0.1` and made-up names.
+- **Everything in the repository is in English**: code, comments, UI text, commits. Talk to the player in their language.
+- **Player saves are sacred.** Only write saves the harness created (`data/games.json` lists them).
+- **Prove it before saying it works.** Run the tests. If the change touches turns, agents, games or RLE, the
+  end-to-end test must cover it: the bugs that reached the player lived between the pieces.
+- **Help the model play; never referee.** The harness gives it eyes (data, sites, game facts), hands (actions) and
+  memory (goal, refused orders). What is possible is the game's call: send the order and pass its answer back. Do not
+  add rules, limits or checks the game does not have, and word hints as hints.
+- Keep it small: no new dependency or layer without a real need.
+
+## How a turn works
+
+```
+app.py ── starts ──> RLE process (run_scenario.py, harness "felix", patched)
+   │  control.json: orders, pushes, pause ──>  │
+   │  <── harness.jsonl: our reports           │ hooks.py: every call RLE makes into this package
+   │  <── events.jsonl: RLE's events           │
+                                               └─> RIMAPI mod (HTTP, port 8765) ──> RimWorld
+```
+
+Pause the game → read the colony → `survey` free sites → map analyst and goal planner → the other agents in
+parallel → merge their actions → send them → run the game for `interval` seconds → repeat.
+
+| File | Role |
+| --- | --- |
+| `app.py`, `screens.py` | The screen, commands and dialogs |
+| `engine.py` | App settings, HTTP to the game and the models, the RLE process, keeping the computer awake |
+| `models.py` | `data/models.toml`: servers and per-model settings |
+| `games.py` | Choosing, creating, loading, saving; turn snapshots; why the game does not answer |
+| `agents.py` | The team: built-in agents, the ones in `data/agents/*.md`, reloading them between turns |
+| `goals.py` | The goal as steps, and the checks that measure them on the real game |
+| `control.py` | RLE side of orders, interruptions and pauses; never plays a failed turn |
+| `prompts.py` | What is added to every agent prompt: goal, orders, refused orders, game facts |
+| `sites.py` | Free places to build and farm, and where the trees are, worked out every turn |
+| `quests.py`, `knowledge.py` | Active quests; search index over the game's own data files |
+| `hooks.py` | The only module the patched RLE imports |
+
+## RLE and its patch
+
+`RLE/` is third-party (MIT), ignored by git, version 0.7.4. Our changes live in `patches/rle-0.7.4.patch` and are marked
+`Local change` in the code. After editing a file in `RLE/`, keep its untouched copy next to it as `<file>.orig` and
+regenerate the patch from those pairs, with paths starting in `src/` or `scripts/`. Check that it applies to a fresh
+clone of the tag; the CI does exactly that. Prefer code here plus one hook over more changes there.
+
+## Tests
+
+```powershell
+$env:PYTHONPATH = "src"; RLE\.venv\Scripts\python -m pytest tests
+```
+
+- `test_harness.py`: units, and the app without a run.
+- `test_settings.py`: model settings, examples, the privacy guard.
+- `test_end_to_end.py`: the real app and RLE play turns against `fake_world.py`, a pretend game and model over HTTP.
+
+No test may touch `data/`, the real saves, the real game or a real model: patch the paths, as the fixtures do.
+
+## Things that already went wrong
+
+- Textual's `call_from_thread` waits for the app: closing at that moment froze it. `HarnessApp` overrides it.
+- The Felix SDK stores the helix as `_helix`; RLE agents have no `helix`.
+- Every game path needs the full `/api/v1/` prefix, also through RLE's client. Use `127.0.0.1`: on Windows
+  `localhost` costs two seconds per connection.
+- "The game accepted the order" is not "it happened". A one-cell stockpile made RLE report a farm as already there,
+  turn after turn. Measure the result.
+- Reasoning models spend tokens thinking: too low a `max_tokens` gives empty answers.
+- If the computer sleeps, the model connection dies. The turn is retried with the game paused, never
+  skipped. A turn that less than half of the team answered is not played either: see `control.turn`.
+
+## Investigating a run
+
+Each run leaves a folder in `runs/`: `harness.jsonl` (turns, goal plans, silences), `events.jsonl` (what each agent
+answered, every order and its result, scores) and `rle.log` (HTTP and tracebacks). Start with `error` and failed
+`action_exec` events, then compare what the agents believed with what the game had.

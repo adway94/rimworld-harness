@@ -1,0 +1,142 @@
+"""Where to build, farm and cut wood, worked out again every turn.
+
+RLE picks its sites once, all on top of each other, and never looks again: the AI built its house on the only
+farm site it was ever given. This replaces those lines of the map summary with places that are free now.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Iterable
+from typing import Any
+
+import httpx
+
+from rimharness import engine
+
+logger = logging.getLogger("rimharness")
+REACH = 60  # cells from the colony center
+SPECIAL_TREES = {"Plant_TreeAnima", "Plant_TreeGauranlen", "Plant_TreePolux", "Plant_TreeHarbinger"}
+Rect = tuple[int, int, int, int]  # x1, z1, x2, z2, all included
+
+_ground: dict[str, Any] = {}  # the terrain does not change during a run
+_lines: list[str] = []
+
+
+def _cells(r: Rect) -> Iterable[tuple[int, int]]:
+    return ((x, z) for x in range(r[0], r[2] + 1) for z in range(r[1], r[3] + 1))
+
+
+def ground() -> dict[str, Any]:
+    """{"width", "height", "solid": cells to build on, "soil": cells to farm}."""
+    if not _ground:
+        d = engine.game("GET", "/api/v1/map/terrain?map_id=0", 20)
+        width, solid, soil, i = int(d["width"]), set(), set(), 0
+        kinds = []
+        for name in (str(p).lower() for p in d["palette"]):
+            fertile = name == "soil" or "rich" in name
+            wet = any(w in name for w in ("water", "marsh", "mud"))
+            kinds.append((not wet and "rough" not in name, fertile))
+        runs = d["grid"]
+        for count, kind in zip(runs[::2], runs[1::2], strict=False):
+            if kinds[kind][0]:
+                cells = [(n % width, n // width) for n in range(i, i + count)]
+                solid.update(cells)
+                if kinds[kind][1]:
+                    soil.update(cells)
+            i += count
+        _ground.update(width=width, height=int(d["height"]), solid=solid, soil=soil)
+    return _ground
+
+
+def _built() -> set[tuple[int, int]]:
+    """Cells taken by buildings, with one more around them to walk."""
+    out: set[tuple[int, int]] = set()
+    for b in engine.game("GET", "/api/v1/map/buildings?map_id=0", 15) or []:
+        p, size = b["position"], b.get("size") or {}
+        reach = max(int(size.get("x", 1)), int(size.get("z", 1))) // 2 + 1
+        out.update(_cells((p["x"] - reach, p["z"] - reach, p["x"] + reach, p["z"] + reach)))
+    return out
+
+
+def _conflicts(r: Rect) -> set[tuple[int, int]]:
+    """Cells of a rectangle the game says are taken: buildings, ore, or a zone of any kind."""
+    d = engine.game("POST", "/api/v1/builder/check-zone", 10, {
+        "map_id": 0, "point_a": {"x": r[0], "y": 0, "z": r[1]}, "point_b": {"x": r[2], "y": 0, "z": r[3]}}) or {}
+    issues = d.get("issues") or {}
+    return {(c["x"], c["z"]) for kind in ("buildings", "ores", "zones") for c in issues.get(kind) or []}
+
+
+def find(size: int, good: set[tuple[int, int]], taken: set[tuple[int, int]], center: tuple[int, int]) -> Rect | None:
+    """The free square nearest to the center. What the game reports in the way is added to `taken`."""
+    half, (cx, cz) = size // 2, center
+    spots = sorted(((dx * dx + dz * dz, cx + dx - half, cz + dz - half)
+                    for dx in range(-REACH, REACH + 1) for dz in range(-REACH, REACH + 1)))
+    asked = 0
+    for _, x, z in spots:
+        r = (x, z, x + size - 1, z + size - 1)
+        if all(c in good and c not in taken for c in _cells(r)):
+            if not (found := _conflicts(r)):
+                return r
+            taken |= found
+            asked += 1
+            if asked == 12:
+                break
+    return None
+
+
+def woods(center: tuple[int, int], size: int = 12) -> tuple[Rect, int] | None:
+    """The square with the most trees for its distance, and how many it has."""
+    trees = {(p["position"]["x"], p["position"]["z"])
+             for p in engine.game("GET", "/api/v1/map/plants?map_id=0", 30) or []
+             if "Tree" in str(p.get("def_name")) and p["def_name"] not in SPECIAL_TREES}
+    best: tuple[float, Rect, int] | None = None
+    for dx in range(-42, 43, 4):
+        for dz in range(-42, 43, 4):
+            x, z = center[0] + dx - size // 2, center[1] + dz - size // 2
+            r = (x, z, x + size - 1, z + size - 1)
+            n = sum(c in trees for c in _cells(r))
+            score = n - 0.25 * (dx * dx + dz * dz) ** 0.5
+            if n >= 3 and (best is None or score > best[0]):
+                best = score, r, n
+    return (best[1], best[2]) if best else None
+
+
+def _look(center: tuple[int, int]) -> list[str]:
+    g, taken = ground(), _built()
+    at = lambda r: f"x1={r[0]},z1={r[1]},x2={r[2]},z2={r[3]}"  # noqa: E731
+    out = []
+    if shelter := find(7, g["solid"], taken, center):
+        taken.update(_cells((shelter[0] - 1, shelter[1] - 1, shelter[2] + 1, shelter[3] + 1)))
+        out.append(f"SHELTER SITE (free ground for another building): {at(shelter)}.")
+    farm = next((f for size in (8, 6, 5) if (f := find(size, g["soil"], taken, center))), None)
+    if farm:
+        taken.update(_cells(farm))
+        out.append(f"FARM SITE (free fertile soil, checked this turn): {at(farm)}.")
+    else:
+        out.append("FARM SITE: no free fertile soil near the base.")
+    if stock := find(5, g["solid"], taken, center):
+        out.append(f"STOCKPILE SITE (free ground): {at(stock)}.")
+    if wood := woods(center):
+        out.append(f"TREES (the source of WoodLog): designate_area type=Harvest at {at(wood[0])}, about {wood[1]} trees. "
+                   "Colonists with PlantCutting cut them. Mine never gives wood.")
+    return out
+
+
+async def survey(state: Any) -> None:
+    """Look at the map before the agents think. On any problem RLE's own sites stay."""
+    terrain = state.map.terrain
+    try:
+        _lines[:] = await asyncio.to_thread(_look, tuple(terrain.colony_center)) if terrain else []
+    except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
+        logger.warning("could not survey the map", exc_info=True)
+        _lines.clear()
+
+
+def place(summary: str | None) -> str | None:
+    """RLE's map summary with today's sites in place of its own."""
+    if not summary or not _lines:
+        return summary
+    kept = [x for x in summary.splitlines() if not x.startswith(("SHELTER SITE", "FARM SITE", "STOCKPILE SITE"))]
+    return "\n".join([kept[0], *_lines, *kept[1:]] if kept else _lines)

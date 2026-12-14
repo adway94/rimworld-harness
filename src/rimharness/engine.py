@@ -16,34 +16,24 @@ from typing import Any, TypeVar
 
 import httpx
 
-from rimharness import DATA, HOME, agents, knowledge
+from rimharness import DATA, HOME, agents, knowledge, models
+from rimharness.models import Problem, Server
 
 T = TypeVar("T")
 CONFIG = DATA / "config.json"
 RUNS = HOME / "runs"
-GAME = os.environ.get("RIMAPI_URL", "http://localhost:8765")
+GAME = os.environ.get("RIMAPI_URL", "http://127.0.0.1:8765")  # "localhost" costs 2 s per connection on Windows
 NO_WINDOW = subprocess.CREATE_NO_WINDOW
 DEFAULTS: dict[str, Any] = {
-    # name -> {"url": OpenAI-compatible base URL, "connect": optional command that makes it reachable}
-    "servers": {
-        "llama.cpp": {"url": "http://127.0.0.1:8080/v1"},
-        "ollama": {"url": "http://127.0.0.1:11434/v1"},
-    },
-    "server": "llama.cpp",
+    "server": "llama-cpp",  # servers and per-model settings live in models.toml
     "model": "",
     "game": "",  # name of the save to play; "" is the test colony
     "turns": 0,  # 0 = until the colony wins or dies
     "interval": 30,  # seconds the game runs between turns
-    "parallel": 0,  # agents thinking at once; 0 = as many as the server has free
-    "agent_timeout": 300,
-    "max_tokens": 10000,  # per answer, thinking included; must fit the model's context
     "mode": "queue",  # what Enter does with an order: queue, steer or interrupt
     "language": "English",  # what the agents write their reasons in
+    "save_keep": 10,  # turn-saves kept between turns; 0 turns them off
 }
-
-
-class Problem(Exception):
-    """Something the player has to know about, already worded for them."""
 
 
 class Cancelled(Exception):
@@ -52,9 +42,11 @@ class Cancelled(Exception):
 
 def load_config() -> dict[str, Any]:
     try:
-        return {**DEFAULTS, **json.loads(CONFIG.read_text(encoding="utf-8"))}
+        saved = json.loads(CONFIG.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return dict(DEFAULTS)
+        saved = {}
+    models.create(saved)
+    return {**DEFAULTS, **{k: v for k, v in saved.items() if k in DEFAULTS}}
 
 
 def write_json(p: Path, data: Any) -> None:
@@ -127,11 +119,7 @@ def pause_game() -> None:
 
 # ---------------------------------------------------------------- models
 
-def server_url(cfg: dict[str, Any]) -> str:
-    return str(cfg["servers"][cfg["server"]]["url"]).rstrip("/")
-
-
-def _connect(command: list[str]) -> None:
+def _connect(command: tuple[str, ...]) -> None:
     """Start e.g. an SSH tunnel outside our job, so it outlives this window."""
     for flags in (NO_WINDOW | subprocess.CREATE_BREAKAWAY_FROM_JOB, NO_WINDOW):
         try:
@@ -144,23 +132,27 @@ def _connect(command: list[str]) -> None:
             continue
 
 
-def list_models(cfg: dict[str, Any]) -> dict[str, list[tuple[str, str]]]:
+def list_models(servers: dict[str, Server]) -> dict[str, list[tuple[str, str]]]:
     """{server: [(model, status)]}; an unreachable server gives an empty list. Loads nothing."""
     out: dict[str, list[tuple[str, str]]] = {}
-    for name, srv in cfg["servers"].items():
+    for name, srv in servers.items():
         out[name] = []
-        for attempt in range(2):
+        for attempt in range(5):
             try:
-                r = httpx.get(f"{srv['url'].rstrip('/')}/models", timeout=5, trust_env=False)
+                r = httpx.get(f"{srv.url}/models", timeout=5, trust_env=False, headers=srv.headers())
                 r.raise_for_status()
                 for m in r.json().get("data") or []:
                     status = m.get("status")
                     out[name].append((m["id"], str(status.get("value") or "") if isinstance(status, dict) else ""))
                 break
+            except Problem:  # no API key: /play explains it when the server is chosen
+                break
             except (httpx.HTTPError, ValueError, KeyError):
-                if attempt or not srv.get("connect"):
+                if not srv.connect:
                     break
-                _connect(srv["connect"])
+                if not attempt:
+                    _connect(srv.connect)
+                time.sleep(attempt)  # a tunnel needs a moment to come up
     return out
 
 
@@ -178,10 +170,18 @@ def free_slots(url: str, model: str) -> tuple[int, int] | None:
 
 
 def ask(cfg: dict[str, Any], messages: list[dict[str, str]]) -> str:
-    r = httpx.post(f"{server_url(cfg)}/chat/completions", timeout=300, trust_env=False,
-                   json={"model": cfg["model"], "messages": messages, "max_tokens": 3000})
+    known = models.load()
+    srv, own = known.server(cfg["server"]), known.settings(cfg["model"])
+    r = httpx.post(f"{srv.url}/chat/completions", timeout=own["agent_timeout"], trust_env=False, headers=srv.headers(),
+                   json={"model": cfg["model"], "messages": messages, "max_tokens": own["max_tokens"],
+                         **own["request"]})
     r.raise_for_status()
     return str(r.json()["choices"][0]["message"].get("content") or "").split("</think>")[-1].strip()
+
+
+def keep_awake(on: bool) -> None:
+    """A computer that falls asleep during a run loses the connection to the model. Always call it from one thread."""
+    ctypes.windll.kernel32.SetThreadExecutionState(0x80000000 | (0x1 | 0x2 if on else 0))  # system and display
 
 
 # ---------------------------------------------------------------- tying RLE to this window
@@ -235,22 +235,24 @@ class Run:
 
     def prepare_model(self, say: Callable[[str], None]) -> int:
         """Load the model and return how many agents can think at once."""
-        c, url = self.cfg, server_url(self.cfg)
+        c, known = self.cfg, models.load()
+        srv, own = known.server(c["server"]), known.settings(c["model"])
+        srv.key()  # fail now if it is missing
         if not knowledge.DB.exists():
             say("Reading the game's data files (first time only)...")
             try:
                 knowledge.build()
             except OSError as exc:
                 say(f"No game knowledge: {exc}")
-        ids = [m for m, _ in list_models({**c, "servers": {c["server"]: c["servers"][c["server"]]}})[c["server"]]]
+        ids = [m for m, _ in list_models({srv.name: srv})[srv.name]]
         if not ids:
-            raise Problem(f"Can't reach {c['server']} ({url}). Is it on?")
+            raise Problem(f"Can't reach {srv.name} ({srv.url}), or it has no models. Is it on?")
         if c["model"] not in ids:
             raise Problem(f"{c['server']} has no model named '{c['model']}'. Pick one with /model.")
         say(f"Loading {c['model']} (can take minutes if the server has another model loaded)...")
 
         def warm_up() -> None:
-            httpx.post(f"{url}/chat/completions", timeout=1200, trust_env=False, json={
+            httpx.post(f"{srv.url}/chat/completions", timeout=1200, trust_env=False, headers=srv.headers(), json={
                 "model": c["model"], "max_tokens": 8, "messages": [{"role": "user", "content": "OK"}],
             }).raise_for_status()
 
@@ -258,17 +260,18 @@ class Run:
             interruptible(warm_up, self.stopped)
         except httpx.HTTPError as exc:
             raise Problem(f"The model did not answer: {exc}") from exc
-        n = int(c["parallel"])
+        n = own["parallel"]
         if n <= 0:
-            slots = free_slots(url, c["model"])
             team = sum(a.enabled for a in agents.load())
-            n = max(1, min(team, slots[1])) if slots else 1
+            slots = None if srv.api_key_env else free_slots(srv.url, c["model"])
+            n = max(1, min(team, slots[1])) if slots else team if srv.api_key_env else 1
         say(f"Agents thinking at once: {n}")
         return n
 
     def start(self, parallel: int, population: int, day: int) -> None:
         """Start RLE on the colony that is already open in the game."""
-        c = self.cfg
+        c, known = self.cfg, models.load()
+        srv, own = known.server(c["server"]), known.settings(c["model"])
         self.dir.mkdir(parents=True, exist_ok=True)
         scenario = self.dir / "scenario.yaml"  # JSON is valid YAML
         write_json(scenario, {
@@ -276,17 +279,25 @@ class Run:
             "expected_duration_days": day + 30, "initial_population": population, "victory_conditions": [],
             "failure_conditions": [{"metric": "all_colonists_dead", "operator": "==", "value": 1}],
         })
-        args = [str(scenario), "--harness", "felix", "--provider", "openai", "--base-url", server_url(c),
+        args = [str(scenario), "--harness", "felix", "--provider", "openai", "--base-url", srv.url,
                 "--model", c["model"], "--tick-interval", str(c["interval"]), "--camera-director",
                 "--output", str(self.dir),
                 "--harness-opt", f"parallel={'true' if parallel > 1 else 'false'}",
-                "--harness-opt", f"role_timeout_s={c['agent_timeout']}"]
+                "--harness-opt", f"role_timeout_s={own['agent_timeout']}",
+                # RLE would look the model up on OpenRouter to estimate a cost nobody sees
+                "--prompt-price-per-mtok", "0", "--completion-price-per-mtok", "0"]
+        if own["no_think"]:
+            args.append("--no-think")
+        if own["request"]:
+            args += ["--harness-opt", f"provider_kwargs={json.dumps({'extra_body': own['request']})}"]
         args += ["--ticks", str(c["turns"])] if int(c["turns"]) > 0 else ["--until-death"]
         env = {**os.environ, "PYTHONUTF8": "1", "RIMHARNESS_SRC": str(HOME / "src"),
-               "RIMHARNESS_RUN_DIR": str(self.dir), "RIMHARNESS_LANGUAGE": str(c["language"]),
-               "RLE_MAX_PARALLEL": str(parallel), "RLE_MAX_TOKENS": str(c["max_tokens"]),
-               "RLE_REQUEST_TIMEOUT_S": str(c["agent_timeout"])}
-        env.setdefault("OPENAI_API_KEY", "local")
+               "RIMHARNESS_DATA": str(DATA), "RIMHARNESS_RUN_DIR": str(self.dir),
+               "RIMHARNESS_LANGUAGE": str(c["language"]), "RIMAPI_URL": GAME,
+               "RLE_MAX_PARALLEL": str(parallel), "RLE_MAX_TOKENS": str(own["max_tokens"]),
+               "RLE_REQUEST_TIMEOUT_S": str(own["agent_timeout"]),
+               # always replaced, so a key of yours for another service never reaches this server
+               "OPENAI_API_KEY": srv.key() or "local"}
         self._log = open(self.dir / "rle.log", "w", encoding="utf-8")
         self.proc = subprocess.Popen(
             [sys.executable, r"scripts\run_scenario.py", *args], cwd=HOME / "RLE", env=env, stdout=self._log,
