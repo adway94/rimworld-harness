@@ -1,7 +1,14 @@
-"""RLE side of the player control: takes queued orders, interrupts a turn, pauses between turns.
+"""RLE side of the player control: takes the player's orders, interrupts a turn, pauses between turns.
 
 The app writes control.json and RLE only reads it; RLE reports back through harness.jsonl.
-  control.json: {"paused": bool, "push": int, "orders": [{"id": int, "text": str}]}
+  control.json: {"paused": bool, "push": int, "orders": [{"id": int, "text": str, "mode": str}]}
+
+Order modes, same names as Hermes Agent:
+  queue      waits for the next turn
+  steer      joins the turn being thought without discarding any work; if some agents had already
+             started, the next turn begins right away so they get it too
+  interrupt  cancels the turn, drops the orders in force and thinks again with this one
+A push takes the whole queue now: it cancels the turn but keeps the orders in force.
 """
 
 from __future__ import annotations
@@ -18,7 +25,9 @@ ORDER_TURNS = 3  # turns an order stays in front of the agents
 POLL_S = 0.25
 _taken: set[int] = set()
 _active: list[dict[str, Any]] = []
+_started: set[str] = set()  # agents whose prompt for this turn is already written
 _push = 0
+_hurry = False  # a steered order missed some agents: do not wait for the next turn
 _last: dict[str, Any] = {}
 
 
@@ -46,36 +55,60 @@ def _pushed() -> bool:
     return int(_read().get("push", 0)) > _push
 
 
-def _take_orders() -> None:
-    new = [o for o in _read().get("orders", []) if o.get("id") not in _taken]
+def _new(*modes: str) -> list[dict[str, Any]]:
+    """Orders not taken yet, optionally only those in the given modes."""
+    return [o for o in _read().get("orders", [])
+            if o.get("id") not in _taken and (not modes or o.get("mode", "queue") in modes)]
+
+
+def _take(new: list[dict[str, Any]], late: bool = False) -> None:
+    if not new:
+        return
+    interrupts = [o for o in new if o.get("mode") == "interrupt"]
+    dropped: list[str] = []
+    if interrupts:  # the last one wins over everything before it, except what was queued on purpose
+        dropped = [a["text"] for a in _active] + [o["text"] for o in interrupts[:-1]]
+        _active.clear()
     for o in new:
         _taken.add(o["id"])
-        _active.append({"id": o["id"], "text": str(o["text"])[:1000], "left": ORDER_TURNS})
-    if new:
-        _report("taken", ids=[o["id"] for o in new])
+        if o not in interrupts[:-1]:
+            _active.append({"id": o["id"], "text": str(o["text"])[:1000], "left": ORDER_TURNS + late})
+    _report("taken", ids=[o["id"] for o in new], dropped=dropped, late=late, active=_in_force())
 
 
-def orders() -> list[str]:
-    """Orders in force, newest first."""
+def _in_force() -> list[dict[str, Any]]:
+    return [{"text": a["text"], "left": a["left"]} for a in _active]
+
+
+def orders(role: str = "") -> list[str]:
+    """Orders in force, newest first. Called when the prompt of an agent is written."""
+    if role:
+        _started.add(role)
     return [a["text"] for a in reversed(_active)]
 
 
 async def turn(think: Callable[[], Awaitable[Any]], number: int) -> Any:
-    """Run one turn. A push cancels it and thinks again with the new orders."""
-    global _push
+    """Run one turn, letting the player steer it or make it start over."""
+    global _push, _hurry
     for a in _active:
         a["left"] -= 1
     _active[:] = [a for a in _active if a["left"] > 0]
+    incoming = _new()
     while True:
-        _push = int(_read().get("push", 0))
-        _take_orders()
-        _report("thinking", turn=number + 1, active=[{"text": a["text"], "left": a["left"]} for a in _active])
+        _push, _hurry = int(_read().get("push", 0)), False
+        _started.clear()
+        _take(incoming)
+        _report("thinking", turn=number + 1, active=_in_force())
         task = asyncio.ensure_future(think())
         try:
             while not task.done():
                 await asyncio.wait({task}, timeout=POLL_S)
-                if not task.done() and _pushed():
+                if task.done() or _pushed() or _new("interrupt"):
                     break
+                if steered := _new("steer"):
+                    late = bool(_started - {"map_analyst"})
+                    _hurry = _hurry or late
+                    _take(steered, late)
         except asyncio.CancelledError:
             task.cancel()
             raise
@@ -84,13 +117,15 @@ async def turn(think: Callable[[], Awaitable[Any]], number: int) -> Any:
         task.cancel()
         await asyncio.gather(task, return_exceptions=True)
         _report("interrupted", turn=number + 1)
+        incoming = _new() if _pushed() else _new("interrupt", "steer")
 
 
 async def wait(seconds: float, pause_game: Callable[[], Awaitable[Any]]) -> None:
-    """The game runs between turns. A push cuts the wait short; a pause holds it."""
-    _report("running", seconds=seconds)
-    end = time.monotonic() + seconds
-    while time.monotonic() < end and not _read().get("paused") and not _pushed():
+    """The game runs between turns. Anything but a queued order cuts the wait; a pause holds it."""
+    _report("running", seconds=0 if _hurry else seconds)
+    end = time.monotonic() + (0 if _hurry else seconds)
+    while (time.monotonic() < end and not _read().get("paused") and not _pushed()
+           and not _new("interrupt", "steer")):
         await asyncio.sleep(POLL_S)
     if _read().get("paused"):
         await pause_game()

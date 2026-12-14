@@ -12,8 +12,17 @@ Each turn the game pauses, seven agents (map, resources, defense, research, mood
 read the colony and propose actions, the proposals are merged and sent to the game, and the game runs for a
 while until the next turn.
 
-- **Queue, fix, push.** Type and press Enter to queue an order for the next turn. Up arrow brings the last
-  one back to fix it. Ctrl+S pushes the queue now: the current turn is cancelled and thought again.
+- **Three ways to give an order.** Shift+Tab (or `/mode`) changes what Enter does:
+
+  | Mode | What happens to your order |
+  | --- | --- |
+  | `queue` | Waits for the next turn |
+  | `steer` | Joins the current turn without discarding any work. Agents that had already started get it in the next turn, which begins right away |
+  | `interrupt` | Cancels the turn, drops the previous orders and thinks again with this one. Queued orders and the goal stay |
+
+  `/queue`, `/steer` and `/interrupt` do the same for a single order.
+- **Fix and push the queue.** Up arrow brings the last queued order back to edit it. Ctrl+S sends the whole
+  queue now: the turn starts over, keeping the orders already in force.
 - **Standing goal.** `/goal` sets what the agents should pursue across turns.
 - **Game knowledge.** A local search index is built from your own copy of the game, DLC included. Agents get
   the facts that matter for the goal and can ask questions that are answered on their next turn.
@@ -54,6 +63,7 @@ saves, not your own colonies.
 | `parallel` | Agents thinking at once; `0` uses the free slots of the server |
 | `max_tokens` | Answer limit, thinking included. Too low and reasoning models return empty answers |
 | `interval` | Seconds the game runs between turns |
+| `mode` | `queue`, `steer` or `interrupt` |
 | `language` | Language the agents write their reasons in |
 
 Set `RIMWORLD_DATA` if the game is not in a usual Steam folder.

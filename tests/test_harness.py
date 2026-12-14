@@ -24,15 +24,18 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(engine, "GAME", "http://127.0.0.1:9")
     monkeypatch.setattr(control, "_push", 0)
     monkeypatch.setattr(control, "_last", {})
+    monkeypatch.setattr(control, "_hurry", False)
+    control._started.clear()
     control._taken.clear()
     control._active.clear()
     prompts._questions.clear()
     return tmp_path
 
 
-def put(folder: Path, push: int = 0, paused: bool = False, *orders: tuple[int, str]) -> None:
+def put(folder: Path, push: int = 0, paused: bool = False, *orders: tuple[int, str] | tuple[int, str, str]) -> None:
     engine.write_json(folder / "control.json", {
-        "push": push, "paused": paused, "orders": [{"id": i, "text": t} for i, t in orders]})
+        "push": push, "paused": paused,
+        "orders": [{"id": o[0], "text": o[1], "mode": o[2] if len(o) > 2 else "queue"} for o in orders]})
 
 
 def kinds(folder: Path) -> list[str]:
@@ -57,6 +60,66 @@ def test_push_cancels_the_turn_and_thinks_again_with_the_order(sandbox: Path) ->
     assert asyncio.run(control.turn(think, 0)) == "plan"
     assert cancelled == [True] and seen == [[], ["build a wall"]]
     assert kinds(sandbox) == ["thinking", "interrupted", "taken", "thinking"]
+
+
+def scenario(folder: Path, *later: tuple[int, str, str], role: str = "defense_commander") -> tuple[list[list[str]], float]:
+    """Turn 1 starts with order 1 in force and 2 arriving queued; `later` lands while it thinks.
+
+    Returns what the agents saw in each attempt and how long the wait after the turn took.
+    """
+    seen: list[list[str]] = []
+
+    async def pause() -> None: ...
+
+    async def think() -> None:
+        seen.append(control.orders(role))
+        if len(seen) == 1:
+            put(folder, 0, False, (1, "old"), (2, "queued"), *later)
+        await asyncio.sleep(1.2)
+        seen.append(control.orders())
+
+    async def go() -> float:
+        put(folder, 0, False, (1, "old"))
+        await control.turn(think, 0)
+        t = time.monotonic()
+        await control.wait(2, pause)
+        return time.monotonic() - t
+
+    return seen, asyncio.run(go())
+
+
+def test_queue_waits(sandbox: Path) -> None:
+    seen, waited = scenario(sandbox)
+    assert seen == [["old"], ["old"]] and waited >= 2
+
+
+def test_steer_joins_without_cancelling_and_hurries_the_next_turn(sandbox: Path) -> None:
+    seen, waited = scenario(sandbox, (3, "also this", "steer"))
+    assert seen == [["old"], ["also this", "old"]] and waited < 1
+    assert "interrupted" not in kinds(sandbox)
+
+
+def test_steer_that_reaches_everyone_does_not_hurry(sandbox: Path) -> None:
+    _, waited = scenario(sandbox, (3, "also this", "steer"), role="map_analyst")
+    assert waited >= 2
+
+
+def test_interrupt_replaces_the_orders_in_force_and_leaves_the_queue(sandbox: Path) -> None:
+    seen, waited = scenario(sandbox, (3, "first try", "interrupt"), (4, "only this", "interrupt"))
+    assert seen == [["old"], ["only this"], ["only this"]] and waited >= 2
+    taken = [e for e in engine.Tail(sandbox / "harness.jsonl").read() if e["kind"] == "taken"]
+    assert taken[-1]["dropped"] == ["old", "first try"]
+    assert [o["id"] for o in control._new()] == [2]
+
+
+@pytest.mark.parametrize("mode", ["steer", "interrupt"])
+def test_steer_and_interrupt_cut_the_wait(sandbox: Path, mode: str) -> None:
+    async def pause() -> None: ...
+
+    put(sandbox, 0, False, (1, "now", mode))
+    t = time.monotonic()
+    asyncio.run(control.wait(20, pause))
+    assert time.monotonic() - t < 2
 
 
 def test_orders_expire() -> None:
@@ -104,7 +167,7 @@ def test_knowledge_and_prompt(sandbox: Path) -> None:
     assert knowledge.search("butcher table")[0].startswith("TableButcher ")
     prompts.write_goal("a wooden cabin")
     put(sandbox, 0, False, (1, "build 3 beds"))
-    control._take_orders()
+    control._take(control._new())
     prompts.receive("medical_officer", {"questions": ["hospital bed", 3, "", "x", "y"]})
     p = prompts.extend("medical_officer")
     assert "a wooden cabin" in p and "build 3 beds" in p and "Q: hospital bed" in p and "HospitalBed [Building]" in p
@@ -139,6 +202,8 @@ def test_app_queue_edit_push_and_run(sandbox: Path, monkeypatch: pytest.MonkeyPa
             await enter("plant corn")
             await enter("/remove 1")
             assert [o["text"] for o in app.queue] == ["plant corn"]
+            await enter("/steer too early")  # without a run there is nothing to steer
+            assert app.queue.pop()["mode"] == "queue"
             await enter("/goal survive")
             assert prompts.read_goal() == "survive"
 
@@ -157,6 +222,17 @@ def test_app_queue_edit_push_and_run(sandbox: Path, monkeypatch: pytest.MonkeyPa
                 f.write(json.dumps({"ts": 2, "kind": "thinking", "turn": 1, "active": []}) + "\n")
             app.poll()
             assert app.queue == [] and app.state.startswith("thinking")
+            modes = []
+            for _ in range(3):
+                await pilot.press("shift+tab")
+                modes.append(app.cfg["mode"])
+            assert modes == ["steer", "interrupt", "queue"] and app.focused is box
+            await enter("/mode steer")
+            assert engine.load_config()["mode"] == "steer" and "steer" in str(box.border_title)
+            await enter("by mode")
+            await enter("/interrupt one off")
+            c = json.loads((run.dir / "control.json").read_text(encoding="utf-8"))
+            assert [(o["text"], o["mode"]) for o in c["orders"]] == [("by mode", "steer"), ("one off", "interrupt")]
             await enter("/pause")
             assert json.loads((run.dir / "control.json").read_text(encoding="utf-8"))["paused"] is True
             await enter("/stop")

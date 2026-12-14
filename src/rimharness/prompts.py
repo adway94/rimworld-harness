@@ -50,7 +50,7 @@ def extend(role: str) -> str:
 
 def _extend(role: str) -> str:
     p: list[str] = []
-    goal, orders = read_goal(), control.orders()
+    goal, orders = read_goal(), control.orders(role)
     if goal:
         p.append(
             "PLAYER'S GOAL (set by the human player, may change between turns). It outranks the default "

@@ -1,7 +1,7 @@
 """RimWorld Harness: the terminal app.
 
-Type and Enter queues an order for the next turn. Ctrl+S pushes it now: whatever the AI is thinking is
-cancelled and thought again with your order.
+What Enter does with an order depends on the mode (Shift+Tab changes it): queue it for the next turn,
+steer the current one, or interrupt it and start over. Ctrl+S pushes the whole queue now.
 """
 
 from __future__ import annotations
@@ -45,6 +45,11 @@ ACTIONS = {
     "stockpile_zone": "stockpile", "designate_area": "designate", "research_target": "research",
     "time_assignment": "schedule", "bed_rest": "bed rest", "job_assign": "assign job",
 }
+MODES = {
+    "queue": ("waits for the next turn", PURPLE),
+    "steer": ("adds to what the AI is doing, without discarding it", "#6cc3d5"),
+    "interrupt": ("drops what the AI is doing and the previous orders, and does this now", "#ff8f5a"),
+}
 COMMANDS = {
     "/play": "start a run (/play 10 = only 10 turns)",
     "/stop": "stop the AI and leave the game paused",
@@ -53,6 +58,10 @@ COMMANDS = {
     "/model": "pick the model and server (or Ctrl+O)",
     "/goal": "show or set the standing goal (/goal text)",
     "/clear": "remove the goal",
+    "/mode": "what Enter does: queue, steer or interrupt (or Shift+Tab)",
+    "/queue": "queue one order, whatever the mode (/queue text)",
+    "/steer": "steer with one order, whatever the mode (/steer text)",
+    "/interrupt": "interrupt with one order, whatever the mode (/interrupt text)",
     "/push": "push the queue now (or Ctrl+S)",
     "/edit": "fix a queued order (/edit 2; Up arrow = the last one)",
     "/remove": "drop a queued order (/remove 2)",
@@ -97,7 +106,8 @@ class ModelPicker(ModalScreen[tuple[str, str] | None]):
 
 
 class Prompt(Input):
-    BINDINGS = [Binding("up", "app.recall", show=False), Binding("tab", "cursor_right", show=False)]
+    BINDINGS = [Binding("up", "app.recall", show=False), Binding("tab", "cursor_right", show=False),
+                Binding("shift+tab", "app.cycle_mode", "Mode")]
 
 
 class HarnessApp(App[None]):
@@ -108,7 +118,6 @@ class HarnessApp(App[None]):
     #log { width: 1fr; padding: 0 1; background: #14110f; scrollbar-size-vertical: 1; }
     #side { width: 38; height: 100%; padding: 0 1; background: #1d1916; border-left: solid #5a4632; overflow-y: auto; }
     #prompt { border: round #b5803f; background: #1d1916; }
-    #prompt:focus { border: round #e8b15c; }
     Footer { background: #1d1916; }
     ModelPicker { align: center middle; background: #14110f 60%; }
     #modal { width: 70; height: auto; max-height: 80%; padding: 1 2; border: round #e8b15c; background: #1d1916; }
@@ -127,6 +136,8 @@ class HarnessApp(App[None]):
     def __init__(self) -> None:
         super().__init__()
         self.cfg = engine.load_config()
+        if self.cfg["mode"] not in MODES:
+            self.cfg["mode"] = "queue"
         self.run_: engine.Run | None = None
         self.state = "no run"
         self.queue: list[dict[str, Any]] = []
@@ -146,7 +157,7 @@ class HarnessApp(App[None]):
         with Horizontal():
             yield RichLog(id="log", wrap=True, markup=False, highlight=False, max_lines=5000, min_width=20)
             yield Static(id="side")
-        yield Prompt(id="prompt", placeholder="Type an order and Enter queues it. ?question, /help",
+        yield Prompt(id="prompt", placeholder="Type an order. ?question, /help",
                      suggester=SuggestFromList(COMMANDS, case_sensitive=False))
         yield Footer()
 
@@ -154,7 +165,9 @@ class HarnessApp(App[None]):
         self.query_one("#log").can_focus = False
         self.say(Text(LOGO, style=GOLD, no_wrap=True))
         self.say("An AI runs your colony and you talk to it. Open RimWorld at the main menu, then type /play.")
-        self.say("What you type is queued for the next turn; Ctrl+S pushes it now. /help shows everything.\n", "grey62")
+        self.say("Shift+Tab changes what Enter does with an order: queue, steer or interrupt. /help shows "
+                 "everything.\n", "grey62")
+        self.show_mode()
         self.query_one("#prompt").focus()
         self.set_interval(0.25, self.poll)
         self.paint()
@@ -232,13 +245,18 @@ class HarnessApp(App[None]):
             for o in self.queue:
                 if o["id"] in e["ids"]:
                     self.say(f"→ The AI took your order: {o['text']}", f"bold {PURPLE}")
+            for text in e.get("dropped", []):
+                self.say(f"✂ Dropped: {text}", "grey62")
+            if e.get("late"):
+                self.say("  Some agents had already started: they get it next turn, right after this one.", "grey62")
+            self.active = e.get("active", self.active)
             self.queue = [o for o in self.queue if o["id"] not in e["ids"]]
             self.sync()
         elif kind == "thinking":
             self.state, self.active = "thinking (game paused)", e["active"]
             self.agents = dict.fromkeys(ROLES, "thinking")
         elif kind == "interrupted":
-            self.say("⚡ Turn interrupted: thinking again with your order.", "bold yellow")
+            self.say("⚡ Turn interrupted: thinking again.", "bold yellow")
         elif kind == "running":
             self.state = f"running {e['seconds']:.0f} s"
         elif kind == "paused":
@@ -305,19 +323,38 @@ class HarnessApp(App[None]):
             engine.write_json(self.run_.dir / "control.json", {
                 "paused": self.paused, "push": self.pushes, "orders": self.queue})
 
-    def enqueue(self, text: str) -> None:
-        self.queue.append({"id": self.next_id, "text": text})
+    def order(self, text: str, mode: str) -> None:
+        if not self.run_:
+            mode = "queue"  # nothing to steer or interrupt yet
+        self.queue.append({"id": self.next_id, "text": text, "mode": mode})
         self.next_id += 1
+        if mode == "interrupt":
+            self.paused = False
         self.sync()
-        self.say(f"+ Queued: {text}", PURPLE)
+        label = {"queue": "+ Queued", "steer": "↪ Steering", "interrupt": "⚡ Interrupting"}[mode]
+        self.say(f"{label}: {text}", MODES[mode][1])
         self.paint()
+
+    def show_mode(self) -> None:
+        box, mode = self.query_one("#prompt", Input), self.cfg["mode"]
+        box.styles.border = ("round", MODES[mode][1])
+        box.border_title = f"{mode}: {MODES[mode][0]}"
+
+    def set_mode(self, mode: str) -> None:
+        self.cfg["mode"] = mode
+        engine.write_json(engine.CONFIG, self.cfg)
+        self.show_mode()
+
+    def action_cycle_mode(self) -> None:
+        names = list(MODES)
+        self.set_mode(names[(names.index(self.cfg["mode"]) + 1) % len(names)])
 
     def action_push(self) -> None:
         box = self.query_one("#prompt", Input)
         s = box.value.strip()
         if s and not s.startswith(("/", "?")):
             box.value = ""
-            self.enqueue(s)
+            self.order(s, "queue")
         if not self.run_:
             self.say("No active run: the queue waits until you type /play.", "yellow")
         elif not self.queue:
@@ -466,7 +503,7 @@ class HarnessApp(App[None]):
             if cmd.lower() != "/quit":
                 self.paint()
         elif s:
-            self.enqueue(s)
+            self.order(s, self.cfg["mode"])
 
     def command(self, cmd: str, arg: str) -> None:
         num = int(arg) if arg.isdigit() else 0
@@ -492,8 +529,19 @@ class HarnessApp(App[None]):
             self.say("◎ No goal: back to the default strategy.", PURPLE)
         elif cmd == "/push":
             if arg:
-                self.enqueue(arg)
+                self.order(arg, "queue")
             self.action_push()
+        elif cmd == "/mode":
+            if arg.lower() in MODES:
+                self.set_mode(arg.lower())
+            for name, (what, color) in MODES.items():
+                mark = "●" if name == self.cfg["mode"] else " "
+                self.say(Text.assemble((f"  {mark} {name:<10}", color), what))
+        elif cmd[1:] in MODES:
+            if arg:
+                self.order(arg, cmd[1:])
+            else:
+                self.say(f"{cmd} needs the order: {cmd} build a wall", "yellow")
         elif cmd == "/edit":
             self.edit(num or len(self.queue))
         elif cmd == "/remove":

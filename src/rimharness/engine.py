@@ -37,6 +37,7 @@ DEFAULTS: dict[str, Any] = {
     "parallel": 0,  # agents thinking at once; 0 = as many as the server has free
     "agent_timeout": 300,
     "max_tokens": 10000,  # per answer, thinking included; must fit the model's context
+    "mode": "queue",  # what Enter does with an order: queue, steer or interrupt
     "language": "English",  # what the agents write their reasons in
 }
 
