@@ -340,7 +340,12 @@ class HarnessApp(App[None]):
             names = {str(c["id"]): str(c["name"]) for c in engine.game("GET", "/api/v1/colonists")}
         except (httpx.HTTPError, ValueError, KeyError, TypeError):
             return
-        self.call_from_thread(self.names.update, names)
+        self.call_from_thread(self.set_names, names)
+
+    def set_names(self, names: dict[str, str]) -> None:
+        # a plain method, not dict.update: Textual counts the callback parameters with
+        # inspect.signature, which refuses built-in methods
+        self.names.update(names)
 
     # ------------------------------------------------------------ queue
 

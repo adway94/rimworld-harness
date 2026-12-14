@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import ast
 import asyncio
+import inspect
 import json
 import subprocess
 import sys
@@ -305,3 +307,36 @@ def test_games_never_write_over_yours_and_explain_errors(sandbox: Path, monkeypa
     monkeypatch.setattr(games, "running", lambda: False)
     with pytest.raises(engine.Problem, match="not open"):
         games.ensure_ready()
+
+
+def test_every_call_from_thread_callback_is_a_plain_method() -> None:
+    """Textual wraps the callback in a partial and counts its parameters with inspect.signature,
+    which refuses built-in methods: a self.names.update crashed the app on the first turn."""
+    cls = ast.parse(inspect.getsource(HarnessApp)).body[0]
+    methods = {n.name for n in cls.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)}
+    bad = []
+    for node in ast.walk(cls):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "call_from_thread" and node.args):
+            cb = node.args[0]
+            if not (isinstance(cb, ast.Attribute) and isinstance(cb.value, ast.Name) and cb.value.id == "self"
+                    and cb.attr in methods):
+                bad.append(ast.unparse(cb))
+    assert not bad, f"call_from_thread only takes methods of the app, Textual cannot inspect others: {bad}"
+
+
+def test_names_reach_the_screen_through_textual(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(engine, "game",
+                        lambda *a, **k: [{"id": 1, "name": "Ruta"}, {"id": 2, "name": "Yuki"}])
+
+    async def go() -> None:
+        app = HarnessApp()
+        async with app.run_test() as pilot:
+            app.load_names()
+            for _ in range(100):
+                await pilot.pause(0.02)
+                if app.names:
+                    break
+            assert app.names == {"1": "Ruta", "2": "Yuki"}
+
+    asyncio.run(go())
