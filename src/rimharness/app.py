@@ -272,7 +272,8 @@ class HarnessApp(App[None]):
         before = self.plan if self.plan.get("goal") == e["goal"] else {"steps": [], "status": ""}
         self.plan = e
         if e["status"] == "done":
-            self.say(f"★ GOAL MET: {e['goal']}", "bold green")
+            self.say(f"★ GOAL MET and consumed: {e['goal']}. The colony keeps living on its own."
+                     if e.get("consumed") else f"★ GOAL MET: {e['goal']}", "bold green")
         elif [s["text"] for s in e["steps"]] != [s["text"] for s in before["steps"]]:
             self.say("◎ Plan for the goal", f"bold {PURPLE}")
             self.show_plan()

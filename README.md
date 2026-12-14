@@ -23,7 +23,9 @@ while until the next turn.
   `/queue`, `/steer` and `/interrupt` do the same for a single order.
 - **Fix and push the queue.** Up arrow brings the last queued order back to edit it. Ctrl+S sends the whole
   queue now: the turn starts over, keeping the orders already in force.
-- **Standing goal.** `/goal` sets what the agents should pursue across turns.
+- **Goal.** `/goal` sets what the agents should pursue across turns. A met goal is consumed, and with no
+  goal the colony simply lives on its own playbook: surviving, building and researching while you listen
+  to what the agents say.
 - **Game knowledge.** A local search index is built from your own copy of the game, DLC included. Agents get
   the facts that matter for the goal and can ask questions that are answered on their next turn.
 - **Nothing runs behind your back.** Closing the window kills the AI and pauses the game.

@@ -348,6 +348,12 @@ def test_the_side_panel_scrolls() -> None:
     asyncio.run(go())
 
 
+def test_a_met_goal_is_consumed() -> None:
+    goals.write_goal("a wooden cabin")
+    assert goals.seal() and goals.read_goal() == ""
+    assert not goals.seal()  # nothing to consume twice
+
+
 def test_failed_orders_come_back_to_every_agent() -> None:
     step = SimpleNamespace(proposals=[SimpleNamespace(role="resource_manager", summary="cut wood")])
     refused = SimpleNamespace(action_type="work_priority", parameters={"type": "Hauling"}, success=False,
