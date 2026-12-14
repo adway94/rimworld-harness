@@ -25,7 +25,7 @@ from textual.widgets import Footer, Input, RichLog, Static
 
 from rimharness import agents, engine, games, history, knowledge, models
 from rimharness.goals import read_goal, write_goal
-from rimharness.screens import Editor, NewGame, Picker, Team, game_rows, model_rows
+from rimharness.screens import Editor, NewGame, Picker, Team, TurnView, game_rows, model_rows, run_rows, turn_rows
 
 GOLD = "#e8b15c"
 PURPLE = "#b48eff"
@@ -57,6 +57,7 @@ COMMANDS = {
     "/config": "edit the model servers and the settings of each model",
     "/goal": "show the goal and its plan, or set it (/goal text)",
     "/clear": "remove the goal",
+    "/turns": "review turn by turn what was asked, done and spent, in this run or an older one",
     "/base": "draw the base as the AI sees it, and what it lacks",
     "/agents": "turn agents on or off, edit them, add your own",
     "/agent": "have the AI write a new agent (/agent keeps the animals fed)",
@@ -656,6 +657,30 @@ class HarnessApp(App[None]):
             self.say(f"Game: {name or games.TEST_TITLE}.{later}", "cyan")
         self.paint()
 
+    def pick_run(self) -> None:
+        runs = history.runs()
+        if not runs:
+            self.say("No turn has been played yet: /play first.", "yellow")
+            return
+        self.push_screen(Picker("Runs. Enter shows its turns, Esc closes", run_rows(runs), wide=True),
+                         lambda i: None if i is None else self.show_turns(runs[i][1]))
+
+    def show_turns(self, h: history.History, at: int | None = None) -> None:
+        def chosen(n: int | None) -> None:
+            if n == 0:
+                self.pick_run()
+            elif n:
+                self.push_screen(TurnView(h, n, self.roster, games.names()), left)
+
+        def left(result: tuple[str, int] | None) -> None:
+            what, n = result or ("", at or 0)
+            if what == "go":
+                self.choose_game(games.turn_save(h.about["save"], n))
+            else:
+                self.show_turns(h, n)
+
+        self.push_screen(Picker("Turns. Enter opens one, Esc closes", turn_rows(h), at or h.turns[-1].number, wide=True), chosen)
+
     def new_game(self, choice: tuple[str, str, str, str] | None) -> None:
         if choice:
             self.busy = "Creating a game"
@@ -846,6 +871,8 @@ class HarnessApp(App[None]):
         elif cmd == "/open":
             self.say("Opening RimWorld through Steam...", "cyan")
             games.open_game()
+        elif cmd == "/turns":
+            self.show_turns(self.history) if self.history.turns else self.pick_run()
         elif cmd == "/base":
             if not self.base.get("drawing"):
                 self.say("The AI looks at the base when a turn starts: /play first.", "yellow")

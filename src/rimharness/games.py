@@ -353,10 +353,19 @@ def save(name: str, wait: bool = True) -> None:
 # ---------------------------------------------------------------- turn snapshots
 
 
+def names() -> set[str]:
+    return {p.stem for p in SAVES.glob("*.rws")}
+
+
+def turn_save(base: str, turn: int) -> str:
+    """The name of the copy of one game taken at one of its turns."""
+    return f"{base} t{turn}"
+
+
 def snapshot(base: str, turn: int, keep: int) -> None:
     """Keep the save of one game, just written, also under its turn."""
     if keep:
-        name = f"{base} t{turn}"
+        name = turn_save(base, turn)
         shutil.copy2(_file(base), _file(name))
         i = _index()
         if name not in i["ours"]:

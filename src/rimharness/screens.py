@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from pathlib import Path
 from typing import Any
 
 from rich.text import Text
 from textual.app import ComposeResult
 from textual.binding import Binding
-from textual.containers import Horizontal, Vertical
+from textual.containers import Horizontal, Vertical, VerticalScroll
 from textual.screen import ModalScreen
 from textual.widgets import Button, Footer, Input, Label, OptionList, Select, Static, TextArea
 from textual.widgets.option_list import Option
 
-from rimharness import agents, games
+from rimharness import agents, games, history
+from rimharness.history import amount, clock
 
 Row = tuple[Text, Any]  # what it shows, what it returns; None can't be chosen
 
@@ -23,14 +25,14 @@ class Picker(ModalScreen[Any]):
 
     BINDINGS = [Binding("escape", "dismiss(None)", "Cancel")]
 
-    def __init__(self, title: str, rows: list[Row], current: Any = None) -> None:
+    def __init__(self, title: str, rows: list[Row], current: Any = None, wide: bool = False) -> None:
         super().__init__()
-        self.title_, self.rows = title, rows
+        self.title_, self.rows, self.wide = title, rows, wide
         usable = [i for i, (_, v) in enumerate(rows) if v is not None]
         self.start = next((i for i in usable if rows[i][1] == current), usable[0] if usable else None)
 
     def compose(self) -> ComposeResult:
-        with Vertical(classes="modal"):
+        with Vertical(classes="modal wide" if self.wide else "modal"):
             yield Label(self.title_)
             yield OptionList(*(Option(t, disabled=v is None) for t, v in self.rows))
 
@@ -71,6 +73,126 @@ def game_rows(saves: list[games.Save], version: str) -> list[Row]:
     add("Played by the AI", [s for s in saves if s.ours])
     add("Yours (the AI continues on a copy)", [s for s in saves if not s.ours])
     return rows
+
+
+def run_rows(runs: list[tuple[Path, history.History]]) -> list[Row]:
+    rows: list[Row] = []
+    for i, (p, h) in enumerate(runs):
+        d, n = p.name, len(h.turns)
+        when = f"{d[:4]}-{d[4:6]}-{d[6:8]} {d[9:11]}:{d[11:13]}"
+        rows.append((Text.assemble(f"{when}  {n:>3} turn{'s' if n != 1 else ' '}  ", (h.about.get("game") or "", "bold"), (
+            f"  {h.about.get('model') or ''}  read {amount(sum(t.read for t in h.turns))}, "
+            f"wrote {amount(sum(t.wrote for t in h.turns))}", "grey62")), i))
+    return rows
+
+
+def turn_rows(h: history.History) -> list[Row]:
+    """One line per turn, the newest last; 0 is the way to the other runs."""
+    rows: list[Row] = [(Text("Other runs...", style="cyan"), 0),
+                       (Text("turn  thought  ran     read   wrote  orders  score", style="bold cyan"), None)]
+    for t in h.turns:
+        refused = len(t.orders) - t.accepted
+        rows.append((Text.assemble(
+            f"{t.number:>4} {clock(t.thought):>8} {clock(t.ran) if t.ran else "-":>5} {amount(t.read):>8} {amount(t.wrote):>7}  ",
+            (f"✔{t.accepted:<3}", "green"), (f"✖{refused:<3}" if refused else "    ", "red"), f"{t.score:>5.2f}  " if t.score else "       ",
+            ((t.priorities or t.trouble or [""])[0][:44], "grey62")), t.number))
+    return rows
+
+
+class TurnView(ModalScreen[tuple[str, int] | None]):
+    """Everything about one turn. Returns ("back", turn) or ("go", turn) to play on from its save."""
+
+    BINDINGS = [Binding("escape", "leave('back')", "Back"), Binding("left", "step(-1)", "Previous", priority=True),
+                Binding("right", "step(1)", "Next", priority=True), Binding("g", "leave('go')", "Play on from this turn")]
+
+    def __init__(self, h: history.History, number: int, roster: dict[str, tuple[str, str]], saves: set[str]) -> None:
+        super().__init__()
+        self.h, self.number, self.roster, self.saves = h, number, roster, saves
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="modal wide"), VerticalScroll(id="turn"):
+            yield Static(id="turn_text")
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.show()
+        self.query_one("#turn").focus()
+
+    def show(self) -> None:
+        self.query_one("#turn_text", Static).update(turn_page(self.h, self.number, self.roster, self.can_go()))
+        self.query_one("#turn").scroll_home(animate=False)
+
+    def can_go(self) -> bool:
+        save = self.h.about.get("save")
+        return bool(save) and games.turn_save(save, self.number) in self.saves
+
+    def action_step(self, by: int) -> None:
+        if self.h.turn(self.number + by):
+            self.number += by
+            self.show()
+
+    def action_leave(self, what: str) -> None:
+        if what == "go" and not self.can_go():
+            self.notify("The save of this turn is not there any more. Only the last ones are kept.", severity="warning")
+            return
+        self.dismiss((what, self.number))
+
+
+def turn_page(h: history.History, number: int, roster: dict[str, tuple[str, str]], can_go: bool) -> Text:
+    t, page = h.turn(number), Text()
+    assert t is not None
+    people = t.colony.get("people") or {}
+
+    def title(s: str, more: str = "") -> None:
+        page.append(f"\n{s}", "bold #e8b15c")
+        page.append(f"  {more}\n" if more else "\n", "grey62")
+
+    page.append(f"Turn {number} of {h.turns[-1].number}", "bold")
+    page.append("".join(f"  {x}" for x in (h.about.get("game"), t.colony.get("date")) if x) + "\n", "grey62")
+    hours = h.hours(number)
+    page.append(f"Thought {clock(t.thought)}" + (f", started over {t.interrupted}x" if t.interrupted else "")
+                + (f". The game ran {clock(t.ran)}" if t.ran else "") + (f", {hours:.1f} hours in the colony" if hours else "") + ".\n")
+    page.append(f"Tokens: read {amount(t.read)}, wrote {amount(t.wrote)}." + (f" Score {t.score:.2f}." if t.score else "") + "\n")
+    if t.colony:
+        after = (h.turn(number + 1) or t).colony
+        page.append("Colony: " + f"{len(people)} colonists, " + ", ".join(
+            f"{k} {t.colony.get(k, 0):.0f}" + (f" → {after[k]:.0f}" if after is not t.colony and k in after else "")
+            for k in ("food", "wood")) + ".\n")
+    for x in t.trouble:
+        page.append(f"✖ {x}\n", "red")
+    page.append("G plays on from this turn, on a copy.\n" if can_go else "", "cyan")
+    if t.player:
+        title("YOUR ORDERS")
+        page.append("".join(f"- {x}\n" for x in t.player))
+    if t.priorities:
+        title("WHAT MATTERED")
+        page.append("".join(f"{i}. {x}\n" for i, x in enumerate(t.priorities, 1)))
+    if t.note:
+        page.append(f"{t.note}\n", "grey62")
+    if t.work:
+        title("WHO CHANGED WORK")
+        page.append("".join(f"{who}: {', '.join(f'{w} {n}' for w, n in types.items())}\n" for who, types in t.work.items()))
+    title("ORDERS", f"{t.accepted} accepted, {len(t.orders) - t.accepted} refused")
+    for o in t.orders:
+        who = str(o.get("target") or "")
+        what = history.describe(o["action_type"], o.get("parameters") or {}, people.get(who, who and f"colonist {who}"))
+        page.append(f"✔ {what}\n" if o["success"] else f"✖ {what}: {o.get('error')}\n", "green" if o["success"] else "red")
+    title("AGENTS", "time, tokens read and written")
+    for name, a in sorted(t.agents.items(), key=lambda x: x[0] != history.CHIEF):
+        shown, color = roster.get(name, (name, ""))
+        page.append(f"{shown:<15}", f"bold {color}".replace("bold bold", "bold"))
+        page.append(f"{clock(a.seconds):>6} {amount(a.read):>8} {amount(a.wrote):>8}\n", "grey62")
+        if a.failed:
+            page.append(f"  ✖ {a.failed}\n", "red")
+        if task := t.tasks.get(name):
+            page.append(f"  → {task}\n", "cyan")
+        if a.summary:
+            page.append(f"  {a.summary}\n")
+        for x in a.asked():
+            params = x["parameters"] if isinstance(x.get("parameters"), dict) else {}
+            who = str(x.get("target_colonist_id") or "")
+            page.append(f"  ⎿ {history.describe(str(x['action_type']), params, people.get(who, who))}: {x.get('reason') or ''}\n", "grey62")
+    return page
 
 
 class NewGame(ModalScreen[tuple[str, str, str, str] | None]):

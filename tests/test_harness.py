@@ -18,7 +18,7 @@ import pytest
 from rich.text import Text
 from textual.widgets import Static
 
-from rimharness import agents, chief, control, engine, games, goals, knowledge, layout, models, prompts, quests
+from rimharness import agents, chief, control, engine, games, goals, history, knowledge, layout, models, prompts, quests, screens
 from rimharness.app import HarnessApp, Picker, model_rows
 
 
@@ -990,3 +990,64 @@ def test_ending_a_rest_gets_them_up(job: str, params: dict, sent: list) -> None:
     executor._tick_state = SimpleNamespace(colonists=[SimpleNamespace(colonist_id="7", current_job=job, is_drafted=False)])
     asyncio.run(executor._h_bed_rest("7", params))
     assert said == sent
+
+
+def a_run(folder: Path) -> None:
+    """Two turns: the first was started over once and one of its orders was refused."""
+    folder.mkdir(parents=True)
+    engine.write_json(folder / "run.json", {"game": "Mine", "save": "Mine (AI)", "model": "m:1"})
+    answer = json.dumps({"actions": [{"action_type": "blueprint", "parameters": {"def_name": "Bed"}, "reason": "sleep"}]})
+    used = {"prompt_tokens": 1000, "completion_tokens": 200}
+    reports = [
+        {"ts": 100, "kind": "thinking", "turn": 1, "active": [{"text": "hide", "left": 3}]},
+        {"ts": 101, "kind": "colony", "tick": 5000, "date": "1st, 8h", "people": {"7": "Bob"}, "food": 4, "wood": 10},
+        {"ts": 110, "kind": "interrupted", "turn": 1}, {"ts": 111, "kind": "thinking", "turn": 1, "active": []},
+        {"ts": 131, "kind": "chief", "priorities": ["wood"], "tasks": {"construction_planner": "a bed"}, "work": {}, "usage": used},
+        {"ts": 161, "kind": "running", "seconds": 30}, {"ts": 191, "kind": "thinking", "turn": 2, "active": []},
+        {"ts": 192, "kind": "colony", "tick": 10000, "people": {"7": "Bob"}, "food": 3, "wood": 60}]
+    events = [(150, "deliberation", {"latency_ms": 9000, "summary": "building"}), (150.1, "provider_call", {**used, "raw_output": answer}),
+              (160, "action_exec", {"action_type": "blueprint", "parameters": {"def_name": "Bed"}, "target": "7", "success": True}),
+              (160, "action_exec", {"action_type": "draft", "parameters": {}, "target": None, "success": False, "error": "no"}),
+              (160.5, "score", {"composite": 0.5})]
+    (folder / "harness.jsonl").write_text("\n".join(map(json.dumps, reports)) + "\n", encoding="utf-8")
+    (folder / "events.jsonl").write_text("\n".join(json.dumps(
+        {"timestamp": ts, "tick": 0, "event_type": kind, "agent": "construction_planner", "data": d}) for ts, kind, d in events) + "\n",
+        encoding="utf-8")
+
+
+def test_a_run_is_read_back_turn_by_turn(sandbox: Path) -> None:
+    a_run(engine.RUNS / "20260101-100000")
+    (engine.RUNS / "20260101-110000").mkdir()  # nothing was played
+    (_, h), = history.runs()
+    t = h.turns[0]
+    assert (t.thought, t.ran, t.interrupted, h.hours(1), t.read, t.wrote, t.accepted) == (60.5, 30, 1, 2, 2000, 400, 1)
+    assert t.agents["colony_chief"].seconds == 20 and t.slowest() == "colony_chief"
+    page = screens.turn_page(h, 1, agents.look(agents.load()), True).plain
+    for x in ("Thought 1:00, started over 1x", "2.0 hours in the colony", "read 2.0K, wrote 400", "wood 10 → 60", "✔ build Bed → Bob",
+              "✖ draft: no", "→ a bed", "⎿ build Bed: sleep", "G plays on"):
+        assert x in page, x
+    assert (history.clock(59.6), history.clock(3661), history.amount(999), history.amount(1_250_000)) == ("1:00", "1:01:01", "999", "1.25M")
+
+
+def test_turns_opens_an_old_run_and_plays_on_from_a_turn(sandbox: Path) -> None:
+    a_run(engine.RUNS / "20260101-100000")
+    games.SAVES.mkdir()
+    (games.SAVES / "Mine (AI) t1.rws").write_text("x", encoding="utf-8")
+
+    async def go() -> str:
+        app = HarnessApp()
+        async with app.run_test(size=(140, 50)) as pilot:
+            app.command("/turns", "")
+            for key in ("enter", "enter"):  # the run, then its last turn
+                await pilot.pause()
+                await pilot.press(key)
+            await pilot.pause()
+            assert isinstance(app.screen, screens.TurnView) and app.screen.number == 2
+            await pilot.press("g")  # this turn has no save
+            assert isinstance(app.screen, screens.TurnView)
+            await pilot.press("left", "g")
+            await pilot.pause()
+            assert len(app.screen_stack) == 1
+            return app.cfg["game"]
+
+    assert asyncio.run(go()) == "Mine (AI) t1"

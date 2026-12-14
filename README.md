@@ -33,7 +33,9 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   of each room: what it lacks, whether it can go and who is shut in, with the way out. It can take rooms down without
   opening their neighbors, and lay floors. `/base` shows you the same drawing.
 - **What each turn took.** A clock shows how long the AI has been thinking or how long until the next turn, and every
-  agent shows its time and the tokens it wrote.
+  agent shows its time and the tokens it wrote. `/turns` lists the turns of this run or an older one, with times, tokens
+  read and written, orders and score. Open one to see what mattered, what each agent asked and why the game refused an
+  order, and press G to play on from it.
 - **Crafting and reserves.** Agents order workbenches to make things, meals included: a fixed amount, or "keep 10 in
   stock". They see what the colony really has near the base and a suggested reserve, to know when to use it, when to
   make more and when an emergency justifies spending it.
