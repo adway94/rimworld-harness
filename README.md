@@ -28,6 +28,9 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   charge. Every turn the harness measures the steps on the real game (beds built, rooms closed, food stored),
   and that measure overrules whatever the AI claims. A met goal is consumed, and with no goal the colony simply lives on its own playbook: surviving, building and researching while you listen
   to what the agents say.
+- **A base that makes sense.** Every turn the AI gets a drawing of the base, ready-made lots along a hall, and a review
+  of each room: what it lacks, whether it can go and who is shut in, with the way out. It can take rooms down without
+  opening their neighbors, and lay floors. `/base` shows you the same drawing.
 - **Crafting and reserves.** Agents order workbenches to make things, meals included: a fixed amount, or "keep 10 in
   stock". They see what the colony really has near the base and a suggested reserve, to know when to use it, when to
   make more and when an emergency justifies spending it.

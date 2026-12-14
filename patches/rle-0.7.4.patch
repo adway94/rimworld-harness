@@ -24,7 +24,7 @@ index 95ecc80..457eb72 100644
              f"\nReconciling billed cost for {len(generation_ids)} generations "
              "against OpenRouter...",
 diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
-index eea9783..4a9593e 100644
+index eea9783..482a861 100644
 --- a/src/rle/harness/felix/agents/base_role.py
 +++ b/src/rle/harness/felix/agents/base_role.py
 @@ -5,6 +5,8 @@ from __future__ import annotations
@@ -36,13 +36,18 @@ index eea9783..4a9593e 100644
  import time
  from abc import abstractmethod
  from typing import Any, ClassVar, Tuple
-@@ -55,13 +57,22 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -55,13 +57,27 @@ _SHARED_SYSTEM_PREFIX = (
      "Hauling, Cleaning, Research. Use EXACTLY these names.\n"
      "- blueprint: Place a building. params: {\"def_name\": \"Wall\", \"x\": int, "
      "\"z\": int, \"stuff_def\": \"WoodLog\", \"rotation\": 0}.\n"
-+    "- room: Build a whole closed room (walls + one door) at once. params: {\"x1\": int, "
++    "- room: Build a whole closed room (walls + one door) at once. params: {\"lot\": \"A1\", "
++    "\"stuff_def\": \"WoodLog\"} for a free lot of the BASE PLAN, or outer corners of your own: {\"x1\": int, "
 +    "\"z1\": int, \"x2\": int, \"z2\": int, \"stuff_def\": \"WoodLog\", \"door_x\": int, "
-+    "\"door_z\": int}. Outer corners; the door goes on an edge, not a corner.\n"
++    "\"door_z\": int}, with the door on an edge, not a corner.\n"
++    "- demolish: Take a room away, keeping the walls its neighbors share and its furniture. params: {\"room\": \"A1\"}, "
++    "a name from ROOMS in the BASE PLAN. It also cancels a room that was only ordered.\n"
++    "- floor: Lay a floor in a whole room. params: {\"room\": \"A1\", \"def_name\": \"WoodPlankFloor\"} "
++    "(3 WoodLog per cell) or Concrete (1 Steel per cell).\n"
 +    "- give: Hand items to the pawn a quest names, colonist, visitor or animal. params: "
 +    "{\"target\": \"pawn name as the quest writes it\", \"def_name\": \"MedicineIndustrial\", \"count\": 2}.\n"
 +    "- craft: Order a workbench to make something, meals included. params: {\"item\": \"MealSimple\", "
@@ -62,7 +67,7 @@ index eea9783..4a9593e 100644
      "- draft: Draft/undraft colonist. params: {\"is_drafted\": true/false}. "
      "target_colonist_id required.\n"
      "- move: Move colonist. params: {\"x\": int, \"z\": int}. "
-@@ -81,11 +92,9 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -81,11 +97,9 @@ _SHARED_SYSTEM_PREFIX = (
      "- no_action: Do nothing (use when colonists are already productive).\n\n"
      "RULES:\n"
      "- MAP SUMMARY: The game state includes MAP_SUMMARY with verified terrain "
@@ -77,7 +82,7 @@ index eea9783..4a9593e 100644
      "- target_colonist_id MUST be a valid colonist_id from the state.\n"
      "- CRITICAL: Propose work_priority actions for EVERY colonist, not just one. "
      "Each colonist needs their own work_priority action with their colonist_id. "
-@@ -112,34 +121,46 @@ _RESPONSE_FORMAT_REMINDER = (
+@@ -112,34 +126,46 @@ _RESPONSE_FORMAT_REMINDER = (
  # Tick-specific bootstrap playbook injected when day < 3.
  # Uses MAP_SUMMARY coordinates — agents must copy them exactly.
  _BOOTSTRAP_PLAYBOOK = (
@@ -96,7 +101,7 @@ index eea9783..4a9593e 100644
 -    "- blueprint Wall: place 5x5 rectangle using SHELTER SITE from MAP_SUMMARY. "
 -    "Use stuff_def=WoodLog. Leave one gap for a Door.\n"
 -    "- blueprint Door: in the gap of the wall rectangle\n"
-+    "- room: one closed room using the SHELTER SITE corners from MAP_SUMMARY, stuff_def=WoodLog\n"
++    "- room: one closed room on a free lot, {\"lot\": \"A1\", \"stuff_def\": \"WoodLog\"}\n"
      "- blueprint Bed: inside the shelter for EACH colonist (3 beds)\n\n"
      "TICK 3 (COOKING + RESEARCH):\n"
 -    "- blueprint Campfire or FueledStove: inside shelter for cooking\n"
@@ -132,7 +137,7 @@ index eea9783..4a9593e 100644
  class RimWorldRoleAgent(LLMAgent):
      """Base class for RLE role agents.
  
-@@ -173,7 +194,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -173,7 +199,8 @@ class RimWorldRoleAgent(LLMAgent):
              velocity=velocity,
              agent_type=self.ROLE_NAME,
              temperature_range=temperature_range or self.TEMPERATURE_RANGE,
@@ -142,7 +147,7 @@ index eea9783..4a9593e 100644
              token_budget=token_budget,
          )
          self._last_action_plan: ActionPlan | None = None
-@@ -412,7 +434,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -412,7 +439,8 @@ class RimWorldRoleAgent(LLMAgent):
      @staticmethod
      def _build_map_summary(state: GameState) -> str | None:
          """Compact map summary shared by every agent (core builder, see rle.harness.brief)."""
@@ -152,7 +157,7 @@ index eea9783..4a9593e 100644
  
      def build_task(
          self,
-@@ -510,6 +533,7 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -510,6 +538,7 @@ class RimWorldRoleAgent(LLMAgent):
          allowed = ", ".join(sorted(self.ALLOWED_ACTIONS))
          user_prompt = (
              "\n".join(parts)
@@ -160,7 +165,7 @@ index eea9783..4a9593e 100644
              + _RESPONSE_FORMAT_REMINDER
              + f" Valid action_type values for this role: {allowed}."
          )
-@@ -550,6 +574,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -550,6 +579,9 @@ class RimWorldRoleAgent(LLMAgent):
                  f'"actions" must be a list, got {type(data["actions"]).__name__}',
              )
  
@@ -171,7 +176,7 @@ index eea9783..4a9593e 100644
          for raw_action in data["actions"]:
              action_type = raw_action.get("action_type", "")
 diff --git a/src/rle/harness/felix/agents/construction_planner.py b/src/rle/harness/felix/agents/construction_planner.py
-index cba891b..9cb094c 100644
+index cba891b..228cf10 100644
 --- a/src/rle/harness/felix/agents/construction_planner.py
 +++ b/src/rle/harness/felix/agents/construction_planner.py
 @@ -14,6 +14,7 @@ class ConstructionPlanner(RimWorldRoleAgent):
@@ -182,21 +187,23 @@ index cba891b..9cb094c 100644
          "designate_area",
          "work_priority",
          "no_action",
-@@ -74,13 +75,16 @@ class ConstructionPlanner(RimWorldRoleAgent):
+@@ -74,13 +75,18 @@ class ConstructionPlanner(RimWorldRoleAgent):
  
      def _get_role_description(self) -> str:
          return (
 -            "You manage colony infrastructure. Use blueprint to place buildings: "
 +            "You manage colony infrastructure. To build a shelter or any closed room use ONE room action "
 +            "(walls + door), never wall by wall, and put furniture strictly INSIDE its outline with "
-+            "blueprint. Do not queue a room again if its walls already exist. "
++            "blueprint. BASE PLAN shows the whole base: solve its problems first, then finish the rooms "
++            "already started, and only then start another one, on a free lot. Use demolish on rooms that "
++            "are no use any more, after checking what they hold. "
 +            "Use blueprint to place single buildings: "
              "Wall, Door, Bed, StandingLamp, Campfire, FueledStove, "
 -            "Butcher, ResearchBench, SolarGenerator, Battery. "
 +            "TableButcher, SimpleResearchBench, SolarGenerator, Battery. "
              "Use designate_area with type=Deconstruct to remove obstacles. "
 -            "Early game priority: 1) Walls+Door for shelter (5x5 minimum), "
-+            "Early game priority: 1) room for shelter (outer size 7x7 is good), "
++            "Early game priority: 1) room for shelter (one lot), "
              "2) Beds inside shelter, 3) Campfire or FueledStove for cooking, "
 -            "4) ResearchBench. Materials: WoodLog (early), BlocksGranite (late). "
 +            "4) SimpleResearchBench. Materials: WoodLog (early), BlocksGranite (late). "
@@ -352,7 +359,7 @@ index ff51497..4fbf648 100644
          kwargs["base_url"] = base_url
      return cls(**kwargs)  # type: ignore[arg-type]  # subclasses accept kwargs
 diff --git a/src/rle/orchestration/action_executor.py b/src/rle/orchestration/action_executor.py
-index 2649a3f..f6267cf 100644
+index 2649a3f..ee554e9 100644
 --- a/src/rle/orchestration/action_executor.py
 +++ b/src/rle/orchestration/action_executor.py
 @@ -2,6 +2,7 @@
@@ -377,7 +384,17 @@ index 2649a3f..f6267cf 100644
  class ActionExecutor:
      """Dispatches agent actions to RIMAPI write endpoints.
  
-@@ -196,9 +204,17 @@ class ActionExecutor:
+@@ -102,7 +110,8 @@ class ActionExecutor:
+         failed = 0
+         no_action_count = 0
+         outcomes: list[ActionOutcome] = []
+-        for action in plan.actions:
++        # local change: rooms first, so the furniture of the same turn finds their walls
++        for action in sorted(plan.actions, key=lambda a: a.action_type != "room"):
+             endpoint = resolve_endpoint(action.action_type)
+             if endpoint == "no_action":
+                 no_action_count += 1
+@@ -196,9 +205,17 @@ class ActionExecutor:
          return self._work_types
  
      async def _h_work_priority(self, cid: str, params: dict[str, Any]) -> None:
@@ -398,48 +415,24 @@ index 2649a3f..f6267cf 100644
  
      async def _h_draft(self, cid: str, params: dict[str, Any]) -> None:
          is_drafted = params.get("is_drafted", True)
-@@ -250,34 +266,56 @@ class ActionExecutor:
+@@ -241,6 +258,8 @@ class ActionExecutor:
+         if "x" not in params or "z" not in params:
+             logger.info("Skipping blueprint: no x, z coordinates")
+             return
++        if own := _own():  # local change: the mod places plans without checking that they fit
++            await asyncio.to_thread(own.building, params)
+         await self._client.place_building(
+             def_name=params.get("def_name", "Wall"),
+             x=int(params["x"]),
+@@ -250,34 +269,23 @@ class ActionExecutor:
              map_id=int(params.get("map_id", 0)),
          )
  
 +    async def _h_room(self, cid: str, params: dict[str, Any]) -> None:
 +        """Local change: closed rectangular room (walls + one door) as one blueprint."""
-+        try:
-+            xs = sorted((int(params["x1"]), int(params["x2"])))
-+            zs = sorted((int(params["z1"]), int(params["z2"])))
-+        except (KeyError, TypeError, ValueError) as exc:
-+            raise ValueError("room requires integer x1, z1, x2, z2 (outer corners)") from exc
-+        w, h = xs[1] - xs[0] + 1, zs[1] - zs[0] + 1
-+        if not (3 <= w <= 60 and 3 <= h <= 60):
-+            raise ValueError(f"a room needs 3 to 60 cells per side to have an inside, got {w}x{h}")
-+        border = [(i, j) for i in range(w) for j in range(h) if i in (0, w - 1) or j in (0, h - 1)]
-+        corners = {(0, 0), (0, h - 1), (w - 1, 0), (w - 1, h - 1)}
-+        door = (w // 2, 0)
-+        if params.get("door_x") is not None and params.get("door_z") is not None:
-+            asked = (int(params["door_x"]) - xs[0], int(params["door_z"]) - zs[0])
-+            if asked in border and asked not in corners:
-+                door = asked
-+        # Never overwrite what is already standing on the outline.
-+        taken: set[tuple[int, int]] = set()
-+        if self._tick_state is not None:
-+            for s in self._tick_state.map.structures:
-+                taken.add((int(s.position[0]) - xs[0], int(s.position[1]) - zs[0]))
-+        stuff = str(params.get("stuff_def") or "WoodLog")
-+        buildings = [
-+            {
-+                "def_name": "Door" if c == door else "Wall",
-+                "stuff_def_name": stuff, "rel_x": c[0], "rel_z": c[1], "rotation": 0,
-+            }
-+            for c in border if c not in taken
-+        ]
-+        if not buildings:
-+            return
-+        await self._client.place_blueprint({
-+            "map_id": int(params.get("map_id", 0)),
-+            "position": {"x": xs[0], "y": 0, "z": zs[0]},
-+            "blueprint": {"width": w, "height": h, "floors": [], "buildings": buildings},
-+            "clear_obstacles": True,
-+        })
++        if not (own := _own()):
++            raise ValueError("room needs the harness app")
++        await self._client.place_blueprint(await asyncio.to_thread(own.room, params))
 +
      async def _h_growing_zone(self, cid: str, params: dict[str, Any]) -> None:
          x1 = int(params.get("x1", params.get("x", 0)))
@@ -478,7 +471,7 @@ index 2649a3f..f6267cf 100644
  
      async def _growing_zone_covered_on_map(
          self, map_id: int, x1: int, z1: int, x2: int, z2: int,
-@@ -313,13 +351,7 @@ class ActionExecutor:
+@@ -313,13 +321,7 @@ class ActionExecutor:
          z1 = int(params.get("z1", params.get("z", 0)))
          x2 = int(params.get("x2", x1 + 5))
          z2 = int(params.get("z2", z1 + 5))
@@ -493,7 +486,7 @@ index 2649a3f..f6267cf 100644
          await self._client.create_stockpile_zone(
              map_id=int(params.get("map_id", 0)),
              x1=x1,
-@@ -331,7 +363,6 @@ class ActionExecutor:
+@@ -331,7 +333,6 @@ class ActionExecutor:
              allowed_item_defs=params.get("allowed_item_defs"),
              allowed_item_categories=params.get("allowed_item_categories"),
          )
@@ -501,7 +494,7 @@ index 2649a3f..f6267cf 100644
  
      async def _h_designate_area(self, cid: str, params: dict[str, Any]) -> None:
          x1 = params.get("x1", params.get("x", 0))
-@@ -407,6 +438,38 @@ class ActionExecutor:
+@@ -407,6 +408,42 @@ class ActionExecutor:
              x1=x1, z1=z1, x2=x2, z2=z2,
          )
  
@@ -520,12 +513,6 @@ index 2649a3f..f6267cf 100644
 +            "pawn_id": int(pawn_id), "add_items": [{"def_name": item, "count": count}],
 +        })
 +
-+    async def _h_craft(self, cid: str, params: dict[str, Any]) -> None:
-+        """Order a workbench to make something (RimWorld local change)."""
-+        if not (own := _own()):
-+            raise ValueError("craft needs the harness app")
-+        await own.craft(params)
-+
 +    async def _pawn_id_named(self, name: str) -> str:
 +        """The id of the pawn called name, colonist, visitor or animal."""
 +        try:
@@ -537,10 +524,20 @@ index 2649a3f..f6267cf 100644
 +                return str(p.get("id") or "")
 +        return ""
 +
++
++def _by_harness(name: str) -> Any:
++    """Local change: an action that rimharness.hooks carries out."""
++    async def handler(self: ActionExecutor, cid: str, params: dict[str, Any]) -> None:
++        if not (own := _own()):
++            raise ValueError(f"{name} needs the harness app")
++        await getattr(own, name)(params)
++
++    return handler
++
  
  # String-keyed handler map (matches WRITE_CATALOG keys).
  _SPECIALIZED_HANDLERS: dict[str, Any] = {
-@@ -418,6 +481,7 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -418,6 +455,7 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "bed_rest": ActionExecutor._h_bed_rest,
      "tend": ActionExecutor._h_tend,
      "blueprint": ActionExecutor._h_blueprint,
@@ -548,15 +545,17 @@ index 2649a3f..f6267cf 100644
      "growing_zone": ActionExecutor._h_growing_zone,
      "stockpile_zone": ActionExecutor._h_stockpile_zone,
      "designate_area": ActionExecutor._h_designate_area,
-@@ -427,4 +491,6 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -427,4 +465,8 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "equip": ActionExecutor._h_equip,
      "repair_rect": ActionExecutor._h_repair_rect,
      "destroy_rect": ActionExecutor._h_destroy_rect,
 +    "give": ActionExecutor._h_give,
-+    "craft": ActionExecutor._h_craft,
++    "craft": _by_harness("craft"),
++    "demolish": _by_harness("demolish"),
++    "floor": _by_harness("floor"),
  }
 diff --git a/src/rle/orchestration/action_resolver.py b/src/rle/orchestration/action_resolver.py
-index 875449c..cd83ca2 100644
+index 875449c..6875e87 100644
 --- a/src/rle/orchestration/action_resolver.py
 +++ b/src/rle/orchestration/action_resolver.py
 @@ -118,6 +118,27 @@ def _merge_work_priority(candidates: list[_TaggedAction]) -> Action:
@@ -568,7 +567,7 @@ index 875449c..cd83ca2 100644
 +# everything but a single blueprint.
 +_PLACED: frozenset[str] = frozenset({
 +    "blueprint", "room", "growing_zone", "stockpile_zone", "designate_area",
-+    "repair_rect", "destroy_rect", "toggle_power",
++    "repair_rect", "destroy_rect", "toggle_power", "demolish", "floor",
 +})
 +MAX_PLACED_PER_TURN = 60
 +
@@ -580,7 +579,7 @@ index 875449c..cd83ca2 100644
 +        return (kind, str(p.get("item") or p.get("def_name") or p.get("recipe") or "").lower())
 +    if kind not in _PLACED:
 +        return (kind,)
-+    fields = ("x", "z", "x1", "z1", "x2", "z2", "type", "building_id")
++    fields = ("x", "z", "x1", "z1", "x2", "z2", "type", "building_id", "lot", "room")
 +    return (kind, *(str(p.get(f, "")) for f in fields))
 +
 +

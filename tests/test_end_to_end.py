@@ -103,10 +103,21 @@ def test_playing_turns_from_start_to_finish(world: World) -> None:
 
     # their orders reached the game
     sent = [x["def_name"] for b in world.blueprints for x in b["blueprint"]["buildings"]]
-    assert sent[:3] == ["Bed"] * 3 and any("PlantCutting" in json.dumps(b) for _, b in world.posts)
+    assert sent.count("Bed") == 3 and any("PlantCutting" in json.dumps(b) for _, b in world.posts)
 
     # a stockpile in one corner of the farm: every order still reaches the game, which is the one to judge
     assert len(world.farms) == 2 and "already" not in said
+
+    # two lots side by side share a wall, each keeps its door, and the second turn knows they are on the way
+    rooms = [b["blueprint"]["buildings"] for b in world.blueprints if len(b["blueprint"]["buildings"]) > 1]
+    assert [len(r) for r in rooms] == [24, 17] and [sum(x["def_name"] == "Door" for x in r) for r in rooms] == [1, 1]
+    builder = world.prompts("construction_planner")
+    assert "FREE LOTS" in builder[0] and "- A1: inside" in builder[0] and "DRAWING" in builder[0]
+    assert "- A1: inside" not in builder[1] and "walls or doors still to build: 24" in builder[1]
+    assert any(len(b["blueprint"]["floors"]) == 25 for b in world.blueprints) and "lay floor in A1" in said
+    assert "WOOD FIRST: 41 walls and doors are ordered in 2 rooms" in builder[1]
+    assert "Bed does not fit" in builder[1] or "Bed does not fit" in said  # the same beds again, on top of the others
+    assert "DRAWING" not in world.prompts("resource_manager")[0] and "BASE PLAN, reviewed" not in world.prompts("social_overseer")[0]
 
     # crafting: ordered on the first turn, updated instead of repeated on the second; what can't be made says why
     assert [(b["recipe_def_name"], b["target_count"]) for b in world.bills] == [("CookMealSimple", 10)], said

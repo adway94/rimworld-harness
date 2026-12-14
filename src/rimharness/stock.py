@@ -24,6 +24,7 @@ RESERVES = {"meals": "meals ready to eat", "medicine": "medicine"}  # groups; an
 
 _stock: list[str] = []
 _benches: list[str] = []
+_have: Counter[str] = Counter()
 
 
 def _ask(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
@@ -175,6 +176,8 @@ async def craft(params: dict[str, Any]) -> None:
 
 def _look(center: tuple[int, int] | None, people: int) -> Counter[str]:
     near, far = count(center)
+    _have.clear()
+    _have.update(near)
     _stock[:] = _reserve_lines(near, far, people)
     _benches[:] = _bench_lines()
     return near
@@ -195,6 +198,11 @@ async def survey(state: Any) -> Any:
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError):
         logger.warning("could not count the stock", exc_info=True)
         return state
+
+
+def have(item: str) -> int:
+    """How many of an item were near the base when the turn started."""
+    return _have[item]
 
 
 def text(crafts: bool) -> str:

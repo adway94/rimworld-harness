@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from rimharness import agents, control, engine, goals, knowledge, quests, stock
+from rimharness import agents, control, engine, goals, knowledge, layout, quests, stock
 
 logger = logging.getLogger("rimharness")
 MAX_FACTS = 7000  # characters per agent: about 2K tokens
@@ -52,9 +52,11 @@ def _extend(role: str) -> str:
             + (f", expires in {q['hours_left']:.0f} h" if isinstance(q["hours_left"], (int, float)) else "")
             + f"\n  {q['description']}" for q in asking))
     if role != "map_analyst":
-        crafts = any(a.name == role and "craft" in a.actions for a in agents.load())
-        if have := stock.text(crafts):
+        can = next((a.actions for a in agents.load() if a.name == role), frozenset())
+        if have := stock.text("craft" in can):
             p.append(have)
+        if can & {"room", "blueprint", "stockpile_zone"} and (base := layout.text(bool(can & {"room", "blueprint"}), stock.have("WoodLog"))):
+            p.append(base)
     if failed := goals.last_failures():
         p.append("FAILED ORDERS OF THE LAST TURNS (the game refused them, for the reason given; "
                  "another approach may work):\n" + "\n".join(failed))

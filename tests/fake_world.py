@@ -15,7 +15,10 @@ from typing import Any
 ORDERS = {  # what each kind of agent proposes; the rest only talk
     "construction_planner": [
         {"action_type": "blueprint", "target_colonist_id": None, "priority": 8, "reason": "everyone needs a bed",
-         "parameters": {"def_name": "Bed", "x": 20 + 3 * i, "z": 20, "stuff_def": "WoodLog"}} for i in range(3)],
+         "parameters": {"def_name": "Bed", "x": 20 + 3 * i, "z": 20, "stuff_def": "WoodLog"}} for i in range(3)] + [
+        {"action_type": "room", "target_colonist_id": None, "priority": 7, "reason": "shelter",
+         "parameters": {"lot": lot, "stuff_def": "WoodLog"}} for lot in ("A1", "A2")] + [
+        {"action_type": "floor", "target_colonist_id": None, "priority": 6, "reason": "clean", "parameters": {"room": "A1"}}],
     "resource_manager": [
         {"action_type": "work_priority", "target_colonist_id": "11", "priority": 5, "reason": "we need wood",
          "parameters": {"PlantCutting": 1}},
@@ -55,7 +58,8 @@ class World:
                   for i, c in enumerate(MOCK_ROUTES["/api/v1/colonists"])]
         self.routes = {
             **MOCK_ROUTES, "/api/v1/version": {"rim_world_version": "1.7.0", "mod_version": "2.0.0"},
-            "/api/v1/colonists": people, "/api/v1/colonists/detailed": people, "/api/v1/ui/windows": [],
+            "/api/v1/colonists": [{**c, "position": {"x": 40 + i, "y": 0, "z": 40}} for i, c in enumerate(people)],
+            "/api/v1/colonists/detailed": people, "/api/v1/ui/windows": [],
             "/api/v1/map/terrain?map_id=0": {"width": 80, "height": 80, "palette": ["Soil", "WaterShallow"],
                                              "grid": [80 * 5, 1, 80 * 75, 0], "floor_palette": [], "floor_grid": []},
             "/api/v1/map/plants?map_id=0": [{"def_name": "Plant_TreeOak", "position": {"x": 60 + i % 5, "y": 0, "z": 30 + i // 5}}
@@ -87,7 +91,8 @@ class World:
                 self.wfile.write(b)
 
             def do_GET(self) -> None:
-                self.answer(*world.get(self.path))
+                raw = self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                self.answer(*world.get(self.path, json.loads(raw) if raw else None))
 
             def do_PUT(self) -> None:
                 self.do_POST()
@@ -107,9 +112,17 @@ class World:
 
     # ------------------------------------------------------------ game
 
-    def get(self, path: str) -> tuple[int, Any]:
+    def planned(self) -> list[tuple[str, int, int]]:
+        return [(b["def_name"], o["position"]["x"] + b["rel_x"], o["position"]["z"] + b["rel_z"])
+                for o in self.blueprints for b in (*o["blueprint"]["buildings"], *o["blueprint"]["floors"])]
+
+    def get(self, path: str, body: Any = None) -> tuple[int, Any]:
         if path == "/v1/models":
             return 200, {"data": [{"id": "fake:1"}]}
+        if path == "/api/v1/map/things-at":
+            c = body["position"]
+            return 200, {"success": True, "data": [{"def_name": f"Blueprint_{d}"} for d, x, z in self.planned()
+                                                   if (x, z) == (c["x"], c["z"])]}
         if path == "/api/v1/map/buildings?map_id=0":
             return 200, {"success": True, "data": self.built}
         if path.startswith("/api/v1/buildings/bills"):
@@ -150,8 +163,9 @@ class World:
             elif path.startswith("/api/v1/game/speed") and not path.endswith("speed=0"):  # time passes
                 self.tick += 2500
                 self.ran_silent += bool(self.silence or len(self.mute) > 1)
-                self.built = [{"id": i, "def": "Bed", "def_name": "Bed", "position": {"x": 20 + 3 * i, "y": 0, "z": 20},
-                               "hit_points": 100.0, "max_hit_points": 100.0} for i in range(len(self.blueprints))]
+                self.built = [{"id": i, "def": d, "def_name": d, "position": {"x": x, "y": 0, "z": z},
+                               "hit_points": 100.0, "max_hit_points": 100.0}
+                              for i, (d, x, z) in enumerate(self.planned()) if d == "Bed"]  # the walls take longer
         return 200, {"success": True, "data": {}, "errors": [], "warnings": []}
 
     # ------------------------------------------------------------ model

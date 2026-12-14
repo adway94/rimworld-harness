@@ -7,6 +7,7 @@ import asyncio
 import inspect
 import json
 import os
+import re
 import subprocess
 import sys
 import time
@@ -17,7 +18,7 @@ import pytest
 from rich.text import Text
 from textual.widgets import Static
 
-from rimharness import agents, control, engine, games, goals, knowledge, models, prompts, quests
+from rimharness import agents, control, engine, games, goals, knowledge, layout, models, prompts, quests
 from rimharness.app import HarnessApp, Picker, model_rows
 
 
@@ -26,6 +27,7 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setenv("RIMHARNESS_RUN_DIR", str(tmp_path))
     monkeypatch.setattr(goals, "GOAL", tmp_path / "goal.txt")
     monkeypatch.setattr(agents, "FOLDER", tmp_path / "agents")
+    monkeypatch.setattr(layout, "FILE", tmp_path / "layout.json")
     monkeypatch.setattr(games, "SAVES", tmp_path / "saves")
     monkeypatch.setattr(games, "INDEX", tmp_path / "games.json")
     monkeypatch.setattr(games, "BACKUPS", tmp_path / "backups")
@@ -671,3 +673,204 @@ def test_give_looks_at_the_real_stock(monkeypatch: pytest.MonkeyPatch) -> None:
     with pytest.raises(ValueError, match="has 30 MedicineIndustrial, not 31"):
         asyncio.run(ActionExecutor(Client())._h_give("", {**order, "count": 31}))
     assert len(sent) == 1
+
+
+class Ground:
+    """The map part of the game: flat soil, what stands on it, the plans and the people."""
+
+    def __init__(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        from rimharness import sites
+
+        self.stands: list[tuple[str, int, int]] = []
+        self.plans: dict[tuple[int, int], str] = {}
+        self.people: dict[str, tuple[int, int]] = {}
+        self.floors: set[tuple[int, int]] = set()
+        self.extra: dict[tuple[int, int], str] = {}  # something else lying on a cell
+        self.removed: list[tuple[str, int, int]] = []
+        layout._scanned.clear()
+        monkeypatch.setattr(engine, "game", self.game)
+        monkeypatch.setattr(sites, "_ground", {})
+        monkeypatch.setattr(knowledge, "facts", lambda names: [])
+        layout._size.cache_clear()
+
+    def game(self, method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
+        if "terrain" in path:
+            grid = [n for i in range(120 * 120) for n in (1, int((i % 120, i // 120) in self.floors))]
+            return {"width": 120, "height": 120, "palette": ["Soil", "WoodPlankFloor"], "grid": grid}
+        if method == "POST" and "check-zone" not in path:
+            if "blueprint" in path:
+                self.plans |= {(f["rel_x"], f["rel_z"]): f["def_name"] for f in body["blueprint"]["floors"] if "Floor" in f["def_name"]}
+            else:
+                self.removed.append((path.split("/")[-2], body["point_a"]["x"], body["point_a"]["z"]))
+            return {}
+        if "things-at" in path:
+            c = (body["position"]["x"], body["position"]["z"])
+            return [{"def_name": n} for n in ("Plant_Grass", self.extra.get(c), self.plans.get(c) and f"Blueprint_{self.plans[c]}") if n]
+        if "buildings" in path:
+            return [{"def": d, "position": {"x": x, "z": z}, "size": {"x": 1, "z": 1}} for d, x, z in self.stands]
+        if "colonists" in path:
+            return [{"name": n, "position": {"x": x, "z": z}} for n, (x, z) in self.people.items()]
+        return {"map_width": 120, "ores": {}} if "ore" in path else {"issues": {}}
+
+    def order(self, **params: object) -> dict[tuple[int, int], str]:
+        """Order a room and let the game note the plan, which erases the one it finds on the same cell."""
+        b = layout.room(params)
+        new = {(b["position"]["x"] + x["rel_x"], b["position"]["z"] + x["rel_z"]): x["def_name"] for x in b["blueprint"]["buildings"]}
+        self.plans |= new
+        return new
+
+    def build(self) -> None:
+        self.stands += [(d, *c) for c, d in self.plans.items()]
+        self.plans = {}
+
+
+def test_lots_share_walls_and_keep_their_doors(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Ground(monkeypatch)
+    layout._look((60, 60))
+    lots = {n: (r, d) for n, r, d in layout._lots()}
+    assert layout.free_lots() == ["A1", "A2", "A3", "A4", "A5", "A6"]
+    first, second = world.order(lot="A1"), world.order(lot="a2")
+    assert (len(first), len(second)) == (24, 17) and first[lots["A1"][1]] == second[lots["A2"][1]] == "Door"
+    with pytest.raises(ValueError, match="nothing to add"):
+        layout.room({"lot": "A1"})
+    with pytest.raises(ValueError, match="no lot Z9. Lots: A1"):
+        layout.room({"lot": "Z9"})
+
+    layout._look((60, 60))  # next turn, or the next run: the orders are remembered and the lots do not move
+    assert {n: (r, d) for n, r, d in layout._lots()} == lots and "A1" not in layout.free_lots()
+    said = layout.text(True)
+    assert "- A1 (inside" in said and "walls or doors still to build: 24" in said and "PROBLEMS" not in said
+    assert "DRAWING" not in layout.text(False)
+    world.plans.clear()  # the player took the plans away, or loaded an older save
+    layout._look((60, 60))
+    assert "A1" in layout.free_lots()
+
+    for lot in ("A1", "A2", "A3", "A4", "A5"):
+        world.order(lot=lot)
+    world.build()
+    layout._look((60, 60))
+    assert len(layout._blocks) == 2 and "B1" in layout.free_lots() and not layout._seen["problems"]
+    assert len(layout.reserved()) == 2 * 19 * 16
+
+
+def test_a_door_never_opens_against_a_wall(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Ground(monkeypatch)
+    layout._look((60, 60))
+    world.order(x1=50, z1=50, x2=54, z2=54, door_x=54, door_z=52)
+    other = world.order(x1=55, z1=50, x2=59, z2=54, door_x=55, door_z=52)  # its door would face the first one's
+    assert other[55, 52] == "Door" and list(other.values()).count("Door") == 2  # one to the neighbor, one to go out
+    world.build()
+    layout._look((60, 60))
+    doors = [(x, z) for d, x, z in world.stands if d == "Door"]
+    assert not layout._seen["problems"], layout._seen["drawing"]
+
+    # whoever walks over a planned door of a neighbor leaves it there
+    third = world.order(x1=50, z1=54, x2=54, z2=58, door_x=52, door_z=58)
+    assert not set(third) & set(doors)
+
+
+def test_whoever_is_shut_in_gets_a_way_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Ground(monkeypatch)
+    world.stands = [("Wall", x, z) for x in range(50, 55) for z in range(50, 55) if x in (50, 54) or z in (50, 54)]
+    world.people = {"Bob": (52, 52), "Vivo": (60, 60)}
+    layout._look((60, 60))
+    assert len(layout._seen["problems"]) == 1
+    problem = layout._seen["problems"][0]
+    assert problem.startswith("Bob IS SHUT IN at x=52,z=52") and "blueprint Door at" in problem and "@" in layout._seen["drawing"]
+    x, z = (int(n) for n in re.search(r"Door at x=(\d+),z=(\d+)", problem).groups())
+    assert ("Wall", x, z) in world.stands and not layout._corner((50, 50, 54, 54), (x, z))
+
+    layout.building({"def_name": "Door", "x": x, "z": z})  # a door may take the place of a wall
+    world.plans[x, z] = "Door"
+    layout._look((60, 60))
+    assert f"the door ordered at x={x},z={z} lets them out" in layout._seen["problems"][0]
+    world.stands.remove(("Wall", x, z))
+    world.build()
+    layout._look((60, 60))
+    assert not layout._seen["problems"]
+
+
+def test_furniture_goes_where_the_game_would_allow_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Ground(monkeypatch)
+    layout._look((60, 60))
+    world.order(x1=50, z1=50, x2=56, z2=56, door_x=53, door_z=50)
+    world.build()
+    layout._look((60, 60))
+    with pytest.raises(ValueError, match="Wall is at x=50,z=52") as refused:  # the mod would tear the wall down
+        layout.building({"def_name": "Bed", "x": 50, "z": 52})
+    x, z = (int(n) for n in re.search(r"Free spot: x=(\d+),z=(\d+)", str(refused.value)).groups())
+    layout.building({"def_name": "Bed", "x": x, "z": z})
+    assert 51 <= x <= 55 and {(x, z), (x, z + 1)} <= layout._plans.keys()
+    with pytest.raises(ValueError, match="Bed is at"):
+        layout.building({"def_name": "Campfire", "x": x, "z": z + 1})
+
+
+def test_footprints_match_the_game() -> None:
+    assert layout.footprint(10, 10, (1, 2)) == [(10, 10), (10, 11)]
+    assert layout.footprint(10, 10, (1, 2), 1) == [(10, 10), (11, 10)]
+    assert layout.footprint(10, 10, (1, 2), 2) == [(10, 9), (10, 10)]
+    assert layout.footprint(10, 10, (3, 2))[0] == (9, 10) and len(layout.footprint(10, 10, (3, 2))) == 6
+
+
+def test_demolishing_keeps_what_others_need(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Ground(monkeypatch)
+    layout._look((60, 60))
+    world.order(lot="A1")
+    world.order(lot="A2")
+    world.build()
+    planned = world.order(lot="A6")
+    lots = {n: r for n, r, _ in layout._lots()}
+    world.extra[next(iter(planned))] = "Human"  # somebody walks over one of the plans
+    world.stands += [("Campfire", lots["A2"][0] + 2, lots["A2"][1] + 2)]
+    layout._look((60, 60))
+    said = layout.text(True)
+    assert "KEEP: the only place to cook" in said and "A6 (inside" in said and "Not started: demolish cancels it" in said
+
+    layout.demolish({"room": "a1"})
+    gone = {(x, z) for what, x, z in world.removed if what == "designate"}
+    assert len(gone) == 17 and not gone & set(layout._edge(lots["A2"]))  # the shared wall stays
+    world.removed.clear()
+    layout.demolish({"room": "A6"})
+    assert len(world.removed) == 23 and {w for w, _, _ in world.removed} == {"destroy"}  # never on top of a person
+    assert next(iter(planned)) not in {(x, z) for _, x, z in world.removed}
+    with pytest.raises(ValueError, match="no room X1. Rooms: A1"):
+        layout.demolish({"room": "X1"})
+
+
+def test_floors_and_the_wood_they_wait_for(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Ground(monkeypatch)
+    layout._look((60, 60))
+    world.order(lot="A1")
+    layout._look((60, 60))
+    said = layout.text(True, 36)
+    assert "24 walls and doors are ordered in 1 rooms. They need about 140 WoodLog and the colony has 36" in said
+    assert "WOOD FIRST" not in layout.text(True, 140)
+    world.build()
+    inside = {n: (r[0] + 3, r[1] + 3) for n, r, _ in layout._lots()}["A1"]
+    world.stands.append(("TorchLamp", *inside))
+    layout._look((60, 60))
+    assert "To do: a floor" in layout.text(True)
+    with pytest.raises(ValueError, match="did not take Marble"):
+        layout.floor({"room": "A1", "def_name": "Marble"})
+    layout.floor({"room": "A1"})
+    assert len(world.plans) == 25
+    layout._look((60, 60))
+    assert not layout._plans  # a floor on its way is not a wall
+    world.floors, world.plans, blocks = set(world.plans), {}, list(layout._blocks)
+    from rimharness import sites
+    sites._ground.clear()  # the next run, with the soil under the floor gone
+    layout._look((60, 60))
+    assert layout._blocks == blocks and "Complete" in layout.text(True)
+    with pytest.raises(ValueError, match="has a floor already"):
+        layout.floor({"room": "A1"})
+
+
+def test_plans_from_before_are_found_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    world = Ground(monkeypatch)
+    world.stands = [("Wall", x, 50) for x in range(50, 54)]
+    world.plans = {(54, 50): "Wall", (51, 49): "Bed"}
+    layout._look((60, 60))
+    assert layout._plans == world.plans
+    world.plans[55, 50] = "Wall"
+    layout._look((60, 60))
+    assert (55, 50) not in layout._plans  # it would cost seconds every turn

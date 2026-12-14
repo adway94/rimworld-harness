@@ -40,6 +40,7 @@ ACTIONS = {
     "work_priority": "work priorities", "blueprint": "build", "room": "build room", "growing_zone": "growing zone",
     "stockpile_zone": "stockpile", "designate_area": "designate", "research_target": "research",
     "time_assignment": "schedule", "bed_rest": "bed rest", "job_assign": "assign job", "give": "give item",
+    "demolish": "demolish room", "floor": "lay floor in",
 }
 STEP_MARKS = {"done": ("✔", "green"), "doing": ("▸", "cyan"), "blocked": ("✖", "red"), "todo": ("·", "grey62")}
 
@@ -62,6 +63,7 @@ COMMANDS = {
     "/config": "edit the model servers and the settings of each model",
     "/goal": "show the goal and its plan, or set it (/goal text)",
     "/clear": "remove the goal",
+    "/base": "draw the base as the AI sees it, and what it lacks",
     "/agents": "turn agents on or off, edit them, add your own",
     "/agent": "have the AI write a new agent (/agent keeps the animals fed)",
     "/mode": "what Enter does: queue, steer or interrupt (or Shift+Tab)",
@@ -125,6 +127,7 @@ class HarnessApp(App[None]):
         self.busy = ""  # creating or saving a game: a run can't start meanwhile
         self.loaded: games.Loaded | None = None
         self.run_started = 0.0
+        self.base: dict[str, Any] = {}  # the last look at the base
         self.plan: dict[str, Any] = {}
         self.roster = agents.look(agents.load())
         self.agents: dict[str, str] = {}
@@ -258,6 +261,11 @@ class HarnessApp(App[None]):
             self.agents = dict.fromkeys(self.roster, "thinking")
         elif kind == "goal":
             self.on_goal(e)
+        elif kind == "base":
+            for p in e["problems"]:
+                if p.split(":")[0] not in self.base.get("told", ()):  # once each, not every turn
+                    self.say(f"⌂ {p}", "yellow")
+            self.base = {**e, "told": [p.split(":")[0] for p in e["problems"]]}
         elif kind == "goal_error":
             self.say(f"Goal  could not be reviewed this turn ({e['reason']})", "red")
         elif kind == "silent":
@@ -326,7 +334,7 @@ class HarnessApp(App[None]):
                                    (f"  {owner}{': ' + proof if proof else ''}", "grey62")))
 
     def describe(self, kind: str, params: dict[str, Any], who: object) -> str:
-        what = next((params[k] for k in ("def_name", "item", "project", "plant_def", "type") if params.get(k)), "")
+        what = next((params[k] for k in ("def_name", "item", "lot", "room", "project", "plant_def", "type") if params.get(k)), "")
         if kind == "craft":
             what = f"{what}, keep {params['keep']}" if params.get("keep") is not None else f"{what} x{params.get('count') or 1}"
         target = f" → {self.names.get(str(who), f'colonist {who}')}" if who else ""
@@ -792,6 +800,12 @@ class HarnessApp(App[None]):
         elif cmd == "/open":
             self.say("Opening RimWorld through Steam...", "cyan")
             games.open_game()
+        elif cmd == "/base":
+            if not self.base.get("drawing"):
+                self.say("The AI looks at the base when a turn starts: /play first.", "yellow")
+            else:
+                self.say(self.base["drawing"], "grey82")
+                self.say("\n".join([*self.base["rooms"], *(f"✖ {p}" for p in self.base["problems"])]) or "No rooms yet.")
         elif cmd == "/agents":
             self.push_screen(Team(self.team_changed), self.edit_agent)
         elif cmd == "/agent":

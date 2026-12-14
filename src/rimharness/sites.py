@@ -68,20 +68,21 @@ def _conflicts(r: Rect) -> set[tuple[int, int]]:
     return {(c["x"], c["z"]) for kind in ("buildings", "ores", "zones") for c in issues.get(kind) or []}
 
 
-def find(size: int, good: set[tuple[int, int]], taken: set[tuple[int, int]], center: tuple[int, int]) -> Rect | None:
-    """The free square nearest to the center. What the game reports in the way is added to `taken`."""
-    half, (cx, cz) = size // 2, center
-    spots = sorted(((dx * dx + dz * dz, cx + dx - half, cz + dz - half)
+def find(size: int | tuple[int, int], good: set[tuple[int, int]], taken: set[tuple[int, int]], center: tuple[int, int],
+         tries: int = 12) -> Rect | None:
+    """The free rectangle nearest to the center. What the game reports in the way is added to `taken`."""
+    (w, h), (cx, cz) = size if isinstance(size, tuple) else (size, size), center
+    spots = sorted(((dx * dx + dz * dz, cx + dx - w // 2, cz + dz - h // 2)
                     for dx in range(-REACH, REACH + 1) for dz in range(-REACH, REACH + 1)))
     asked = 0
     for _, x, z in spots:
-        r = (x, z, x + size - 1, z + size - 1)
+        r = (x, z, x + w - 1, z + h - 1)
         if all(c in good and c not in taken for c in _cells(r)):
             if not (found := _conflicts(r)):
                 return r
             taken |= found
             asked += 1
-            if asked == 12:
+            if asked == tries:
                 break
     return None
 
@@ -103,11 +104,13 @@ def woods(center: tuple[int, int], size: int = 12) -> tuple[Rect, int] | None:
     return (best[1], best[2]) if best else None
 
 
-def _look(center: tuple[int, int]) -> list[str]:
-    g, taken = ground(), _built()
+def _look(center: tuple[int, int], reserved: set[tuple[int, int]] = frozenset(), lots: list[str] | None = None) -> list[str]:  # type: ignore[assignment]
+    g, taken = ground(), _built() | reserved
     at = lambda r: f"x1={r[0]},z1={r[1]},x2={r[2]},z2={r[3]}"  # noqa: E731
     out = []
-    if shelter := find(7, g["solid"], taken, center):
+    if lots:
+        out.append(f"ROOMS go in the lots of the BASE PLAN. Free now: {', '.join(lots)}.")
+    elif shelter := find(7, g["solid"], taken, center):
         taken.update(_cells((shelter[0] - 1, shelter[1] - 1, shelter[2] + 1, shelter[3] + 1)))
         out.append(f"SHELTER SITE (free ground for another building): {at(shelter)}.")
     farm = next((f for size in (8, 6, 5) if (f := find(size, g["soil"], taken, center))), None)
@@ -124,11 +127,11 @@ def _look(center: tuple[int, int]) -> list[str]:
     return out
 
 
-async def survey(state: Any) -> None:
+async def survey(state: Any, reserved: set[tuple[int, int]], lots: list[str]) -> None:
     """Look at the map before the agents think. On any problem RLE's own sites stay."""
     terrain = state.map.terrain
     try:
-        _lines[:] = await asyncio.to_thread(_look, tuple(terrain.colony_center)) if terrain else []
+        _lines[:] = await asyncio.to_thread(_look, tuple(terrain.colony_center), reserved, lots) if terrain else []
     except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
         logger.warning("could not survey the map", exc_info=True)
         _lines.clear()

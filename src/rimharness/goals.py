@@ -248,7 +248,7 @@ def remember(step: Any, execution: Any) -> None:
 
 def _what(order: Any) -> str:
     p = order.parameters or {}
-    return str(p.get("def_name") or p.get("item") or p.get("type") or "")
+    return str(p.get("def_name") or p.get("item") or p.get("lot") or p.get("room") or p.get("type") or "")
 
 
 def last_failures() -> list[str]:
