@@ -53,8 +53,8 @@ tasks: one concrete sentence per agent, within its actions, with the result you 
 to two agents. null when an agent has nothing useful to do this turn: that is normal and saves time.
 
 alerts: who answers each alert of ALERTS OF THE GAME. Read what the game says it means before choosing. Every critical and \
-high one gets an agent able to solve it; the rest can wait, and you leave those out. That agent gets it on top of its task: \
-do not write it twice.
+high one is in this list, with the agent able to solve it, also when a task above already covers it: this is how you and the \
+player follow it. The medium ones can wait, and you leave those out.
 
 work: the work of the colonists, which only you decide. 1 is done first, 4 last. Colonists take the lowest number that \
 has something to do.
