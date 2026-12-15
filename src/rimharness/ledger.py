@@ -24,6 +24,8 @@ FOLDER = DATA / "ledger"
 _last: dict[str, int] = memory.keep({}, "ledger._last")  # game -> tick of its last line written
 _climate: dict[str, Any] = memory.keep({}, "ledger._climate")  # the date and the year's temperatures, with a newer mod
 CLIMATE = "/api/v1/map/climate"  # a newer RIMAPI
+THREAT = "/api/v1/map/threat"  # the same: raid points and wealth
+_threat: dict[str, Any] = memory.keep({}, "ledger._threat")
 LEAVE_OUT = {"map": {"structures", "ore_deposits", "terrain"}, "research": {"available"}}  # big, and kept elsewhere
 
 
@@ -39,7 +41,7 @@ def record(state: Any, date: str | None) -> dict[str, Any]:
         stock={"near": dict(stock._have), "far": dict(stock._away)},
         lying=[{k: v for k, v in g.items() if k != "ids"} | {"at": g["at"][:3]} for g in stock._lying],
         attackers=[{"def": a.get("def"), "name": a.get("name"), "at": a.get("at"), "did": a.get("did")} for _, a in watch._standing()],
-        prisoners=list(prison._held.values()), climate=dict(_climate) or None)
+        prisoners=list(prison._held.values()), climate=dict(_climate) or None, threat=dict(_threat) or None)
     return line
 
 
@@ -57,12 +59,13 @@ def _games() -> tuple[str, str]:
 
 def write(state: Any, date: str | None) -> None:
     """Add this turn to the game's ledger. A failure is logged and the turn goes on."""
-    _climate.clear()
-    if engine.offers(CLIMATE):
-        try:
-            _climate.update(engine.game("GET", CLIMATE + "?map_id=0", 10) or {})
-        except (httpx.HTTPError, ValueError):
-            logger.warning("could not read the climate", exc_info=True)
+    for kept, route in ((_climate, CLIMATE), (_threat, THREAT)):
+        kept.clear()
+        if engine.offers(route):
+            try:
+                kept.update(engine.game("GET", route + "?map_id=0", 10) or {})
+            except (httpx.HTTPError, ValueError):
+                logger.warning("could not read %s", route, exc_info=True)
     source, game = _games()
     if not game:
         return
@@ -105,6 +108,9 @@ DAYS = 3  # the stretch a trend is measured over
 def value(line: dict[str, Any], what: str) -> float | None:
     """One number of a turn: a colony figure, a group of items or one item by def name, near and far together."""
     w = what.strip()
+    if w.lower() in ("threat", "threat_points", "raid points"):
+        v = (line.get("threat") or {}).get("threat_points")
+        return None if v is None else float(v)
     if w.lower() in COLONY:
         v = (line.get("colony") or {}).get(COLONY[w.lower()])
         return None if v is None else float(v)
@@ -130,7 +136,7 @@ def trend(what: str, days: float = DAYS) -> str:
         return "No turns of this game are kept yet."
     now = lines[-1]["tick"]
     points = [(x["tick"], v) for x in lines if x["tick"] >= now - days * TICKS_A_DAY and (v := value(x, what)) is not None]
-    known = what.strip().lower() in COLONY or what.strip().lower() in GROUPS or any(
+    known = what.strip().lower() in (*COLONY, "threat", "threat_points", "raid points") or what.strip().lower() in GROUPS or any(
         what.strip().lower() in (k.lower() for part in ("near", "far") for k in (x.get("stock") or {}).get(part) or {}) for x in lines)
     if not points or not known:
         return f"Nothing called {what!r} in the turns kept. Try food_days, wealth, mood, population, meals, raw food, medicine or a def name."
@@ -183,3 +189,16 @@ def calendar() -> str:
     return (f"CALENDAR: today {c.get('quadrum')} {c.get('day')}, {c.get('season')}, {float(c.get('outdoor_temperature', 0)):.0f} C "
             f"outdoors. {season} Coldest: {cold['quadrum']} {cold['days']}, {cold['average_temperature']:.0f} C on average; "
             f"hottest: {hot['quadrum']} {hot['days']}, {hot['average_temperature']:.0f} C.")
+
+
+def raids() -> str:
+    """How big a raid would be now, as the storyteller counts it, and where the colony's wealth is going."""
+    if not _threat.get("threat_points"):
+        return ""
+    lines = read(_games()[1])
+    rising = trend("wealth") if len(lines) > 1 else ""
+    return (f"RAID SIZE: a raid now would have about {float(_threat['threat_points']):.0f} points, as the storyteller counts them; "
+            f"they grow with the colony's wealth ({float(_threat.get('wealth_total', 0)):.0f}: items "
+            f"{float(_threat.get('wealth_items', 0)):.0f}, buildings {float(_threat.get('wealth_buildings', 0)):.0f}, people and "
+            f"animals {float(_threat.get('wealth_pawns', 0)):.0f}). The tool trend with \"threat\" shows how they went."
+            + (f" {rising}" if rising and "Too short" not in rising else ""))

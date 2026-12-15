@@ -70,6 +70,8 @@ def _extend(role: str) -> str:
     if role != "map_analyst" and layout._researched:  # they asked themselves "is it researched?" over a thousand times a night
         done = sorted(layout._researched[0])
         p.append(f"RESEARCH DONE ({len(done)}): " + (", ".join(done) or "nothing yet") + ". Anything else is not researched.")
+    if role == "defense_commander" and (size := ledger.raids()):
+        p.append(size)
     if role in ("resource_manager", "construction_planner") and (when := ledger.calendar()):
         p.append(when)
     if role == "resource_manager" and (seen := ledger.trends()):

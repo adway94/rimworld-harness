@@ -574,3 +574,18 @@ def test_the_calendar_says_when_the_growing_season_ends(monkeypatch: pytest.Monk
     ledger.write(None, None)
     assert "Crops do not grow now (-12 C on average); they grow again in 10 days, from Aprimay 1-5." in ledger.calendar()
     assert "CALENDAR" in prompts.extend("resource_manager") and "CALENDAR" not in prompts.extend("defense_commander")
+
+
+def test_defense_sees_how_big_a_raid_would_be(monkeypatch: pytest.MonkeyPatch, sandbox: Path) -> None:
+    from rimharness import ledger
+    (sandbox / "run.json").write_text(json.dumps({"game": "Old", "save": "Old"}), encoding="utf-8")
+    threat = {"threat_points": 412.5, "wealth_total": 12171.8, "wealth_items": 6420, "wealth_buildings": 3900, "wealth_pawns": 1851}
+    monkeypatch.setattr(engine, "_routes", {ledger.THREAT})
+    monkeypatch.setattr(engine, "game", lambda *a, **k: threat)
+    for tick in (0, 60000):
+        ledger.write(SimpleNamespace(model_dump=lambda **k: {"colony": {"wealth": 10000 + tick / 30}}, colony=SimpleNamespace(tick=tick)), None)
+    said = ledger.raids()
+    assert said.startswith("RAID SIZE: a raid now would have about 412 points") and "buildings 3900" in said
+    assert "wealth over the last 1.0 days" in said and "Change: +2000.0 a day" in said
+    assert ledger.trend("threat") == "threat: steady at 412.5 over the last 1.0 days."
+    assert said in prompts.extend("defense_commander") and "RAID SIZE" not in prompts.extend("resource_manager")
