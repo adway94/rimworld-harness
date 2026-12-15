@@ -1,0 +1,346 @@
+"""Offline tests of what happens while the game runs: alarms, attackers, alerts, animals, prisoners."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import inspect
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from rich.text import Text
+from textual.widgets import RichLog, Static
+
+from rimharness import (
+    agents, alerts, chief, control, engine, games, goals, guides, help, history, knowledge, layout, memory, models, prompts, quests,
+    screens, stock, supply, taming, watch, wiki,
+)
+from rimharness.app import MODES, HarnessApp, Picker, model_rows
+from helpers import _person
+
+
+def test_a_turn_is_cut_by_what_is_new(watched: dict) -> None:
+    people = [{"name": "Ana", "health": 1.0, "hunger": 0.1}, {"name": "Leo", "health": 0.9, "hunger": 0.5}]
+    alerts = [{"label": "Low food", "priority": "High"}]
+    watched.update(colonists=people, alerts=alerts)
+    assert watch.trouble() == ""  # it never had a first look
+    watch.start()
+    alerts.append({"label": "Low medicine", "priority": "High"})
+    assert watch.trouble() == ""  # what was there already, or is minor, does not count
+    people[1]["hunger"] = 0.05
+    assert watch.trouble() == "Leo is starving"
+    people[1]["health"] = 0.5
+    assert watch.trouble() == "Leo is hurt"
+    people[1].update(health=0.9, hunger=1)
+    alerts.append({"label": "Raid", "priority": "Critical"})
+    assert watch.trouble() == "Raid"
+    people[1]["health"] = 0.5
+    assert watch.trouble() == ""  # it ended a turn already: the fight goes on without stopping at every wound
+    people.pop()
+    assert watch.trouble() == "Leo is no longer with the colony"
+
+
+def test_what_the_game_announces(watched: dict) -> None:
+    def message(text: str, kind: str, **target: str) -> None:
+        watch._events.append(("message_received", {"message": {"text": text, "def": kind}, "targets": target}))
+
+    message("Game saved as: Home", "SilentInput")
+    message("Visitors are leaving.", "NeutralEvent")
+    assert watch.trouble() == ""
+    message("Critical alert: Colonist needs rescue", "ThreatBig", primaryLabel="Bob<color=#999>, Settler</color>", primaryPos="(128, 0, 126)")
+    assert watch.trouble() == "Critical alert: Colonist needs rescue (Bob, Settler) at x=128,z=126"
+    message("Critical alert: Colonist needs rescue", "ThreatBig", primaryLabel="Bob, Settler", primaryPos="(129, 0, 126)")
+    assert watch.trouble() == ""
+    for _ in range(watch.AGAIN):
+        watched.update(colonists=[], alerts=[])
+        watch.start()
+    message("Critical alert: Colonist needs rescue", "ThreatBig", primaryLabel="Bob, Settler", primaryPos="(129, 0, 126)")
+    assert "rescue" in watch.trouble()
+    assert "Visitors are leaving." in watch._news and not any("saved" in x for x in watch._news)
+
+
+def test_an_alarm_calls_only_the_agents_it_concerns(watched: dict) -> None:
+    team = [SimpleNamespace(name="defense", actions={"attack", "draft"}), SimpleNamespace(name="medic", actions={"tend"}),
+            SimpleNamespace(name="farmer", actions={"growing_zone"})]
+
+    def owner(label: str) -> str:
+        return "farmer" if label == "Blight" else ""
+
+    people = [{"name": "Ana", "health": 1.0, "hunger": 0.5}]
+    watched.update(colonists=people, alerts=[])
+    watch.start()
+    people[0]["hunger"] = 0.05
+    assert watch.trouble() == "Ana is starving" and watch.answers(team, owner) == ["farmer"]
+    people[0]["health"] = 0.5
+    assert watch.trouble() == "Ana is hurt" and watch.answers(team, owner) == ["medic"]
+    watch._attackers[7] = {"name": "mad raccoon", "def": "Raccoon", "down": False, "at": (1, 1), "health": 1.0, "did": ""}
+    assert watch.answers(team, owner) == ["medic", "defense"]  # hurt by somebody still standing
+    watch._alarm.update(kind="threat")
+    assert watch.answers(team, owner) == ["defense"]
+    watch._people.append({"id": 1, "name": "Ana", "job": "AttackMelee", "at": (2, 2), "health": 0.5, "skills": {}})
+    assert watch.answers(team, owner) == ["defense"]  # fighting, but the agents never heard of this one
+    assert "mad raccoon" in watch.text()
+    assert watch.answers(team, owner) == []  # already in hand
+    watch._alarm.update(kind="hurt")
+    assert watch.answers(team, owner) == ["medic"]  # the wound still needs care
+    watch._attackers[8] = {"name": "boar", "def": "Boar", "down": False, "at": (3, 3), "health": 1.0, "did": ""}
+    watch._alarm.update(kind="threat")
+    assert watch.answers(team, owner) == ["defense"]  # one more joined
+    watch._alarm.update(kind="alert", alert="Blight")
+    assert watch.answers(team, owner) == ["farmer"]
+    watch._alarm.update(alert="Colonist needs rescue")
+    assert watch.answers(team, owner) is None  # nobody was left with it: everybody thinks again
+    watch._alarm.update(kind="gone")
+    assert watch.answers(team, owner) is None
+    watch._events.append(("message_received", {"message": {"text": "Critical alert: Blight", "def": "ThreatBig"}, "targets": {}}))
+    assert watch.trouble() == "Critical alert: Blight" and watch.answers(team, owner) == ["farmer"]  # an alert, not an attack
+    watched["alerts"] = [{"label": "Blight", "priority": "Critical"}]
+    assert watch.trouble() == ""  # the same alert, now on the screen: it was answered already
+    watch.answering("Ana is hurt", ["medic", "defense"])
+    assert "Ana is hurt" in watch.alarm_text("medic") and "Only you and defense" in watch.alarm_text("medic")
+    assert watch.alarm_text("farmer") == ""
+    watch.answered()
+    assert watch.alarm_text("medic") == ""
+
+
+def test_attackers_are_found_by_the_wounds_they_leave(watched: dict) -> None:
+    def beast(i: int, kind: str, x: int) -> dict:
+        return {"id": i, "thing_id": i, "health": 1, "def_name": kind, "label": kind.lower(), "categories": ["Animals"],
+                "position": {"x": x, "y": 0, "z": 10}}
+
+    def person(i: int, name: str, x: int, job: str, *wounds: dict) -> dict:
+        return {"colonist": {"id": i, "name": name, "health": 0.9, "position": {"x": x, "y": 0, "z": 10}},
+                "colonist_work_info": {"skills": [{"name": "Melee", "level": 5}], "current_job": job},
+                "colonist_medical_info": {"hediffs": list(wounds)}}
+
+    beasts = [beast(7, "Squirrel", 12), beast(8, "Squirrel", 30), beast(9, "Cat", 11)]
+    bite = {"source_def_name": "Squirrel", "age_ticks": 100}
+    knife = {"thing_id": 50, "label": "knife", "def_name": "MeleeWeapon_Knife", "categories": ["WeaponsMelee"], "position": {"x": 14, "z": 10}}
+    rifle = {"thing_id": 51, "label": "rifle", "def_name": "Gun_Rifle", "categories": ["WeaponsRanged"], "position": {"x": 15, "z": 10}}
+    watched.update(detailed=[person(1, "Ana", 10, "Sow"), person(2, "Leo", 40, "Wait_Combat")], pawns=beasts, beasts=beasts,
+                   things=[knife, rifle, {**rifle, "thing_id": 52, "is_forbidden": True}], inventory={"equipment": []},
+                   colonists=[{"id": 1, "position": {"x": 10, "z": 10}}])
+
+    def look(tick: int) -> None:
+        watch._look(tick)
+        watch._arms()
+
+    look(1000)
+    assert "Ana (id 1, Melee 5, Shooting ?): unarmed" in watch.armory() and "knife (weapon 50, melee)" in watch.armory()
+    assert "STILL DRAFTED: Leo" in watch.text()
+    old = {"source_def_name": "Cat", "age_ticks": watch.FRESH + 1}
+    watched["detailed"][0] = person(1, "Ana", 10, "Sow", bite, old)
+    look(2000)
+    assert watch.armory() == ""  # the danger says it already
+    said = watch.text()
+    assert "squirrel (target 7) at x=12,z=10, health 100%, wounded Ana just now" in said and "target 8" not in said and "cat" not in said
+    assert said.index("Ana (id 1)") < said.index("Leo (id 2)") and "Melee 5" in said
+    assert "knife (weapon 50, melee)" in said and "weapon 51, ranged" in said and "52" not in said
+
+    with pytest.raises(ValueError, match="Enemies now: squirrel 7"):
+        watch.attack({"colonist_id": "1", "target": "the squirrel"})
+    watched["pawns"] = [*beasts, {"id": 1, "position": {"x": 60, "z": 10}}]
+    watch.attack({"colonist_id": "1", "target": 7, "weapon": 50})
+    assert [(b["job_def"], b["target_thing_id"], b["queue"]) for _, b in watched["posts"]] == [("Equip", 50, False), ("AttackMelee", 7, True)]
+    watched["posts"].clear()
+    watched["inventory"] = {"equipment": [rifle]}
+    watch.attack({"colonist_id": "1", "target": 7})
+    assert watched["posts"] == [("status", {"pawn_id": 1, "is_drafted": True}), (
+        "job", {"pawn_id": 1, "job_def": "Goto", "queue": False, "target_position": {"x": 27, "y": 0, "z": 10}})]
+
+    beasts[0]["health"] = 0.05
+    look(2100)
+    assert "health 5%" in watch.text()  # it may be running still
+    look(2600)
+    assert "STANDING, AND STILL DRAFTED: Leo" in watch.text() and 7 in watch._attackers  # it fell where it was
+    beasts[0]["position"]["x"] = 13
+    look(2700)
+    assert "squirrel (target 7) at x=13" in watch.text()
+
+    watch._events.append(("pawn_killed", {"pawn": {"id": 7}}))
+    watched.update(detailed=[person(1, "Ana", 10, "Sow")], pawns=beasts[1:])
+    look(3000)
+    assert watch.text() == ""
+
+    vest = {"thing_id": 53, "label": "flak vest (good 90%)", "def_name": "Apparel_FlakVest", "categories": [], "position": {"x": 20, "z": 10}}
+    watched["things"] += [vest, {**rifle, "thing_id": 54, "position": {"x": 11, "z": 10}}]
+    watched["posts"].clear()
+    for wanted in ("Gun_Rifle", 51, "Flak vest"):
+        watch.equip({"colonist_id": "1", "weapon": wanted})
+    assert [(b["job_def"], b["target_thing_id"]) for _, b in watched["posts"]] == [("Equip", 54), ("Equip", 51), ("Wear", 53)]
+    with pytest.raises(ValueError, match="nobody can take Gun_Minigun.*Gun_Rifle 54"):
+        watch.equip({"colonist_id": "1", "weapon": "Gun_Minigun"})
+
+
+def test_a_raid_is_everybody_around_its_leader_but_not_the_animals(watched: dict) -> None:
+    def pawn(i: int, kind: str, x: int) -> dict:
+        return {"id": i, "thing_id": i, "def_name": kind, "label": f"{kind} {i}", "position": {"x": x, "z": 10},
+                "categories": ["Animals"] if kind == "Deer" else []}
+
+    there = [pawn(21, "Human", 50), pawn(22, "Human", 52), pawn(23, "Deer", 51), pawn(24, "Human", 120)]
+    watched.update(detailed=[], pawns=there, beasts=there, things=[], inventory={})
+    watch._events.append(("letter_received", {"letter": {"label": "Raid", "def": "ThreatBig"}, "targets": {
+        "primaryLabel": "Joe", "primaryDefName": "Human", "primaryPos": "(50, 0, 10)"}}))
+    watch._look(1000)
+    assert set(watch._attackers) == {21, 22} and "Raid (Joe) at x=50,z=10" in watch.happened()
+
+
+def test_alerts_have_someone_in_charge_until_they_are_solved(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from types import SimpleNamespace as N
+
+    for name in ("_now", "_solved", "_tick"):
+        monkeypatch.setattr(alerts, name, [])
+
+    def state(tick: int, *found: tuple) -> N:
+        return N(colony=N(tick=tick), colonists=[N(colonist_id="5", name="Bob", position=(12, 14))], alerts=[
+            N(label=label, priority=p, explanation=why, target_ids=ids) for label, p, why, ids in found])
+
+    pen = ("Pen needed", "Medium", "Some of your tame animals\nare roamers.", [3485])
+    alerts.survey(state(100, pen, ("Colonist needs rescue", "Critical", "Carry them to a bed.", [5])))
+    said = alerts.text()
+    assert said.index("[Critical] Colonist needs rescue: Carry them to a bed. It is about Bob at x=12,z=14.") < said.index("Pen needed: Some of your tame animals are roamers.")
+    alerts.adopt([{"alert": "Colonists need rescue", "agent": "medical_officer", "doing": "bed for Bob"}, "nonsense",
+                  {"alert": "Pen needed", "agent": "nobody"}, {"alert": "", "agent": "medical_officer"}], {"medical_officer"})
+    assert "Carry them to a bed." in alerts.task("medical_officer") and "bed for Bob" in alerts.task("medical_officer")
+    assert alerts.task("construction_planner") == ""
+
+    alerts.survey(state(100))  # the same turn, thought again
+    assert len(alerts._now) == 2
+    alerts.survey(state(200, pen, ("2 colonists need rescue", "Critical", "Carry them to a bed.", [5])))
+    assert "turn 2 with it] 2 colonists need rescue" in alerts.text() and "You left it to medical_officer: bed for Bob" in alerts.text()
+    alerts.survey(state(300, pen))
+    assert "ALERTS SOLVED since the last turn: 2 colonists need rescue." in alerts.text() and alerts.task("medical_officer") == ""
+    alerts.adopt(None, set())
+    last = engine.Tail(sandbox / "harness.jsonl").read()[-1]
+    assert last["kind"] == "alerts" and [a["label"] for a in last["solved"]] == ["2 colonists need rescue"] and last["now"][0]["turns"] == 3
+
+
+def test_an_animal_is_followed_and_tried_until_it_is_ours(zoo: dict, sandbox: Path) -> None:
+    taming._look(zoo["tick"])
+    said = taming.text()
+    assert "- Alpaca x1: target 50, 28 cells away, wildness 25%, asks for Animals 2; gives WoolAlpaca every 10 days; needs a pen" in said
+    assert "Hare" not in said and "OUR ANIMALS: 1 Donkey" in said  # nobody is able to tame a hare
+    for who, target, why in ((2, 50, "asks for Animals 2 and Vivo has 1; the best is Bob"), (1, 60, "asks for Animals 8"), (1, 70, "not one"),
+                             (1, None, "nothing is not one"), (9, 50, "nobody")):
+        with pytest.raises(ValueError, match=why):
+            taming.tame({"colonist_id": who, "target": target})
+    taming.step()
+    assert not zoo["posts"]  # nothing was ordered
+
+    taming.tame({"colonist_id": 1, "target": 50})
+    zoo["job"] = "Ingest"
+    taming.step()
+    assert not zoo["posts"]  # lunch first
+    zoo["job"] = "Sow"
+    taming.step()
+    taming.step()
+    assert zoo["posts"] == [{"pawn_id": 1, "job_def": "Follow", "queue": False, "target_thing_id": 50}]
+    zoo["at"][1], zoo["refuse"] = (38, 10), True
+    taming.step()
+    assert taming._tasks[50]["tries"] == 0  # it sleeps: he stays there
+    zoo["refuse"] = False
+    taming.step()
+    assert zoo["posts"][1] == {"initiator_id": 1, "recipient_id": 50, "interaction_def_name": "TameAttempt"}
+    assert zoo["posts"][2]["job_def"] == "Goto" and "BEING TAMED: Bob after Alpaca 50, 1 attempts so far." in taming.text()
+    zoo["tick"] += taming.AGAIN - 1
+    taming.step()
+    assert len(zoo["posts"]) == 3  # the game allows one attempt every 12 hours
+    zoo["tick"] += 1
+    taming.step()
+    assert zoo["posts"][3]["job_def"] == "Follow"
+    taming.step()
+    zoo["faction"] = "PlayerColony"
+    taming.step()
+    assert not taming._tasks and engine.Tail(sandbox / "harness.jsonl").read()[-1] | {"ts": 0} == {
+        "ts": 0, "kind": "tamed", "who": "Bob", "what": "Alpaca", "tries": 2}
+    taming.step()
+    assert len(zoo["posts"]) == 6
+
+
+def test_taming_gives_way_to_danger_and_to_what_cannot_be(zoo: dict) -> None:
+    taming._look(0)
+    taming.tame({"colonist_id": 1, "target": 50})
+    watch._attackers[5] = {"name": "squirrel", "down": False}
+    taming.step()
+    assert not zoo["posts"]
+    watch._attackers.clear()
+    taming.step()
+    zoo["tick"] += taming.TIRED + 1
+    taming.step()
+    assert [p["job_def"] for p in zoo["posts"]] == ["Follow", "Goto"]  # it cannot be reached: back to work for a while
+    del zoo["at"][50]
+    taming.step()
+    assert not taming._tasks
+
+
+def test_a_wild_person_is_told_from_a_visitor(zoo: dict) -> None:
+    zoo["at"][80] = (200, 10)
+    watch._people[0]["skills"]["animals"] = 7
+    for name in ("Fizz", "Unknown"):
+        watch._events.append(("letter_received", {"letter": {"label": "Somebody comes", "def": "NeutralEvent"}, "ticks": 90_000 if name == "Fizz" else 40_000,
+                                                  "targets": {"primaryLabel": f"{name}<color=#999>, Sheriff</color>", "primaryDefName": "Human"}}))
+    watch._hear()
+    taming._look(zoo["tick"])
+    assert "Wild person" not in taming.text()  # nobody wild came
+    watch.strangers["Fizz"] = (90_000, "Wild woman wanders in")
+    taming._look(zoo["tick"])
+    assert "Wild person Fizz" in taming.text()
+    watch.strangers["Fizz"] = (90_000, "Llega una salvaje")
+    zoo["incidents"] = [{"incident_def": "WildManWandersIn", "days_since_occurred": 10_000 / 60_000}]
+    taming._look(zoo["tick"])
+    assert "- Wild person Fizz: target 80, 188 cells away, wildness 75%, asks for Animals 7; joins as one more colonist" in taming.text()
+    assert sum(a["kind"] == taming.WILD for a in taming._around.values()) == 1
+    assert "target" not in taming.text(False) and "resource_manager orders it" in taming.text(False)
+
+
+def test_prison_beds_are_set_once_and_the_fallen_are_captured(jail: dict, sandbox: Path) -> None:
+    from rimharness import prison
+
+    prison._look()
+    assert jail["loads"] == [] and prison._fallen.keys() == {40} and prison._held[50]["loyal"]  # nothing to set yet
+    said = prison.text()
+    assert "- Kopp (target 40) at x=30,z=10" in said and "no free prison bed: furnish" in said
+    assert "- Roach (target 50), health 100%, only held: loyal to their own people, will never join" in said
+    assert "Best Social: Vivo 9, Bob 3." in said
+    with pytest.raises(ValueError, match="no free prison bed: furnish"):
+        prison.capture({"colonist_id": 1, "target": 40})
+
+    layout.meant(jail["cells"], "PrisonCell")
+    prison._look()
+    assert len(jail["loads"]) == 1 and "\t" * 6 + "<forOwnerType>Prisoner</forOwnerType>\n" + "\t" * 5 + "</thing>" in jail["save"]
+    prison._look()
+    assert len(jail["loads"]) == 1  # the same beds are not set again
+    with pytest.raises(ValueError, match="41 is not somebody down who can be captured. There are: Kopp 40"):
+        prison.capture({"colonist_id": 1, "target": 41})
+    with pytest.raises(ValueError, match="never join: release or keep"):
+        prison.prisoner({"target": "roach", "do": "recruit"})
+
+    prison.capture({"colonist_id": 1, "target": "Kopp"})
+    prison.step()
+    assert jail["posts"][0][1]["job_def"] == "Goto" and "GOING TO CAPTURE: Vivo after Kopp." in prison.text()
+    prison.step()
+    assert len(jail["posts"]) == 2  # not closer: the order again
+    jail["at"][1] = (29, 10)
+    prison.step()
+    assert jail["posts"][2] == ("faction", {"pawn_id": 40, "make_prisoner": True}) and not prison._tasks
+    assert engine.Tail(sandbox / "harness.jsonl").read()[-1]["kind"] == "captured"
+
+    taken = "<interactionMode>MaintainOnly</interactionMode><resistance>12</resistance><recruitable>True</recruitable>"
+    jail["save"] = jail["save"].replace(_person(40, down=True), _person(40, guest=taken))
+    prison.prisoner({"target": 50, "do": "release"})
+    prison._look()
+    assert jail["save"].count("<interactionMode>AttemptRecruit<") == 1 and "<interactionMode>Release<" in jail["save"]
+    assert "- Kopp (target 40), health 100%, being invited to join: resistance 12.0" in prison.text()
+
+    layout.meant(jail["cells"], "Bedroom")  # the room has another use now
+    prison._look()
+    assert "forOwnerType" not in jail["save"]

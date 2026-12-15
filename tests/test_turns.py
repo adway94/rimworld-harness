@@ -1,0 +1,389 @@
+"""Offline tests of turns: orders, pushes, pauses, the chief, the app without a run."""
+
+from __future__ import annotations
+
+import ast
+import asyncio
+import inspect
+import json
+import os
+import re
+import subprocess
+import sys
+import time
+from collections import Counter
+from pathlib import Path
+from types import SimpleNamespace
+
+import httpx
+import pytest
+from rich.text import Text
+from textual.widgets import RichLog, Static
+
+from rimharness import (
+    agents, alerts, chief, control, engine, games, goals, guides, help, history, knowledge, layout, memory, models, prompts, quests,
+    screens, stock, supply, taming, watch, wiki,
+)
+from rimharness.app import MODES, HarnessApp, Picker, model_rows
+from helpers import kinds, lead, put, scenario
+
+
+def test_push_cancels_the_turn_and_thinks_again_with_the_order(sandbox: Path) -> None:
+    cancelled, seen = [], []
+
+    async def think() -> str:
+        seen.append(control.orders())
+        if len(seen) == 1:
+            put(sandbox, 1, False, (7, "build a wall"))
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelled.append(True)
+                raise
+        return "plan"
+
+    put(sandbox)
+    assert asyncio.run(control.turn(think, 0)) == "plan"
+    assert cancelled == [True] and seen == [[], ["build a wall"]]
+    assert kinds(sandbox) == ["thinking", "interrupted", "taken", "thinking"]
+
+
+def test_queue_waits(sandbox: Path) -> None:
+    seen, waited = scenario(sandbox)
+    assert seen == [["old"], ["old"]] and waited >= 2
+
+
+def test_steer_joins_without_cancelling_and_hurries_the_next_turn(sandbox: Path) -> None:
+    seen, waited = scenario(sandbox, (3, "also this", "steer"))
+    assert seen == [["old"], ["also this", "old"]] and waited < 1
+    assert "interrupted" not in kinds(sandbox)
+
+
+def test_steer_that_reaches_everyone_does_not_hurry(sandbox: Path) -> None:
+    _, waited = scenario(sandbox, (3, "also this", "steer"), role="map_analyst")
+    assert waited >= 2
+
+
+def test_interrupt_replaces_the_orders_in_force_and_leaves_the_queue(sandbox: Path) -> None:
+    seen, waited = scenario(sandbox, (3, "first try", "interrupt"), (4, "only this", "interrupt"))
+    assert seen == [["old"], ["only this"], ["only this"]] and waited >= 2
+    taken = [e for e in engine.Tail(sandbox / "harness.jsonl").read() if e["kind"] == "taken"]
+    assert taken[-1]["dropped"] == ["old", "first try"]
+    assert [o["id"] for o in control._new()] == [2]
+
+
+@pytest.mark.parametrize("mode", ["steer", "interrupt"])
+def test_steer_and_interrupt_cut_the_wait(sandbox: Path, mode: str) -> None:
+    async def pause() -> None: ...
+
+    put(sandbox, 0, False, (1, "now", mode))
+    t = time.monotonic()
+    asyncio.run(control.wait(20, pause))
+    assert time.monotonic() - t < 2
+
+
+@pytest.mark.parametrize("answered", [True, False])
+def test_an_alarm_is_answered_while_the_turn_keeps_its_time(sandbox: Path, monkeypatch: pytest.MonkeyPatch, answered: bool) -> None:
+    monkeypatch.setattr(control, "ALARM_S", 0.5)
+    looks, heard = iter(["Ana is hurt"]), []
+
+    async def pause() -> None: ...
+
+    async def answer(reason: str) -> bool:
+        heard.append(reason)
+        await asyncio.sleep(1)  # the game stands still meanwhile
+        return answered
+
+    put(sandbox, 0)
+    t = time.monotonic()
+    asyncio.run(control.wait(2, pause, lambda: next(looks, ""), answer))
+    took = time.monotonic() - t
+    assert heard == ["Ana is hurt"] and "alarm" in kinds(sandbox)
+    assert took >= 2.9 if answered else took < 1.8  # the game still ran its 2 seconds, or the turn ended there
+
+
+def test_orders_expire() -> None:
+    folder = Path(engine.CONFIG).parent
+
+    async def think() -> list[str]:
+        return control.orders()
+
+    async def go() -> list[list[str]]:
+        put(folder, 0, False, (1, "x"))
+        return [await control.turn(think, i) for i in range(control.ORDER_TURNS + 1)]
+
+    assert asyncio.run(go()) == [["x"]] * control.ORDER_TURNS + [[]]
+
+
+def test_push_during_the_wait_or_the_execution_cuts_the_wait(sandbox: Path) -> None:
+    async def pause() -> None: ...
+
+    put(sandbox, 1)
+    t = time.monotonic()
+    asyncio.run(control.wait(20, pause))
+    assert time.monotonic() - t < 2
+
+
+def test_pause_holds_until_resumed(sandbox: Path) -> None:
+    calls = []
+
+    async def pause() -> None:
+        calls.append("game paused")
+
+    async def go() -> None:
+        put(sandbox, 0, True)
+        held = asyncio.create_task(control.wait(20, pause))
+        await asyncio.sleep(0.6)
+        assert not held.done() and calls == ["game paused"]
+        put(sandbox)
+        await asyncio.wait_for(held, 10)
+
+    asyncio.run(go())
+
+
+def test_stopping_does_not_wait_for_a_slow_call() -> None:
+    import threading
+
+    stop = threading.Event()
+    threading.Timer(0.3, stop.set).start()
+    t = time.monotonic()
+    with pytest.raises(engine.Cancelled):
+        engine.interruptible(lambda: time.sleep(15), stop)
+    assert time.monotonic() - t < 3
+
+
+def test_app_queue_edit_push_and_run(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    async def go() -> None:
+        app = HarnessApp()
+        async with app.run_test(size=(120, 40)) as pilot:
+            box = app.query_one("#prompt")
+
+            async def enter(s: str) -> None:
+                box.value = s
+                await pilot.press("enter")
+                await pilot.pause()
+
+            await enter("build a cabin")
+            await enter("plant rice")
+            await pilot.press("up")  # recall the last one to fix it
+            assert box.value == "plant rice" and [o["text"] for o in app.queue] == ["build a cabin"]
+            await enter("plant corn")
+            await enter("/remove 1")
+            assert [o["text"] for o in app.queue] == ["plant corn"]
+            await enter("/steer too early")  # without a run there is nothing to steer
+            assert app.queue.pop()["mode"] == "queue"
+            await enter("/goal survive")
+            assert goals.read_goal() == "survive"
+
+            # a run whose RLE is a stand-in process
+            run = engine.Run({**app.cfg, "turns": 2})
+            run.proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+            monkeypatch.setattr(run, "start", lambda *a: None)
+            app.run_ = run
+            app.launch(run, 1, games.Loaded("Test", "", 3, 0))
+            box.value = "fire!"
+            await pilot.press("ctrl+s")
+            c = json.loads((run.dir / "control.json").read_text(encoding="utf-8"))
+            assert c["push"] == 1 and [o["text"] for o in c["orders"]] == ["plant corn", "fire!"]
+            with open(run.dir / "harness.jsonl", "w", encoding="utf-8") as f:
+                f.write(json.dumps({"ts": 1, "kind": "taken", "ids": [o["id"] for o in c["orders"]]}) + "\n")
+                f.write(json.dumps({"ts": 2, "kind": "thinking", "turn": 1, "active": []}) + "\n")
+            app.poll()
+            assert app.queue == [] and app.state.startswith("thinking")
+            modes = []
+            for _ in range(3):
+                await pilot.press("shift+tab")
+                modes.append(app.cfg["mode"])
+            assert modes == ["steer", "interrupt", "queue"] and app.focused is box
+            await enter("/mode steer")
+            assert engine.load_config()["mode"] == "steer" and "steer" in str(box.border_title)
+            await enter("by mode")
+            await enter("/interrupt one off")
+            c = json.loads((run.dir / "control.json").read_text(encoding="utf-8"))
+            assert [(o["text"], o["mode"]) for o in c["orders"]] == [("by mode", "steer"), ("one off", "interrupt")]
+            await enter("/pause")
+            assert json.loads((run.dir / "control.json").read_text(encoding="utf-8"))["paused"] is True
+            await enter("/stop")
+            assert app.run_ is None and run.proc.poll() is not None
+
+            app.pick_model({"off": [], "box": [("m1", ""), ("m2", "loaded")]})
+            await pilot.pause()
+            assert isinstance(app.screen, Picker)
+            await pilot.press("down", "enter")
+            await pilot.pause()
+            assert (app.cfg["server"], app.cfg["model"]) == ("box", "m2")
+
+    asyncio.run(go())
+
+
+def test_every_call_from_thread_callback_is_a_plain_method() -> None:
+    """Textual wraps the callback in a partial and counts its parameters with inspect.signature,
+    which refuses built-in methods: a self.names.update crashed the app on the first turn."""
+    cls = ast.parse(inspect.getsource(HarnessApp)).body[0]
+    methods = {n.name for n in cls.body if isinstance(n, ast.FunctionDef | ast.AsyncFunctionDef)}
+    bad = []
+    for node in ast.walk(cls):
+        if (isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "call_from_thread" and node.args):
+            cb = node.args[0]
+            if not (isinstance(cb, ast.Attribute) and isinstance(cb.value, ast.Name) and cb.value.id == "self"
+                    and cb.attr in methods):
+                bad.append(ast.unparse(cb))
+    assert not bad, f"call_from_thread only takes methods of the app, Textual cannot inspect others: {bad}"
+
+
+def test_the_side_panel_scrolls() -> None:
+    from textual.containers import ScrollableContainer
+
+    async def go() -> None:
+        app = HarnessApp()
+        async with app.run_test() as pilot:
+            side = app.query_one("#side")
+            assert isinstance(side, ScrollableContainer)
+            app.query_one("#side_text", Static).update(Text("\n".join(str(i) for i in range(400))))
+            await pilot.pause()
+            assert side.virtual_size.height > side.size.height
+            side.scroll_to(y=50, animate=False)
+            await pilot.pause()
+            assert side.scroll_offset.y == 50
+
+    asyncio.run(go())
+
+
+def test_failed_orders_come_back_to_every_agent() -> None:
+    step = SimpleNamespace(proposals=[SimpleNamespace(role="resource_manager", summary="cut wood")])
+    refused = SimpleNamespace(action_type="work_priority", parameters={"type": "Hauling"}, success=False,
+                              error="Cannot set priority for disabled work type Hauling on pawn Contreras")
+    goals.remember(step, SimpleNamespace(outcomes=[refused]))
+    assert goals.last_failures()
+    ext = prompts.extend("construction_planner")
+    assert "FAILED ORDERS" in ext and "Hauling" in ext
+    goals.remember(step, SimpleNamespace(outcomes=[
+        SimpleNamespace(action_type="blueprint", parameters=None, success=True, error="")]))
+    assert goals.last_failures()  # it is not asked for again as soon as it is out of sight
+    for _ in range(goals.REMEMBER_TURNS):
+        goals.remember(step, SimpleNamespace(outcomes=[]))
+    assert not goals.last_failures() and "FAILED ORDERS" not in prompts.extend("construction_planner")
+
+
+def test_names_reach_the_screen_through_textual(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(engine, "game",
+                        lambda *a, **k: [{"id": 1, "name": "Ruta"}, {"id": 2, "name": "Yuki"}])
+
+    async def go() -> None:
+        app = HarnessApp()
+        async with app.run_test() as pilot:
+            app.load_names()
+            for _ in range(100):
+                await pilot.pause(0.02)
+                if app.names:
+                    break
+            assert app.names == {"1": "Ruta", "2": "Yuki"}
+
+    asyncio.run(go())
+
+
+def test_closing_while_a_thread_reports_does_not_freeze(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The thread waited for the app and the app for the thread."""
+    async def go() -> None:
+        app = HarnessApp()
+        async with app.run_test() as pilot:
+            def late(*a: object, **k: object) -> list[dict]:
+                while app.is_running and not app._closing:
+                    time.sleep(0.01)
+                return [{"id": 1, "name": "Ruta"}]
+
+            monkeypatch.setattr(engine, "game", late)
+            app.load_names()
+            await pilot.pause(0.1)
+
+    t = time.monotonic()
+    asyncio.run(asyncio.wait_for(go(), 20))
+    assert time.monotonic() - t < 10
+
+
+def test_the_chief_sends_only_the_work_that_changes(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    answer = json.dumps({"priorities": ["wood"], "tasks": {"resource_manager": "Cut 10 trees", "quest_runner": None}, "work": {
+        "bob": {"PlantCutting": 1, "Hauling": 3}, "8": {"Cooking": 1}, "Nobody": {"Mining": 1}}})
+    crew, state = lead(monkeypatch, answer, {"7": {"PlantCutting": 3, "Hauling": 3}, "8": {"Cooking": 1}})
+    plan = asyncio.run(chief.review(crew, state))
+    assert [(a.target_colonist_id, a.parameters) for a in plan.actions] == [("7", {"PlantCutting": 1})]
+    assert all(a.ALLOWED_ACTIONS == {"craft", "no_action"} for a in crew._role_agents)
+    assert "Can't do: Firefighter" in crew.asked[0] and "Ana: skills none. Set to 1: Cooking" in crew.asked[0]
+    assert "YOUR TASK: Cut 10 trees" in prompts.extend("resource_manager")
+    assert "nothing this turn" in prompts.extend("quest_runner") and "CHIEF" not in prompts.extend("map_analyst")
+    assert asyncio.run(chief.review(crew, state)) is plan and len(crew.asked) == 1  # thinking again, nothing new for it
+    control._active.append({"id": 1, "text": "hide", "left": 2})
+    asyncio.run(chief.review(crew, state))
+    assert len(crew.asked) == 2 and "<<<hide>>>" in crew.asked[1] and "1. wood" not in crew.asked[1]
+
+
+def test_without_a_chief_everyone_sets_work_again(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    good = json.dumps({"priorities": ["wood"], "tasks": {}})
+    crew, state = lead(monkeypatch, good, {})
+    asyncio.run(chief.review(crew, state))
+    assert "work_priority" not in crew._role_agents[0].ALLOWED_ACTIONS
+    bad, state = lead(monkeypatch, "I would rather not", {})
+    bad._role_agents, state.colony.tick = crew._role_agents, 2
+    assert asyncio.run(chief.review(bad, state)) is None
+    assert "work_priority" in crew._role_agents[0].ALLOWED_ACTIONS and "CHIEF" not in prompts.extend("resource_manager")
+    assert kinds(sandbox) == ["chief", "alerts", "chief_error", "alerts"]
+    assert len(bad.asked) == 2 and "YOUR PREVIOUS ANSWER WAS NO USE" in bad.asked[1] and "I would rather not" in bad.asked[1]
+
+
+@pytest.mark.parametrize(("job", "params", "sent"), [
+    ("LayDown", {}, ["rest"]),
+    ("LayDown", {"bed_rest": False}, [True, False]),
+    ("Sow", {"bed_rest": False}, []),  # up already: do not interrupt the work
+])
+def test_ending_a_rest_gets_them_up(job: str, params: dict, sent: list) -> None:
+    from rle.orchestration.action_executor import ActionExecutor
+
+    said: list = []
+
+    class Client:
+        async def assign_bed_rest(self, cid: str, bed_building_id: int | None = None) -> None:
+            said.append("rest")
+
+        async def draft_colonist(self, cid: str, on: bool) -> None:
+            said.append(on)
+
+    executor = ActionExecutor(Client())  # type: ignore[arg-type]
+    executor._tick_state = SimpleNamespace(colonists=[SimpleNamespace(colonist_id="7", current_job=job, is_drafted=False)])
+    asyncio.run(executor._h_bed_rest("7", params))
+    assert said == sent
+
+
+def test_help_covers_every_command(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    source = (Path(engine.__file__).parent / "app_input.py").read_text(encoding="utf-8")
+    handled = set(re.findall(r'"(/[a-z]+)"', source[source.index("def command("):])) | {f"/{m}" for m in MODES}
+    assert handled == set(help.COMMANDS)  # one that is not explained, or explained and gone
+    readme = (Path(engine.__file__).parents[2] / "README.md").read_text(encoding="utf-8")
+    assert not [c for c in help.COMMANDS if f"`{c}" not in readme]
+
+    said = "\n".join(x for x, _ in help.lines())
+    assert all(c in said for c in help.COMMANDS) and "?question" in said
+    assert help.lines("/steer")[0][0].startswith("/steer: steer with one order") and len(help.lines("steer")) == 2
+    assert "Shift+Tab chooses" in help.lines("orders")[1][0] and help.lines("games")[0][0] == "GAMES"
+    assert help.lines("/games")[0][0].startswith("/games: choose") and "Ctrl+S" in str(help.lines("keys"))
+    assert "no help about 'dragons'" in help.lines("dragons")[0][0]
+
+    async def go() -> str:
+        app = HarnessApp()
+        async with app.run_test(size=(140, 50)) as pilot:
+            for s in ("/help watch", "/stear left", "/interval", "/interval 45"):
+                app.query_one("#prompt").value = s
+                await pilot.press("enter")
+            return "\n".join(line.text for line in app.query_one("#log", RichLog).lines)
+
+    text = asyncio.run(go())
+    assert "SEEING WHAT HAPPENS" in text and "Did you mean /steer?" in text and "runs 180 s between turns" in text
+    assert engine.load_config()["interval"] == 45
+
+
+def test_the_time_between_turns_can_change_while_the_game_runs(monkeypatch: pytest.MonkeyPatch, sandbox: Path) -> None:
+    monkeypatch.setattr(control, "_last", {})
+    assert control.interval(180) == 180
+    (sandbox / "control.json").write_text(json.dumps({"interval": 300}), encoding="utf-8")
+    assert control.interval(180) == 300
+    assert engine.DEFAULTS["interval"] >= 120  # the AI takes minutes to think: the game should run about as long

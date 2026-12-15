@@ -35,7 +35,8 @@ pauses it and asks only the agents it concerns (`hooks.alarm`, RLE's `answer_ala
 
 | File | Role |
 | --- | --- |
-| `app.py`, `screens.py` | The screen, commands and dialogs |
+| `app.py`, `screens.py` | The screen and the run; dialogs, colors and modes |
+| `app_events.py`, `app_menus.py`, `app_input.py` | Parts of the app class: what RLE reports; the windows for games, runs, agents and models; what the player types and every command |
 | `engine.py` | App settings, HTTP to the game and the models, the RLE process, keeping the computer awake |
 | `models.py` | `data/models.toml`: servers and per-model settings |
 | `games.py` | Choosing, creating, loading, saving; turn snapshots; why the game does not answer |
@@ -46,7 +47,8 @@ pauses it and asks only the agents it concerns (`hooks.alarm`, RLE's `answer_ala
 | `control.py` | RLE side of orders, interruptions and pauses; never plays a failed turn |
 | `prompts.py` | What is added to every agent prompt: goal, orders, refused orders, game facts |
 | `sites.py` | Free places to build and farm, and where the trees are, worked out every turn |
-| `layout.py` | The base seen whole: lots, drawing, review of each room, and the `room`, `demolish` and `floor` actions |
+| `layout.py` | The base seen whole: lots, what stands and what is ordered, read from the game every turn |
+| `layout_review.py`, `layout_orders.py` | Parts of `layout.py`: the review of each room and the drawing; the `room`, `demolish` and `floor` actions. They reach its memory as `layout.X` |
 | `history.py` | Reads the files of a run into turns: times, tokens, orders. The live screen and `/turns` share it |
 | `supply.py` | What the ordered buildings still need, and the agent who gets it |
 | `stock.py` | What the colony really has, suggested reserves, and the `craft` action |
@@ -74,7 +76,9 @@ clone of the tag; the CI does exactly that. Prefer code here plus one hook over 
 $env:PYTHONPATH = "src"; RLE\.venv\Scripts\python -m pytest tests
 ```
 
-- `test_harness.py`: units, and the app without a run.
+- `test_turns.py`, `test_watch.py`, `test_base.py`, `test_knowledge.py`, `test_games.py`: units by topic, and the app
+  without a run. Their fixtures are in `conftest.py` (`sandbox` starts every module from nothing) and the pretend
+  colony pieces (`Ground`, `Bench`, `Crew`...) in `helpers.py`.
 - `test_settings.py`: model settings, examples, the privacy guard.
 - `test_end_to_end.py`: the real app and RLE play turns against `fake_world.py`, a pretend game and model over HTTP.
 

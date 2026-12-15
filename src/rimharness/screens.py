@@ -17,6 +17,17 @@ from textual.widgets.option_list import Option
 from rimharness import agents, games, history
 from rimharness.history import amount, clock
 
+GOLD = "#e8b15c"
+PURPLE = "#b48eff"
+STEP_MARKS = {"done": ("✔", "green"), "doing": ("▸", "cyan"), "blocked": ("✖", "red"), "todo": ("·", "grey62")}
+
+MODES = {
+    "queue": ("waits for the next turn", PURPLE),
+    "steer": ("adds to what the AI is doing, without discarding it", "#6cc3d5"),
+    "interrupt": ("drops what the AI is doing and the previous orders, and does this now", "#ff8f5a"),
+}
+
+
 Row = tuple[Text, Any]  # what it shows, what it returns; None can't be chosen
 
 
