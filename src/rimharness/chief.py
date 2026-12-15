@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import agents, alerts, control, engine, goals, guides, knowledge, layout, memory, places, prison, quests, requests, stock, supply, taming, tools, watch
+from rimharness import agents, alerts, control, engine, goals, guides, knowledge, layout, ledger, memory, places, prison, quests, requests, stock, supply, taming, tools, watch
 
 logger = logging.getLogger("rimharness")
 NAME = "colony_chief"
@@ -241,6 +241,8 @@ def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now
         parts.append(wounds)
     if short := food(now):
         parts.append(short)
+    if when := ledger.calendar():
+        parts.append(when)
     parts[:0] = [x for x in (watch.text(), alerts.text(), watch.happened()) if x]
     if problems := layout.problems():
         parts.append("PROBLEMS OF THE BASE:\n" + "\n".join(f"- {x}" for x in problems))

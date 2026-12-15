@@ -13,6 +13,8 @@ import logging
 import os
 import re
 from pathlib import Path
+
+import httpx
 from typing import Any
 
 from rimharness import DATA, engine, memory, prison, stock, watch
@@ -20,6 +22,8 @@ from rimharness import DATA, engine, memory, prison, stock, watch
 logger = logging.getLogger("rimharness")
 FOLDER = DATA / "ledger"
 _last: dict[str, int] = memory.keep({}, "ledger._last")  # game -> tick of its last line written
+_climate: dict[str, Any] = memory.keep({}, "ledger._climate")  # the date and the year's temperatures, with a newer mod
+CLIMATE = "/api/v1/map/climate"  # a newer RIMAPI
 LEAVE_OUT = {"map": {"structures", "ore_deposits", "terrain"}, "research": {"available"}}  # big, and kept elsewhere
 
 
@@ -35,7 +39,7 @@ def record(state: Any, date: str | None) -> dict[str, Any]:
         stock={"near": dict(stock._have), "far": dict(stock._away)},
         lying=[{k: v for k, v in g.items() if k != "ids"} | {"at": g["at"][:3]} for g in stock._lying],
         attackers=[{"def": a.get("def"), "name": a.get("name"), "at": a.get("at"), "did": a.get("did")} for _, a in watch._standing()],
-        prisoners=list(prison._held.values()))
+        prisoners=list(prison._held.values()), climate=dict(_climate) or None)
     return line
 
 
@@ -53,6 +57,12 @@ def _games() -> tuple[str, str]:
 
 def write(state: Any, date: str | None) -> None:
     """Add this turn to the game's ledger. A failure is logged and the turn goes on."""
+    _climate.clear()
+    if engine.offers(CLIMATE):
+        try:
+            _climate.update(engine.game("GET", CLIMATE + "?map_id=0", 10) or {})
+        except (httpx.HTTPError, ValueError):
+            logger.warning("could not read the climate", exc_info=True)
     source, game = _games()
     if not game:
         return
@@ -148,3 +158,28 @@ def trends() -> str:
         return ""
     return "TRENDS (from this game's own history; tools: trend for any other number):\n" + "\n".join(
         "- " + trend(w) for w in WATCHED)
+
+
+def calendar() -> str:
+    """Today, and when the growing season ends or starts and the cold comes, from the game's climate."""
+    c = _climate
+    twelfths = c.get("twelfths") or []
+    if not twelfths or c.get("twelfth") not in [x["twelfth"] for x in twelfths]:
+        return ""
+    i = [x["twelfth"] for x in twelfths].index(c["twelfth"])
+    left = 5 - (int(c.get("day", 1)) - 1) % 5  # days to the end of this twelfth, today included
+    now = twelfths[i]
+    change = next(((k, twelfths[(i + k) % 12]) for k in range(1, 12) if twelfths[(i + k) % 12]["growing"] != now["growing"]), None)
+    if change is None:
+        season = "Crops grow all year here." if now["growing"] else "Crops never grow outdoors here: the average is never 6 to 42 C."
+    else:
+        k, then = change
+        days = left + 5 * (k - 1)
+        season = (f"Crops grow now; the growing season ends in {days} days, when {then['quadrum']} {then['days']} averages "
+                  f"{then['average_temperature']:.0f} C." if now["growing"] else
+                  f"Crops do not grow now ({now['average_temperature']:.0f} C on average); they grow again in {days} days, "
+                  f"from {then['quadrum']} {then['days']}.")
+    cold, hot = min(twelfths, key=lambda x: x["average_temperature"]), max(twelfths, key=lambda x: x["average_temperature"])
+    return (f"CALENDAR: today {c.get('quadrum')} {c.get('day')}, {c.get('season')}, {float(c.get('outdoor_temperature', 0)):.0f} C "
+            f"outdoors. {season} Coldest: {cold['quadrum']} {cold['days']}, {cold['average_temperature']:.0f} C on average; "
+            f"hottest: {hot['quadrum']} {hot['days']}, {hot['average_temperature']:.0f} C.")

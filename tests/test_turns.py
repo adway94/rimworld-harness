@@ -553,3 +553,24 @@ def test_a_newer_mod_lists_the_plans_the_game_has(monkeypatch: pytest.MonkeyPatc
             "The same thing planned 5 times: one may be enough") in said
     assert "- Wall x2 (1 frame, 1 blueprint) at x=1,z=2; x=1,z=3" in said and "Wall x2 (1 frame, 1 blueprint) at x=1,z=2; x=1,z=3." not in said
     assert "- Steel: 300 of 525" in said
+
+
+def test_the_calendar_says_when_the_growing_season_ends(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import ledger
+    temps = [8, 14, 20, 26, 28, 24, 16, 9, 3, -5, -12, -2]  # Aprimay 1-5 first
+    quadrums = ["Aprimay", "Jugust", "Septober", "Decembary"]
+    climate = {"quadrum": "Septober", "day": 7, "season": "fall", "outdoor_temperature": 11.2, "twelfth": "Eighth",
+               "twelfths": [{"twelfth": n, "quadrum": quadrums[i // 3], "days": f"{i % 3 * 5 + 1}-{i % 3 * 5 + 5}",
+                             "average_temperature": temps[i], "growing": 6 <= temps[i] <= 42}
+                            for i, n in enumerate(["First", "Second", "Third", "Fourth", "Fifth", "Sixth", "Seventh", "Eighth",
+                                                   "Ninth", "Tenth", "Eleventh", "Twelfth"])]}
+    monkeypatch.setattr(engine, "_routes", {ledger.CLIMATE})
+    monkeypatch.setattr(engine, "game", lambda *a, **k: climate)
+    ledger.write(None, None)  # no game chosen: nothing is written, the climate is read all the same
+    assert ledger.calendar() == ("CALENDAR: today Septober 7, fall, 11 C outdoors. Crops grow now; the growing season ends in "
+                                 "4 days, when Septober 11-15 averages 3 C. Coldest: Decembary 6-10, -12 C on average; "
+                                 "hottest: Jugust 6-10, 28 C.")
+    climate["twelfth"], climate["day"] = "Eleventh", 6
+    ledger.write(None, None)
+    assert "Crops do not grow now (-12 C on average); they grow again in 10 days, from Aprimay 1-5." in ledger.calendar()
+    assert "CALENDAR" in prompts.extend("resource_manager") and "CALENDAR" not in prompts.extend("defense_commander")
