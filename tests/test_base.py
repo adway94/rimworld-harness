@@ -462,6 +462,19 @@ def test_what_is_not_researched_comes_back_with_the_project(monkeypatch: pytest.
     assert layout.locked("Battery") == []
 
 
+def test_sizes_and_research_come_worked_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import prompts
+
+    world = Ground(monkeypatch)
+    world.stands = [("Wall", x, z) for x in range(50, 55) for z in range(50, 56) if x in (50, 54) or z in (50, 55)]
+    layout._look((60, 60))
+    room = next(r for r in layout._seen["rooms"])
+    assert layout._where(room).endswith("(inside x=51..53, z=51..54: 3x4, 12 cells)")
+    layout._researched[:] = [{"Electricity", "Batteries"}]
+    assert "RESEARCH DONE (2): Batteries, Electricity. Anything else is not researched." in prompts._extend("construction_planner")
+    assert "RESEARCH DONE" not in prompts._extend("map_analyst")
+
+
 def test_a_room_gets_the_furniture_of_its_kind_where_it_fits(monkeypatch: pytest.MonkeyPatch) -> None:
     from rimharness import places
 

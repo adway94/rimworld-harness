@@ -63,6 +63,9 @@ def _extend(role: str) -> str:
             + f"\n  {q['description']}" for q in asking))
     if hint := tools.text(role):
         p.append(hint)
+    if role != "map_analyst" and layout._researched:  # they asked themselves "is it researched?" over a thousand times a night
+        done = sorted(layout._researched[0])
+        p.append(f"RESEARCH DONE ({len(done)}): " + (", ".join(done) or "nothing yet") + ". Anything else is not researched.")
     if role != "map_analyst":
         if "tame" in can and (animals := taming.text()):
             p.append(animals)

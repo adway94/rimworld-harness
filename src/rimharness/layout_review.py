@@ -95,7 +95,8 @@ def _door_at(c: layout.Cell | None) -> str:
 
 def _where(room: dict[str, Any]) -> str:
     b = room["box"]
-    return f"{room['name']} (inside x={b[0]}..{b[2]}, z={b[1]}..{b[3]})"
+    w, h = b[2] - b[0] + 1, b[3] - b[1] + 1  # worked out here: the agents did it by hand hundreds of times a night
+    return f"{room['name']} (inside x={b[0]}..{b[2]}, z={b[1]}..{b[3]}: {w}x{h}, {len(room['cells'])} cells)"
 
 
 def _state_of(room: dict[str, Any]) -> str:
