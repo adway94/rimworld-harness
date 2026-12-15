@@ -352,6 +352,20 @@ def test_games_never_write_over_yours_and_explain_errors(sandbox: Path, monkeypa
         games.ensure_ready()
 
 
+def test_a_new_colony_waits_while_the_game_is_busy_landing_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    import threading
+    asked: list[str] = []
+
+    def game(method: str, path: str, *args: object) -> None:
+        asked.append(path)
+        if "speed" in path and asked.count(path) < 3:  # what the real game answered right after the map appeared
+            raise httpx.HTTPStatusError("busy", request=httpx.Request(method, path), response=httpx.Response(409))
+    monkeypatch.setattr(engine, "game", game)
+    monkeypatch.setattr(games.time, "sleep", lambda s: None)
+    games._run_a_moment(threading.Event())
+    assert asked.count("/api/v1/game/speed?speed=3") == 3
+
+
 def test_turn_snapshots_keep_only_the_newest(sandbox: Path) -> None:
     games.SAVES.mkdir()
     for turn in range(1, 6):

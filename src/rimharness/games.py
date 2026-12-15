@@ -405,11 +405,28 @@ def create(name: str, storyteller: str, difficulty: str, seed: str, say: Say, st
     _settled(stop)
     say("Landing the colonists...")
     close_dialogs()
-    engine.game("POST", "/api/v1/game/speed?speed=3")
-    time.sleep(8)
+    _run_a_moment(stop)
     engine.pause_game()
     _unforbid()
     save(name)
+
+
+def _run_a_moment(stop: threading.Event) -> None:
+    """Let the colonists land. Right after the map appears the game may still refuse a speed (409): it is busy."""
+    for _ in range(30):
+        if stop.is_set():
+            raise engine.Cancelled
+        try:
+            engine.game("POST", "/api/v1/game/speed?speed=3")
+            break
+        except httpx.HTTPStatusError as exc:
+            if exc.response.status_code != 409:
+                raise
+            close_dialogs()
+            time.sleep(1)
+    else:
+        raise Problem("The new colony is there, but the game would not let it run for a moment to land the colonists.")
+    time.sleep(8)
 
 
 def close_dialogs() -> None:
