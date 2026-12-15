@@ -3,7 +3,7 @@
 import asyncio
 from typing import Any
 
-from rimharness import agents, alerts, control, goals, guides, layout, places, prison, sites, stock, supply, taming, tools, watch
+from rimharness import agents, alerts, chief, control, goals, guides, layout, places, prison, sites, stock, supply, taming, tools, watch
 from rimharness.agents import refresh
 from rimharness.chief import quiet, review
 from rimharness.control import turn
@@ -48,7 +48,10 @@ async def alarm(state: Any, reason: str) -> tuple[Any, list[str] | None]:
 
     None: nobody alone, the turn ends. An empty list: it is already in hand, the game goes on."""
     state = await stock.survey(await watch.survey(state))
-    roles = watch.answers(agents.load(), alerts.owner)
+    team = agents.load()
+    roles = watch.answers(team, alerts.owner)
+    if roles is None and (label := watch.unowned()):  # a critical alert nobody has: the chief says who, alone
+        roles = await chief.designate(state, label, team)
     if roles is not None:
         watch.answering(reason, roles)
     control.report("subturn", reason=reason, roles=roles)

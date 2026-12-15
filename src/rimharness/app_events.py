@@ -105,6 +105,11 @@ class Events:
                          + (f". Now it is {e['date']}." if e.get("date") else "."), "grey62")
         elif kind == "chief":
             self.on_chief(e)
+        elif kind == "designated":
+            name, color = self.roster["colony_chief"]
+            title = self.roster.get(e.get("agent") or "", ("", ""))[0]
+            self.say(Text.assemble((f"{name}  ", color), f"{e['alert']}: " + (f"{title or e['agent']} answers it. " if e.get("agent")
+                                   else "it concerns everybody, the turn ends. "), (e.get("doing") or "", "grey62")))
         elif kind == "chief_error":
             self.agents["colony_chief"] = "failed"
             self.say(f"Chief  did not answer, so each agent decides on its own this turn ({e['reason']})", "red")

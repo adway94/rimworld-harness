@@ -167,6 +167,10 @@ class History:
             t.needs = e.get("needs") or []
         elif kind == "goal":
             t.note = e.get("note") or ""
+        elif kind == "designated":  # the chief named who answers an alert, while the game ran: its tokens count
+            a, usage = t.agents.setdefault(CHIEF, Share()), e.get("usage") or {}
+            a.read += int(usage.get("prompt_tokens") or 0)
+            a.wrote += int(usage.get("completion_tokens") or 0)
         elif kind in ("chief", "chief_error"):
             a, usage = t.agents.setdefault(CHIEF, Share()), e.get("usage") or {}
             a.seconds = float(e.get("seconds") or ts - self._thinking)

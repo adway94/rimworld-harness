@@ -186,6 +186,11 @@ def answers(team: list[Any], owner: Callable[[str], str]) -> list[str] | None:
     return None
 
 
+def unowned() -> str:
+    """The game alert of the last alarm, when it is one: nobody may be in charge of it yet."""
+    return str(_alarm.get("alert") or "") if _alarm.get("kind") == "alert" else ""
+
+
 def answering(reason: str, roles: list[str]) -> None:
     _answering.update(reason=reason, roles=roles)
 

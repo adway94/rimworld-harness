@@ -60,6 +60,7 @@ class World:
         self.events: list[tuple[str, Any]] = []  # what the game announces, as (kind, data)
         self.creatures: dict[tuple[int, int], dict[str, Any]] = {}  # what things-at finds on a cell besides plans
         self.quiet = False  # the chief sees nothing to order
+        self.designated: dict[str, Any] = {"agent": None, "doing": "it concerns everybody"}  # who answers an unowned alert
         self.farms: list[dict[str, Any]] = []
         self.bills: list[dict[str, Any]] = []  # of the only workbench, a campfire
         people = [{**c, "id": 11 + i, "colonist_id": str(11 + i)}
@@ -212,7 +213,7 @@ class World:
         if who in self.mute:
             return None
         calm = {"quiet": True, "priorities": ["The rice grows"], "tasks": {}}
-        plan = (calm if self.quiet else STEPS) if who == "chief" else {
+        plan = (self.designated if "no agent is in charge of" in text else calm if self.quiet else STEPS) if who == "chief" else {
             "actions": self.orders.get(who, [{"action_type": "no_action", "parameters": {}, "reason": "all good"}]),
             "summary": f"{who} is on it.", "confidence": 0.8, "to_chief": f"{who} needs hands"}
         return {"id": "chatcmpl-1", "object": "chat.completion", "created": 1, "model": body["model"],

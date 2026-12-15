@@ -47,6 +47,23 @@ def survey(state: Any) -> None:
     _now[:] = sorted(found.values(), key=_rank)
 
 
+def arrived(state: Any, label: str) -> dict[str, Any]:
+    """An alert that came up while the game ran, put with the others so that it can be left to someone. Returns it."""
+    key = _key(label)
+    if a := next((a for a in _now if _key(a["label"]) == key), None):
+        return a
+    new = next(({"label": x.label, "priority": x.priority, "why": " ".join(x.explanation.split()),
+                 "about": [f"number {i}" for i in x.target_ids[:6]]} for x in getattr(state, "alerts", None) or []
+                if _key(x.label) == key), {"label": label, "priority": "Critical", "why": "", "about": []})
+    _now.append(entry := new | {"turns": 1, "agent": "", "doing": ""})
+    _now.sort(key=_rank)
+    return entry
+
+
+def say(a: dict[str, Any]) -> str:
+    return _say(a)
+
+
 def _say(a: dict[str, Any]) -> str:
     said = f"{a['label']}: {a['why'][:LONG[_rank(a)]]}"
     return said + (f" It is about {', '.join(a['about'])}." if a["about"] else "")

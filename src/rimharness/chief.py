@@ -209,13 +209,13 @@ def _lead(harness: Any, leads: bool) -> None:
             agent.ALLOWED_ACTIONS = rest
 
 
-async def _ask(harness: Any, prompt: str, usage: dict[str, int]) -> tuple[Any, Any]:
+async def _ask(harness: Any, prompt: str, usage: dict[str, int], system: str = SYSTEM) -> tuple[Any, Any]:
     """(answer, raw result). The answer is the reason, as text, when it is not valid JSON. `usage` adds up the tokens."""
     from rle.agents.json_repair import repair_json
 
     agent = harness.agents[0]
     result = await asyncio.wait_for(tools.complete(
-        "colony_chief", agent.provider, agent._build_messages(SYSTEM, prompt), temperature=0.2, max_tokens=agent.max_tokens,
+        "colony_chief", agent.provider, agent._build_messages(system, prompt), temperature=0.2, max_tokens=agent.max_tokens,
         **agent._provider_kwargs,
     ), harness._role_timeout_s)
     for k in ("prompt_tokens", "completion_tokens"):
@@ -224,6 +224,39 @@ async def _ask(harness: Any, prompt: str, usage: dict[str, int]) -> tuple[Any, A
         return json.loads(repair_json(result.content.split("</think>")[-1].strip())), result
     except ValueError as exc:
         return f"not valid JSON: {exc}", result
+
+
+_crew: list[Any] = memory.keep([], "chief._crew")  # the team of the last turn, to ask the chief while the game runs
+DESIGNATE = """You are the chief of a RimWorld colony run by a team of AI agents. While the game ran, a critical alert \
+came up that no agent is in charge of. The game is paused: say who answers it now. Only that agent thinks, and the \
+turn goes on. Reply with JSON only: {"agent": "<agent name>", "doing": "<what solves it, in one sentence>"}, or \
+{"agent": null, "doing": "<why>"} when it concerns the whole colony and everybody should think again."""
+
+
+async def designate(state: Any, label: str, team: list[Any]) -> list[str] | None:
+    """Who answers a critical alert that came up mid-turn, before the chief saw it. None: the turn ends, as before."""
+    able = {a.name: a for a in team if a.enabled}
+    if not _crew or not able:
+        return None
+    alert, usage, began = alerts.arrived(state, label), {}, time.monotonic()
+    prompt = "\n\n".join(x for x in (
+        f"THE ALERT:\n- {alerts.say(alert)}", watch.text(),
+        "THIS TURN'S PRIORITIES: " + " / ".join(_turn["priorities"]) if _turn["priorities"] else "",
+        "AGENTS:\n" + "\n".join(f"- {n}: {a.description}" for n, a in able.items())) if x)
+    try:
+        answer, result = await _ask(_crew[0], prompt, usage, DESIGNATE)
+    except Exception as exc:
+        logger.warning("the chief could not say who answers %s", label, exc_info=True)
+        control.report("designated", alert=label, agent=None, doing=_line(f"{type(exc).__name__}: {exc}", 200), usage=usage)
+        return None
+    who = str(answer.get("agent") or "") if isinstance(answer, dict) else ""
+    doing = _line(answer.get("doing") if isinstance(answer, dict) else answer, 250)
+    control.report("designated", alert=label, agent=who if who in able else None, doing=doing, usage=usage,
+                   seconds=round(time.monotonic() - began, 1))
+    if who not in able:
+        return None
+    alerts.adopt([{"alert": alert["label"], "agent": who, "doing": doing}], set(able))
+    return [who]
 
 
 def quiet() -> bool:
@@ -238,6 +271,7 @@ async def review(harness: Any, state: Any) -> Any:
     if _turn["key"] == key:  # an interrupted turn that changed nothing for the chief
         _lead(harness, True)
         return _turn["plan"]
+    _crew[:] = [harness]
     began, usage = time.monotonic(), {}
     try:
         facts, now = await asyncio.gather(asyncio.to_thread(goals.gather, state), asyncio.to_thread(_work_now))

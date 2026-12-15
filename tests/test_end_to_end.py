@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -349,12 +350,36 @@ def test_quiet_turns_ask_only_the_chief_and_an_alarm_ends_them(world: World) -> 
     assert "with error" not in said and "not answering" not in said and not world.stray, said
     # turn 1: the analyst looks at the map next to the chief. Turn 2: the chief alone. Turn 3: everybody, but the map
     # is the same and the analyst's reading of turn 1 is used again
-    assert [len(world.prompts(w)) for w in ("chief", "map_analyst", "construction_planner")] == [3, 1, 1]
+    assert [len(world.prompts(w)) for w in ("chief", "map_analyst", "construction_planner")] == [4, 1, 1]  # 1 to name who answers
     assert "· The map has not changed: the map reading of the last turn is used again" in said
     assert [t.quiet for t in app.history.turns] == [True, True, False]
-    assert said.count("☾ Quiet turn") == 2 and "⚠ Raid\n  It concerns the whole colony: the next turn starts now" in said
+    assert said.count("☾ Quiet turn") == 2  # the chief was asked who answers the raid, and said nobody alone
+    assert re.search(r"⚠ Raid\n.*Raid: it concerns everybody, the turn ends\. it concerns everybody\n  It concerns the whole "
+                     r"colony: the next turn starts now", said)
     assert app.history.turns[0].ran >= 4 > app.history.turns[1].ran and time.monotonic() - began < 120
     assert [len(t.orders) for t in app.history.turns][:2] == [0, 0]
+
+
+def test_the_chief_names_who_answers_an_alert_nobody_had(world: World) -> None:
+    (games.SAVES / "Home.rws").write_text("x", encoding="utf-8")
+    engine.write_json(engine.CONFIG, {**engine.load_config(), "interval": 8})
+    world.designated = {"agent": "medical_officer", "doing": "carry Bob to a bed"}
+
+    def game(app: HarnessApp) -> None:
+        if app.turn == 1 and app.state.startswith("running") and not world.routes.get("/api/v1/ui/alerts?map_id=0"):
+            world.routes["/api/v1/ui/alerts?map_id=0"] = [{"label": "Colonist needs rescue", "priority": "Critical",
+                                                          "explanation": "Carry them to a bed.", "target_ids": []}]
+
+    app, said, _ = play(turns=2, each=game)
+    assert "with error" not in said and not world.stray, said
+    assert "Colonist needs rescue: Medical answers it. carry Bob to a bed" in said, said
+    assert "The game waits while Medical answers it; then the turn goes on" in said
+    assert app.history.turns[0].ran >= 8  # the turn kept its time
+    named = [p for p in world.prompts("chief") if "no agent is in charge of" in p]
+    assert len(named) == 1 and "Colonist needs rescue: Carry them to a bed." in named[0] and "- medical_officer: " in named[0]
+    during = world.prompts("medical_officer")[1]
+    assert "ALERTS YOU ANSWER this turn" in during and "The chief says: carry Bob to a bed" in during
+    assert [len(world.prompts(w)) for w in ("research_director", "construction_planner")] == [2, 2]  # nobody else between
 
 
 def test_a_mad_animal_is_answered_by_defense_alone_and_the_turn_goes_on(world: World) -> None:
