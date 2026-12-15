@@ -24,7 +24,7 @@ index 95ecc80..457eb72 100644
              f"\nReconciling billed cost for {len(generation_ids)} generations "
              "against OpenRouter...",
 diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
-index eea9783..b8c0249 100644
+index eea9783..c01f6f9 100644
 --- a/src/rle/harness/felix/agents/base_role.py
 +++ b/src/rle/harness/felix/agents/base_role.py
 @@ -5,6 +5,8 @@ from __future__ import annotations
@@ -45,7 +45,7 @@ index eea9783..b8c0249 100644
      '"summary": "<brief>", "confidence": <0.0-1.0>}'
  )
  
-@@ -55,24 +57,54 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -55,24 +57,56 @@ _SHARED_SYSTEM_PREFIX = (
      "Hauling, Cleaning, Research. Use EXACTLY these names.\n"
      "- blueprint: Place a building. params: {\"def_name\": \"Wall\", \"x\": int, "
      "\"z\": int, \"stuff_def\": \"WoodLog\", \"rotation\": 0}.\n"
@@ -88,6 +88,8 @@ index eea9783..b8c0249 100644
 +    "LYING AROUND as written, or \"all\". No target_colonist_id: the haulers do it.\n"
 +    "- rescue: Carry one of OUR FALLEN to a bed; the game chooses the bed. params: {\"target\": int}, their id. "
 +    "target_colonist_id = who carries them.\n"
++    "- cancel_plan: Take away plans not wanted, as the game's cancel button does. params: {\"ids\": [int]}, ids from "
++    "PLANNED AND NOT BUILT YET. No target_colonist_id.\n"
      "- draft: Draft/undraft colonist. params: {\"is_drafted\": true/false}. "
      "target_colonist_id required.\n"
      "- move: Move colonist. params: {\"x\": int, \"z\": int}. "
@@ -107,7 +109,7 @@ index eea9783..b8c0249 100644
      "- tend: Have a living doctor tend a living patient. "
      "params: {\"doctor_pawn_id\": int}. target_colonist_id = patient. "
      "Both must be distinct living colonists.\n"
-@@ -81,11 +113,9 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -81,11 +115,9 @@ _SHARED_SYSTEM_PREFIX = (
      "- no_action: Do nothing (use when colonists are already productive).\n\n"
      "RULES:\n"
      "- MAP SUMMARY: The game state includes MAP_SUMMARY with verified terrain "
@@ -122,7 +124,7 @@ index eea9783..b8c0249 100644
      "- target_colonist_id MUST be a valid colonist_id from the state.\n"
      "- CRITICAL: Propose work_priority actions for EVERY colonist, not just one. "
      "Each colonist needs their own work_priority action with their colonist_id. "
-@@ -100,6 +130,31 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -100,6 +132,31 @@ _SHARED_SYSTEM_PREFIX = (
      "- Respond ONLY with valid JSON.\n\n"
  )
  
@@ -154,7 +156,7 @@ index eea9783..b8c0249 100644
  # Trailing reminder appended to every user prompt. Frontier models served
  # through chat harnesses (Claude Code persona via claude -p) drift into
  # markdown reports when the schema demand sits ~8KB back in the system
-@@ -112,34 +167,46 @@ _RESPONSE_FORMAT_REMINDER = (
+@@ -112,34 +169,46 @@ _RESPONSE_FORMAT_REMINDER = (
  # Tick-specific bootstrap playbook injected when day < 3.
  # Uses MAP_SUMMARY coordinates — agents must copy them exactly.
  _BOOTSTRAP_PLAYBOOK = (
@@ -209,7 +211,7 @@ index eea9783..b8c0249 100644
  class RimWorldRoleAgent(LLMAgent):
      """Base class for RLE role agents.
  
-@@ -173,7 +240,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -173,7 +242,8 @@ class RimWorldRoleAgent(LLMAgent):
              velocity=velocity,
              agent_type=self.ROLE_NAME,
              temperature_range=temperature_range or self.TEMPERATURE_RANGE,
@@ -219,7 +221,7 @@ index eea9783..b8c0249 100644
              token_budget=token_budget,
          )
          self._last_action_plan: ActionPlan | None = None
-@@ -367,6 +435,10 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -367,6 +437,10 @@ class RimWorldRoleAgent(LLMAgent):
          messages = self._build_messages(system_prompt, user_prompt)
  
          async def _do_complete() -> CompletionResult:
@@ -230,7 +232,7 @@ index eea9783..b8c0249 100644
              return await self.provider.acomplete(
                  messages,
                  temperature=temperature,
-@@ -412,7 +484,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -412,7 +486,8 @@ class RimWorldRoleAgent(LLMAgent):
      @staticmethod
      def _build_map_summary(state: GameState) -> str | None:
          """Compact map summary shared by every agent (core builder, see rle.harness.brief)."""
@@ -240,7 +242,7 @@ index eea9783..b8c0249 100644
  
      def build_task(
          self,
-@@ -492,6 +565,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -492,6 +567,9 @@ class RimWorldRoleAgent(LLMAgent):
          early_game = _BOOTSTRAP_PLAYBOOK if day < 3 else ""
  
          system_prompt = _SHARED_SYSTEM_PREFIX + early_game + phase_block + role_block
@@ -250,7 +252,7 @@ index eea9783..b8c0249 100644
  
          parts = []
          # Disable thinking for local models (e.g. Qwen3.5 thinking mode)
-@@ -510,6 +586,7 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -510,6 +588,7 @@ class RimWorldRoleAgent(LLMAgent):
          allowed = ", ".join(sorted(self.ALLOWED_ACTIONS))
          user_prompt = (
              "\n".join(parts)
@@ -258,7 +260,7 @@ index eea9783..b8c0249 100644
              + _RESPONSE_FORMAT_REMINDER
              + f" Valid action_type values for this role: {allowed}."
          )
-@@ -550,6 +627,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -550,6 +629,9 @@ class RimWorldRoleAgent(LLMAgent):
                  f'"actions" must be a list, got {type(data["actions"]).__name__}',
              )
  
@@ -508,7 +510,7 @@ index ff51497..4fbf648 100644
          kwargs["base_url"] = base_url
      return cls(**kwargs)  # type: ignore[arg-type]  # subclasses accept kwargs
 diff --git a/src/rle/orchestration/action_executor.py b/src/rle/orchestration/action_executor.py
-index 2649a3f..74004fe 100644
+index 2649a3f..e0090ca 100644
 --- a/src/rle/orchestration/action_executor.py
 +++ b/src/rle/orchestration/action_executor.py
 @@ -2,6 +2,7 @@
@@ -519,7 +521,7 @@ index 2649a3f..74004fe 100644
  import json
  import logging
  from typing import Any, cast
-@@ -38,6 +39,12 @@ _NEEDS_PAWN: frozenset[str] = frozenset({
+@@ -38,6 +39,13 @@ _NEEDS_PAWN: frozenset[str] = frozenset({
      "job_assign",
      "time_assignment",
      "equip",
@@ -528,11 +530,12 @@ index 2649a3f..74004fe 100644
 +    "give",  # local change
 +    "unforbid",  # local change
 +    "rescue",  # local change
++    "cancel_plan",  # local change
 +    "capture",  # local change
      "bed_rest",
      "tend",
  })
-@@ -57,6 +64,13 @@ def _extract_rimapi_error(detail: str) -> str:
+@@ -57,6 +65,13 @@ def _extract_rimapi_error(detail: str) -> str:
      return detail
  
  
@@ -546,7 +549,7 @@ index 2649a3f..74004fe 100644
  class ActionExecutor:
      """Dispatches agent actions to RIMAPI write endpoints.
  
-@@ -102,7 +116,9 @@ class ActionExecutor:
+@@ -102,7 +117,9 @@ class ActionExecutor:
          failed = 0
          no_action_count = 0
          outcomes: list[ActionOutcome] = []
@@ -557,7 +560,7 @@ index 2649a3f..74004fe 100644
              endpoint = resolve_endpoint(action.action_type)
              if endpoint == "no_action":
                  no_action_count += 1
-@@ -196,9 +212,17 @@ class ActionExecutor:
+@@ -196,9 +213,17 @@ class ActionExecutor:
          return self._work_types
  
      async def _h_work_priority(self, cid: str, params: dict[str, Any]) -> None:
@@ -578,7 +581,7 @@ index 2649a3f..74004fe 100644
  
      async def _h_draft(self, cid: str, params: dict[str, Any]) -> None:
          is_drafted = params.get("is_drafted", True)
-@@ -231,6 +255,13 @@ class ActionExecutor:
+@@ -231,6 +256,13 @@ class ActionExecutor:
              await self._client.set_time_assignment(cid, hour, assignment)
  
      async def _h_bed_rest(self, cid: str, params: dict[str, Any]) -> None:
@@ -592,7 +595,7 @@ index 2649a3f..74004fe 100644
          await self._client.assign_bed_rest(cid, bed_building_id=params.get("bed_building_id"))
  
      async def _h_tend(self, cid: str, params: dict[str, Any]) -> None:
-@@ -241,6 +272,8 @@ class ActionExecutor:
+@@ -241,6 +273,8 @@ class ActionExecutor:
          if "x" not in params or "z" not in params:
              logger.info("Skipping blueprint: no x, z coordinates")
              return
@@ -601,7 +604,7 @@ index 2649a3f..74004fe 100644
          await self._client.place_building(
              def_name=params.get("def_name", "Wall"),
              x=int(params["x"]),
-@@ -250,34 +283,23 @@ class ActionExecutor:
+@@ -250,34 +284,23 @@ class ActionExecutor:
              map_id=int(params.get("map_id", 0)),
          )
  
@@ -648,7 +651,7 @@ index 2649a3f..74004fe 100644
  
      async def _growing_zone_covered_on_map(
          self, map_id: int, x1: int, z1: int, x2: int, z2: int,
-@@ -313,13 +335,7 @@ class ActionExecutor:
+@@ -313,13 +336,7 @@ class ActionExecutor:
          z1 = int(params.get("z1", params.get("z", 0)))
          x2 = int(params.get("x2", x1 + 5))
          z2 = int(params.get("z2", z1 + 5))
@@ -663,7 +666,7 @@ index 2649a3f..74004fe 100644
          await self._client.create_stockpile_zone(
              map_id=int(params.get("map_id", 0)),
              x1=x1,
-@@ -331,7 +347,6 @@ class ActionExecutor:
+@@ -331,7 +348,6 @@ class ActionExecutor:
              allowed_item_defs=params.get("allowed_item_defs"),
              allowed_item_categories=params.get("allowed_item_categories"),
          )
@@ -671,7 +674,7 @@ index 2649a3f..74004fe 100644
  
      async def _h_designate_area(self, cid: str, params: dict[str, Any]) -> None:
          x1 = params.get("x1", params.get("x", 0))
-@@ -346,6 +361,8 @@ class ActionExecutor:
+@@ -346,6 +362,8 @@ class ActionExecutor:
              x2=x2,
              z2=z2,
          )
@@ -680,7 +683,7 @@ index 2649a3f..74004fe 100644
  
      async def _h_toggle_power(self, cid: str, params: dict[str, Any]) -> None:
          building_id = params.get("building_id")
-@@ -408,6 +425,16 @@ class ActionExecutor:
+@@ -408,6 +426,16 @@ class ActionExecutor:
          )
  
  
@@ -697,7 +700,7 @@ index 2649a3f..74004fe 100644
  # String-keyed handler map (matches WRITE_CATALOG keys).
  _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "work_priority": ActionExecutor._h_work_priority,
-@@ -418,13 +445,25 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -418,13 +446,26 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "bed_rest": ActionExecutor._h_bed_rest,
      "tend": ActionExecutor._h_tend,
      "blueprint": ActionExecutor._h_blueprint,
@@ -723,6 +726,7 @@ index 2649a3f..74004fe 100644
 +    "give": _by_harness("give"),
 +    "unforbid": _by_harness("unforbid"),
 +    "rescue": _by_harness("rescue"),
++    "cancel_plan": _by_harness("cancel_plan"),
  }
 diff --git a/src/rle/orchestration/action_resolver.py b/src/rle/orchestration/action_resolver.py
 index 875449c..46e3281 100644
