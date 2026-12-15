@@ -601,3 +601,18 @@ def test_defense_sees_how_big_a_raid_would_be(monkeypatch: pytest.MonkeyPatch, s
     assert "wealth over the last 1.0 days" in said and "Change: +2000.0 a day" in said
     assert ledger.trend("threat") == "threat: steady at 412.5 over the last 1.0 days."
     assert said in prompts.extend("defense_commander") and "RAID SIZE" not in prompts.extend("resource_manager")
+
+
+def test_every_agent_sees_what_the_team_ordered_last_turn_and_who() -> None:
+    bench = SimpleNamespace(action_type="blueprint", target_colonist_id=None, parameters={"def_name": "TableStonecutter", "x": 130, "z": 116})
+    work = SimpleNamespace(action_type="work_priority", target_colonist_id="215", parameters={"Mining": 2})
+    step = SimpleNamespace(proposals=[SimpleNamespace(role="construction_planner", summary="stone", actions=[bench]),
+                                      SimpleNamespace(role="colony_chief", summary="work", actions=[work])])
+    taken = [SimpleNamespace(success=True, error="", **vars(a)) for a in (bench, work)]
+    refused = SimpleNamespace(action_type="stockpile_zone", target_colonist_id=None, parameters={"x1": 1, "z1": 2}, success=False, error="No valid cells")
+    goals.remember(step, SimpleNamespace(outcomes=[*taken, refused]))
+    said = goals.ordered("resource_manager")
+    assert said.splitlines()[1:] == ["- construction_planner: blueprint TableStonecutter at x=130,z=116",
+                                     "- colony_chief: work_priority for colonist 215"]
+    assert said in prompts.extend("resource_manager") and said not in prompts.extend("map_analyst")
+    assert "- order blueprint TableStonecutter by construction_planner: sent" in goals.last_turn()

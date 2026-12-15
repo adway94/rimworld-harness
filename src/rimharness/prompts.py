@@ -93,6 +93,8 @@ def _extend(role: str) -> str:
             p.append(kinds)
         if can & {"room", "blueprint"} and (account := supply.text()):
             p.append(account)
+    if role != "map_analyst" and (done := goals.ordered(role)):
+        p.append(done)
     if failed := goals.last_failures():
         p.append("FAILED ORDERS OF THE LAST TURNS (the game refused them, for the reason given; "
                  "another approach may work):\n" + "\n".join(failed))

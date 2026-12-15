@@ -6,6 +6,7 @@ module measures on real game data. The model proposes; a step with a check is do
 
 from __future__ import annotations
 
+import json
 from collections import Counter
 from typing import Any
 
@@ -176,6 +177,9 @@ def publish(goal: str) -> None:
         {k: s[k] for k in ("text", "owner", "status", "measured", "evidence")} for s in _plan["steps"]])
 
 
+_ordered: list[str] = memory.keep([], "goals._ordered")  # last turn's orders the game took, and who gave them
+
+
 def last_turn() -> list[str]:
     return _last_turn
 
@@ -183,18 +187,45 @@ def last_turn() -> list[str]:
 def remember(step: Any, execution: Any) -> None:
     """Keep what the agents tried last turn, so the next plan reacts to it."""
     lines = [f"- {p.role}: {' '.join(p.summary.split())[:200]}" for p in step.proposals if p.role != "map_analyst"]
+    who = {_key(a): p.role for p in step.proposals for a in getattr(p, "actions", ())}
     for f in list(_failed):
         _failed[f] -= 1
         if not _failed[f]:
             del _failed[f]
+    _ordered.clear()
     for o in execution.outcomes[:30]:
         what = _what(o)
-        lines.append(f"- order {o.action_type} {what}".rstrip() + (": sent" if o.success else f": FAILED, {o.error}"))
+        by = who.get(_key(o), "")
+        lines.append(f"- order {o.action_type} {what}".rstrip() + (f" by {by}" if by else "")
+                     + (": sent" if o.success else f": FAILED, {o.error}"))
+        if o.success and o.action_type != "no_action":
+            _ordered.append(f"- {by or 'someone'}: {o.action_type} {_detail(o)}".rstrip())
         if not o.success:
             why = f"- order {o.action_type} {what}".rstrip() + f" FAILED: {' '.join(str(o.error).split())[:160]}"
             _failed.pop(why, None)  # the newest go last
             _failed[why] = REMEMBER_TURNS
     _last_turn[:] = lines
+
+
+def _key(a: Any) -> str:
+    return json.dumps([a.action_type, str(getattr(a, "target_colonist_id", "") or ""), a.parameters or {}], sort_keys=True,
+                      default=str)
+
+
+def _detail(o: Any) -> str:
+    """What an order was about, short: the thing, and where or for whom."""
+    p = o.parameters or {}
+    where = next((f"at x={p[x]},z={p[z]}" for x, z in (("x", "z"), ("x1", "z1")) if x in p and z in p), "")
+    whom = f"for colonist {o.target_colonist_id}" if getattr(o, "target_colonist_id", None) else ""
+    return " ".join(x for x in (_what(o), where, whom) if x)
+
+
+def ordered(role: str) -> str:
+    """What the team ordered last turn and the game took, so nobody orders it again nor against it."""
+    if not _ordered:
+        return ""
+    return ("ORDERED LAST TURN by the team, taken by the game (it may still be under way: do not order it again, nor "
+            "against it, unless it is wrong):\n" + "\n".join(_ordered[:25]))
 
 
 def _what(order: Any) -> str:
