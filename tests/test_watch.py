@@ -546,3 +546,17 @@ def test_our_fallen_come_with_how_long_they_last_and_the_enemies_near_them(watch
     assert posted == [("POST", "/api/v1/pawn/rescue", 10, {"pawn_id": 2, "target_pawn_id": 1})]
     del watch._attackers[7]
     assert watch.text().startswith("OUR FALLEN")  # with nobody to fight, the fallen are said alone
+
+
+def test_a_newer_mod_shows_raiders_already_on_the_map(watched: dict) -> None:
+    raider = {"id": 9, "thing_id": 9, "health": 1, "def_name": "Human", "label": "Waster", "categories": ["Pawns"],
+              "position": {"x": 14, "y": 0, "z": 10}, "is_hostile": True, "is_downed": False}
+    guest = {**raider, "id": 8, "thing_id": 8, "is_hostile": False}
+    beaten = {**raider, "id": 7, "thing_id": 7, "is_downed": True}
+    watched.update(detailed=[], pawns=[raider, guest, beaten], beasts=[raider, guest, beaten], things=[],
+                   inventory={"equipment": []}, colonists=[])
+    watch._look(1000)  # loaded mid-raid: no letter and no wound told of them
+    assert [i for i, _ in watch._standing()] == [9]
+    raider["is_downed"] = True
+    watch._look(1001)
+    assert watch._standing() == []

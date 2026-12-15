@@ -142,6 +142,9 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
 - Raiders carry off whoever lies down and leave the map with them: two colonists were lost that way while the defense
   agent held the others back. RIMAPI 2.0 cannot order a rescue; the game does it only through somebody up, not drafted,
   with Doctor on. A newer mod has `pawn/rescue` (`watch.rescue`), and the danger text counts both sides before going out.
+  The attackers were known only by the raid's letter and by animal wounds: in a game loaded mid-raid the kidnappers were
+  invisible, defense said all was calm and the medic sent the doctor next to them, who was carried off too. A newer mod
+  says who is hostile and who is down: `watch._look` counts every hostile standing on the map.
 - RIMAPI 2.0 has no real delivery: its inventory edit creates the item in the receiver's hands and the stock does not go
   down. `give` uses the newer mod's `pawn/give-items`, the game's own job; with RIMAPI 2.0 it says it cannot. Weapons go
   through `equip`, where the colonist walks to the gun.

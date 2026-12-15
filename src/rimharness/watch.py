@@ -249,10 +249,13 @@ def _look(tick: int) -> None:
             kind, age = str(h.get("source_def_name") or ""), int(h.get("age_ticks") or 0)
             if kind and age < FRESH and age < wounds.get(kind, (FRESH,))[0]:
                 wounds[kind] = (age, str(c["name"]), _at(c))
-    if not (wounds or _targets or _attackers):
-        return
     ours = {p["id"] for p in _people}
     others = {int(p["id"]): p for p in engine.game("GET", "/api/v1/map/pawns?map_id=0", 20) or [] if int(p["id"]) not in ours}
+    for i, p in others.items():  # a newer mod says who is hostile: a raid already under way when the game was loaded too
+        if p.get("is_hostile") and not p.get("is_downed") and i not in _attackers and (k := _kind(p)):
+            _attackers[i] = {**k, "did": "", "seen": tick}
+    if not (wounds or _targets or _attackers):
+        return
 
     def around(place: tuple[int, int], most: float) -> list[int]:
         away = {i: math.dist(_at(p), place) for i, p in others.items()}
@@ -282,7 +285,8 @@ def _look(tick: int) -> None:
             a, at, health = _attackers[i], _at(others[i]), float(others[i].get("health", 1))
             if at != a.get("at") or health > DOWN:
                 a["moved"] = tick
-            a.update(at=at, health=health, down=tick - a["moved"] > STILL)
+            down = others[i]["is_downed"] if "is_downed" in others[i] else tick - a["moved"] > STILL  # the mod knows, if newer
+            a.update(at=at, health=health, down=bool(down))
 
 
 def _arms() -> None:
