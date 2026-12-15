@@ -42,7 +42,7 @@ pauses it and asks only the agents it concerns (`hooks.alarm`, RLE's `answer_ala
 | `games.py` | Choosing, creating, loading, saving; turn snapshots; why the game does not answer |
 | `agents.py` | The team: built-in agents, the ones in `data/agents/*.md`, reloading them between turns |
 | `chief.py` | The colony chief: priorities, one task per agent, and the only one that sets work priorities |
-| `watch.py` | Listens to the game while it runs; who answers an alarm in a sub-turn, who attacks, and the `attack` action |
+| `watch.py` | Listens to the game while it runs; who answers an alarm in a sub-turn, who attacks, the `attack` action, and weapons as a reserve like food |
 | `goals.py` | The goal as steps, and the checks that measure them on the real game |
 | `control.py` | RLE side of orders, interruptions and pauses; never plays a failed turn |
 | `prompts.py` | What is added to every agent prompt: goal, orders, refused orders, game facts |

@@ -135,7 +135,7 @@ def test_attackers_are_found_by_the_wounds_they_leave(watched: dict) -> None:
         watch._arms()
 
     look(1000)
-    assert "Ana (id 1, Melee 5, Shooting ?): unarmed" in watch.armory() and "knife (weapon 50, melee)" in watch.armory()
+    assert "Ana (id 1, Melee 5, Shooting ?): unarmed" in watch.armory() and "knife (weapon 50, melee" in watch.armory()
     assert "STILL DRAFTED: Leo" in watch.text()
     old = {"source_def_name": "Cat", "age_ticks": watch.FRESH + 1}
     watched["detailed"][0] = person(1, "Ana", 10, "Sow", bite, old)
@@ -144,7 +144,7 @@ def test_attackers_are_found_by_the_wounds_they_leave(watched: dict) -> None:
     said = watch.text()
     assert "squirrel (target 7) at x=12,z=10, health 100%, wounded Ana just now" in said and "target 8" not in said and "cat" not in said
     assert said.index("Ana (id 1)") < said.index("Leo (id 2)") and "Melee 5" in said
-    assert "knife (weapon 50, melee)" in said and "weapon 51, ranged" in said and "52" not in said
+    assert "knife (weapon 50, melee" in said and "weapon 51, ranged" in said and "52" not in said
 
     with pytest.raises(ValueError, match="Enemies now: squirrel 7"):
         watch.attack({"colonist_id": "1", "target": "the squirrel"})
@@ -345,3 +345,42 @@ def test_prison_beds_are_set_once_and_the_fallen_are_captured(jail: dict, sandbo
     layout.meant(jail["cells"], "Bedroom")  # the room has another use now
     prison._look()
     assert "forOwnerType" not in jail["save"]
+
+
+def test_weapons_are_a_reserve_with_the_best_gun_for_the_best_shooter(watched: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import layout
+
+    game_data = {
+        "Bow_Short": "ranged: range 22.9, damage 11, about 3.7 damage per second; made from WoodLog 30; made at CraftingSpot",
+        "Gun_Revolver": "ranged: range 25.9, damage 12, about 6.3 damage per second; made from Steel 30; made at TableMachining; "
+                        "requires research Gunsmithing",
+        "Gun_BoltActionRifle": "ranged: range 36.9, damage 18, about 5.6 damage per second",
+        "Gun_AssaultRifle": "ranged: range 30.9, damage 11 x3, about 10.9 damage per second",
+        "MeleeWeapon_Knife": "melee: about 8.0 damage per second; made at CraftingSpot"}
+    monkeypatch.setattr(knowledge, "weapons", lambda: [(d, f"{d} [Weapon]; {f}") for d, f in game_data.items()])
+    monkeypatch.setattr(knowledge, "facts", lambda defs: [f"{defs[0]} [Weapon]; {game_data[defs[0]]}"])
+    layout._researched[:] = [set()]
+
+    def thing(i: int, name: str, x: int) -> dict:
+        return {"thing_id": i, "label": name.split("_")[1].lower(), "def_name": name, "position": {"x": x, "z": 10},
+                "categories": ["WeaponsMelee" if "Melee" in name else "WeaponsRanged"]}
+
+    def person(i: int, name: str, shooting: int) -> dict:
+        return {"colonist": {"id": i, "name": name, "health": 1, "position": {"x": 10, "y": 0, "z": 10}},
+                "colonist_work_info": {"skills": [{"name": "Shooting", "level": shooting}, {"name": "Melee", "level": 3}]}}
+
+    held = {1: [thing(60, "Gun_BoltActionRifle", 0)], 2: [thing(61, "MeleeWeapon_Knife", 0)], 3: []}
+    watched.update(detailed=[person(1, "Ana", 4), person(2, "Leo", 9), person(3, "Eva", 2)], pawns=[], beasts=[],
+                   things=[thing(70, "Gun_AssaultRifle", 12), thing(71, "Gun_Revolver", 13)])
+    monkeypatch.setattr(engine, "game", lambda method, path, timeout=4, body=None: (
+        {"equipment": held[int(path.rsplit("=", 1)[1])]} if "inventory" in path else watched[
+            next(k for k in ("detailed", "pawns", "things") if k in path)]))
+    watch._look(1000)
+    watch._arms()
+    said = watch.armory()
+    assert "1 of 3 colonists hold a ranged weapon -> 2 TO GET" in said
+    assert "Ana (id 1, Melee 3, Shooting 4): boltactionrifle (ranged, about 5.6 damage per second)" in said
+    assert "Leo (Shooting 9) -> assaultrifle (weapon 70) instead of knife" in said  # the best shooter gets the best gun
+    assert "Ana (Shooting 4) -> revolver (weapon 71) instead of boltactionrifle" in said and "Eva (Shooting 2) ->" not in said
+    assert "GUNS THE COLONY CAN MAKE NOW (order them with craft): Bow_Short (about 3.7 damage per second; WoodLog 30; at CraftingSpot)." in said
+    assert "Gun_Revolver (" not in said.split("MAKE NOW")[1]  # its research is not done

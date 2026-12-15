@@ -20,7 +20,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import engine, memory
+from rimharness import engine, knowledge, memory
 
 logger = logging.getLogger("rimharness")
 SERIOUS = ("critical",)  # alerts that end a turn; low food or a bad mood can wait for the next one
@@ -36,6 +36,7 @@ FORGET = 60_000  # ticks without new signs after which an attacker is not one an
 
 _before: dict[str, Any] = memory.keep({}, "watch._before")
 _events: deque[tuple[str, dict[str, Any]]] = memory.keep(deque(maxlen=300), "watch._events")
+_power: dict[str, float] = memory.keep({}, "watch._power")  # damage per second of each weapon, by def name
 _news: list[str] = memory.keep([], "watch._news")  # what happened since the last turn was thought
 _told: list[str] = memory.keep([], "watch._told")  # the same, as this turn's prompts say it
 _said: dict[str, int] = memory.keep({}, "watch._said")  # what ended a turn, and which
@@ -296,7 +297,21 @@ def _wearable(t: dict[str, Any]) -> bool:
 
 def _weapon(t: dict[str, Any]) -> dict[str, Any]:
     return {"id": t["thing_id"], "name": _plain(t["label"]), "at": _at(t), "gun": "WeaponsRanged" in (t.get("categories") or []),
-            "wear": _wearable(t)}
+            "wear": _wearable(t), "def": str(t.get("def_name") or "")}
+
+
+def _strength(name: str) -> float:
+    """About how much damage a weapon does per second, as the game data says: 0 if it does not say."""
+    if name not in _power:
+        found = re.search(r"about ([\d.]+) damage per second", " ".join(knowledge.facts([name])) if name else "")
+        _power[name] = float(found[1]) if found else 0.0
+    return _power[name]
+
+
+def _what(w: dict[str, Any]) -> str:
+    """armor, ranged or melee, and how hard it hits."""
+    power = 0 if w["wear"] else _strength(w["def"])
+    return ("armor" if w["wear"] else "ranged" if w["gun"] else "melee") + (f", about {power:g} damage per second" if power else "")
 
 
 async def survey(state: Any) -> Any:
@@ -354,17 +369,58 @@ def text() -> str:
 
 def _rack() -> str:
     return "\nWEAPONS AND ARMOR NOBODY HOLDS:\n" + "\n".join(
-        f"- {w['name']} (weapon {w['id']}, {'armor' if w['wear'] else 'ranged' if w['gun'] else 'melee'}) at x={w['at'][0]},z={w['at'][1]}"
+        f"- {w['name']} (weapon {w['id']}, {_what(w)}) at x={w['at'][0]},z={w['at'][1]}"
         for w in _weapons) if _weapons else ""
 
 
+def _picks() -> list[str]:
+    """The best gun lying around for each who would shoot better with it: the best shooters first."""
+    guns = sorted((w for w in _weapons if w["gun"]), key=lambda w: -_strength(w["def"]))
+    out = []
+    for p in sorted(_people, key=lambda p: -(p["skills"].get("shooting") or 0)):
+        held = p.get("weapon")
+        have = _strength(held["def"]) if held and held["gun"] else 0
+        if guns and _strength(guns[0]["def"]) > have:
+            w = guns.pop(0)
+            out.append(f"{p['name']} (Shooting {p['skills'].get('shooting', '?')}) -> {w['name']} (weapon {w['id']})"
+                       + (f" instead of {held['name']}" if held else ""))
+    return out
+
+
+def _makeable() -> list[str]:
+    """The guns the colony could make now: research done. The best first."""
+    from rimharness import layout
+
+    if not layout._researched:  # what is researched is not known yet: better nothing than guns nobody can make
+        return []
+    made = []
+    for name, facts in knowledge.weapons():
+        power = re.search(r"ranged:.*?about ([\d.]+) damage per second", facts)
+        where = re.search(r"made at ([^;]+)", facts)
+        if power and where and not layout.locked(name):
+            cost = re.search(r"made from ([^;]+)", facts)
+            made.append((float(power[1]), f"{name} (about {power[1]} damage per second; {cost[1] if cost else 'no materials'}; "
+                                          f"at {where[1]})"))
+    return [x for _, x in sorted(made, reverse=True)[:4]]
+
+
 def armory() -> str:
-    """Who is armed and with what, for the agent that hands out weapons while nothing happens."""
-    if _standing() or not _weapons:
+    """Who is armed and with what, how many guns are missing and where to get them, while nothing happens."""
+    if _standing() or not _people:
         return ""
-    return ("WHO IS ARMED: " + "; ".join(f"{p['name']} (id {p['id']}, Melee {p['skills'].get('melee', '?')}, Shooting "
-                                         f"{p['skills'].get('shooting', '?')}): {p['weapon']['name'] if p.get('weapon') else 'unarmed'}"
-                                         for p in _people) + "." + _rack() + "\nOrder equip to have somebody take one.")
+    guns = sum(1 for p in _people if p.get("weapon") and p["weapon"]["gun"])
+    lines = [f"WEAPONS, a reserve like food: {guns} of {len(_people)} colonists hold a ranged weapon" + (
+        f" -> {len(_people) - guns} TO GET. Without one they fight hand to hand, the worst way to fight: arm them before "
+        "the next raid, as you keep meals before hunger." if guns < len(_people) else ".")]
+    lines.append("WHO IS ARMED: " + "; ".join(
+        f"{p['name']} (id {p['id']}, Melee {p['skills'].get('melee', '?')}, Shooting {p['skills'].get('shooting', '?')}): "
+        + (f"{p['weapon']['name']} ({_what(p['weapon'])})" if p.get("weapon") else "unarmed") for p in _people) + "." + _rack())
+    if picks := _picks():
+        lines.append("BEST CHOICE (a hint; a gun beats any melee weapon): " + "; ".join(picks) + ".")
+    if guns < len(_people) and (made := _makeable()):
+        lines.append("GUNS THE COLONY CAN MAKE NOW (order them with craft): " + "; ".join(made) + ".")
+    lines.append("Order equip to have somebody take a weapon.")
+    return "\n".join(lines)
 
 
 # ---------------------------------------------------------------- fighting

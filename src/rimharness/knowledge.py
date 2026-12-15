@@ -22,7 +22,7 @@ from pathlib import Path
 from rimharness import DATA
 
 DB = DATA / "knowledge.db"
-VERSION = 7  # of what is stored for each object; an older index is built again
+VERSION = 8  # of what is stored for each object; an older index is built again
 
 DEF_TYPES = {
     "ThingDef", "TerrainDef", "RecipeDef", "ResearchProjectDef", "HediffDef", "TraitDef",
@@ -201,10 +201,31 @@ def _creature(n: ET.Element) -> list[str]:
     return p
 
 
-def describe(def_type: str, n: ET.Element) -> tuple[str, str]:
-    """(kind, facts line) for one object."""
+def _num(n: ET.Element, tag: str, default: float = 0.0) -> float:
+    try:
+        return float(n.findtext(tag) or default)
+    except ValueError:
+        return default
+
+
+def _weapon(n: ET.Element, shots: dict[str, float]) -> list[str]:
+    """How hard a weapon hits, worked out from the game data as its own info card does."""
+    gun = next((v for v in n.findall("verbs/li") if v.findtext("defaultProjectile")), None)
+    if gun is not None:
+        burst, damage = max(1, int(_num(gun, "burstShotCount", 1))), shots.get(gun.findtext("defaultProjectile", ""), 0.0)
+        aim = _num(gun, "warmupTime") + _num(n, "statBases/RangedWeapon_Cooldown") + (burst - 1) * _num(gun, "ticksBetweenBurstShots") / 60
+        rate = f", about {burst * damage / aim:.1f} damage per second" if damage and aim else ""
+        return [f"ranged: range {_num(gun, 'range'):g}, damage {damage:g}" + (f" x{burst}" if burst > 1 else "") + rate]
+    hits = [(_num(t, "power"), _num(t, "cooldownTime", 1) or 1) for t in n.findall("tools/li")]
+    return [f"melee: about {max(p / c for p, c in hits):.1f} damage per second"] if hits else []
+
+
+def describe(def_type: str, n: ET.Element, shots: dict[str, float] | None = None) -> tuple[str, str]:
+    """(kind, facts line) for one object. shots: damage of each projectile, by def name, for the guns."""
     kind = _kind(def_type, n)
     p = [f"{n.findtext('defName', '')} [{kind}]"]
+    if kind == "Weapon":
+        p += _weapon(n, shots or {})
     if kind == "Building":
         s = re.findall(r"\d+", n.findtext("size", "(1,1)"))
         p.append(f"size {s[0]}x{s[1]}" if len(s) == 2 else "size 1x1")
@@ -330,7 +351,9 @@ def build() -> int:
     con.execute("CREATE VIRTUAL TABLE idx USING fts5(name, body, tokenize='unicode61 remove_diacritics 2')")
     seen: set[tuple[str, str]] = set()
     count = 0
-    for pack, def_type, e in load_defs(data):
+    defs = load_defs(data)
+    shots = {e.findtext("defName", ""): _num(e, "projectile/damageAmountBase") for _, t, e in defs if e.find("projectile") is not None}
+    for pack, def_type, e in defs:
         d = e.findtext("defName", "")
         if (def_type, d) in seen:
             continue
@@ -341,7 +364,7 @@ def build() -> int:
         text_es = spanish.get((def_type, d, "description"), "")
         if not (label or text):
             continue
-        kind, facts = describe(def_type, e)
+        kind, facts = describe(def_type, e, shots)
         count += 1
         con.execute("INSERT INTO entry VALUES(?,?,?,?,?,?,?,?,?)",
                     (count, d, def_type, kind, pack, label, label_es, facts, text))
@@ -415,6 +438,17 @@ def menus() -> list[str]:
         found = (f.split("; menu ", 1)[1].split(";", 1)[0] for (f,) in con.execute(
             "SELECT facts FROM entry WHERE kind = 'Building' AND facts LIKE '%; menu %'"))
         return sorted(set(found) - {"", "None"})
+    finally:
+        con.close()
+
+
+def weapons() -> list[tuple[str, str]]:
+    """(def name, facts line) of every weapon of the game."""
+    if not ready():
+        return []
+    con = _connect()
+    try:
+        return [(d, f) for d, f in con.execute("SELECT def, facts FROM entry WHERE kind = 'Weapon'")]
     finally:
         con.close()
 
