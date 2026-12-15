@@ -538,7 +538,7 @@ def test_the_work_check_sets_the_grid_against_the_needs(monkeypatch: pytest.Monk
 def test_a_newer_mod_lists_the_plans_the_game_has(monkeypatch: pytest.MonkeyPatch) -> None:
     import asyncio
     from types import SimpleNamespace
-    plans = [{"builds": "TableStonecutter", "stage": "blueprint", "position": {"x": 130 + i, "z": 116},
+    plans = [{"id": 50 + i, "builds": "TableStonecutter", "stage": "blueprint", "position": {"x": 130 + i, "z": 116},
               "materials_needed": [{"def_name": "Steel", "count": 105}]} for i in range(5)]
     plans.append({"builds": "Wall", "stage": "frame", "position": {"x": 1, "z": 2}, "materials_needed": [{"def_name": "Steel", "count": 0}]})
     plans.append({"builds": "Wall", "stage": "blueprint", "position": {"x": 1, "z": 3}, "materials_needed": [{"def_name": "WoodLog", "count": 5}]})
@@ -549,10 +549,22 @@ def test_a_newer_mod_lists_the_plans_the_game_has(monkeypatch: pytest.MonkeyPatc
     asyncio.run(supply.survey(SimpleNamespace(map=SimpleNamespace(terrain=SimpleNamespace(colony_center=(130, 120))))))
     assert supply.bill() == Counter({"Steel": 525, "WoodLog": 5})
     said = supply.text()
-    assert ("- TableStonecutter x5 (5 blueprint) at x=130,z=116; x=131,z=116; x=132,z=116; x=133,z=116 .... "
+    assert ("- TableStonecutter x5 (5 blueprint) at x=130,z=116 (id 50); x=131,z=116 (id 51); x=132,z=116 (id 52); "
+            "x=133,z=116 (id 53) .... "
             "The same thing planned 5 times: one may be enough") in said
     assert "- Wall x2 (1 frame, 1 blueprint) at x=1,z=2; x=1,z=3" in said and "Wall x2 (1 frame, 1 blueprint) at x=1,z=2; x=1,z=3." not in said
     assert "- Steel: 300 of 525" in said
+    posted: list = []
+    monkeypatch.setattr(engine, "game", lambda *a, **k: posted.append(a))
+    monkeypatch.setattr(engine, "_routes", {supply.PLANNED, supply.CANCEL})
+    supply.cancel({"ids": [3, "4"]})
+    assert posted == [("POST", supply.CANCEL, 10, {"map_id": 0, "ids": [3, 4]})] and "cancel_plan" not in said
+    with pytest.raises(ValueError, match='needs "ids"'):
+        supply.cancel({"ids": ["the extra table"]})
+    assert "cancel_plan with their ids" in supply.text()
+    monkeypatch.setattr(engine, "_routes", {"-"})
+    with pytest.raises(ValueError, match="cannot cancel single plans"):
+        supply.cancel({"ids": [3]})
 
 
 def test_the_calendar_says_when_the_growing_season_ends(monkeypatch: pytest.MonkeyPatch) -> None:

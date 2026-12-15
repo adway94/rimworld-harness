@@ -30,6 +30,7 @@ SPARE = 150  # about one room
 _needs: list[dict[str, Any]] = memory.keep([], "supply._needs")
 _planned: list[dict[str, Any]] = memory.keep([], "supply._planned")  # the game's own blueprints and frames, with a newer mod
 PLANNED = "/api/v1/map/blueprints"  # a newer RIMAPI
+CANCEL = "/api/v1/map/blueprints/cancel"  # the same: the game's cancel button
 PLAIN = re.compile(r"Wall|Door|Floor|Tile|Concrete|Carpet|Fence|Sandbag|Barricade")  # many of them is the usual
 
 
@@ -134,11 +135,28 @@ def planned() -> str:
              "materials at hand):"]
     for name, bs in sorted(kinds.items(), key=lambda x: -len(x[1])):
         stages = Counter(str(b.get("stage")) for b in bs)
-        where = "; ".join(f"x={b['position']['x']},z={b['position']['z']}" for b in bs[:4]) + (" ..." if len(bs) > 4 else "")
+        where = "; ".join(f"x={b['position']['x']},z={b['position']['z']}" + (f" (id {b['id']})" if "id" in b else "")
+                          for b in bs[:4]) + (" ..." if len(bs) > 4 else "")
         lines.append(f"- {name} x{len(bs)} ({', '.join(f'{n} {s}' for s, n in stages.items())}) at {where}"
                      + (f". The same thing planned {len(bs)} times: one may be enough" if len(bs) > 1 and not PLAIN.search(name)
                         else ""))
+    if engine.offers(CANCEL):
+        lines.append("cancel_plan with their ids takes away plans not wanted, as the game's cancel button does; Deconstruct "
+                     "is for what is built, not for plans.")
     return "\n".join(lines)
+
+
+def cancel(params: dict[str, Any]) -> None:
+    """Take plans away by id, as the game's cancel button does."""
+    ids = params.get("ids") or ([params["id"]] if params.get("id") is not None else [])
+    if not isinstance(ids, list) or not ids or not all(str(i).isdigit() for i in ids):
+        raise ValueError('cancel_plan needs "ids": the ids PLANNED AND NOT BUILT YET gives')
+    if not engine.offers(CANCEL):
+        raise ValueError("this version of RIMAPI cannot cancel single plans; demolish takes a whole room away")
+    try:
+        engine.game("POST", CANCEL, 10, {"map_id": 0, "ids": [int(i) for i in ids]})
+    except httpx.HTTPStatusError as e:
+        raise ValueError(engine.reason(e)) from e
 
 
 def text() -> str:
