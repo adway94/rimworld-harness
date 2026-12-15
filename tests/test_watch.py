@@ -155,7 +155,8 @@ def test_attackers_are_found_by_the_wounds_they_leave(watched: dict) -> None:
     watched["inventory"] = {"equipment": [rifle]}
     watch.attack({"colonist_id": "1", "target": 7})
     assert watched["posts"] == [("status", {"pawn_id": 1, "is_drafted": True}), (
-        "job", {"pawn_id": 1, "job_def": "Goto", "queue": False, "target_position": {"x": 27, "y": 0, "z": 10}})]
+        "job", {"pawn_id": 1, "job_def": "Goto", "queue": False, "target_position": {"x": 27, "y": 0, "z": 10}}), (
+        "job", {"pawn_id": 1, "job_def": "AttackStatic", "queue": True, "target_thing_id": 7})]
 
     beasts[0]["health"] = 0.05
     look(2100)

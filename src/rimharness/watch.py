@@ -396,9 +396,12 @@ def attack(params: dict[str, Any]) -> None:
     if held and not weapon and _weapon(held[0])["gun"]:
         engine.game("POST", "/api/v1/pawn/edit/status", 10, {"pawn_id": who, "is_drafted": True})
         me, it = _at(others[who]), _at(others[target])
-        if (far := math.dist(me, it)) > 20:  # within the range of almost any gun; drafted people shoot by themselves
-            x, z = (round(b + (a - b) * 15 / far) for a, b in zip(me, it, strict=True))
+        far = math.dist(me, it) > 20  # out of the range of almost any gun: walk closer first
+        if far:
+            x, z = (round(b + (a - b) * 15 / math.dist(me, it)) for a, b in zip(me, it, strict=True))
             _job(who, "Goto", at=(x, z))
+        # as the player's order to shoot: left drafted to fire by themselves, one shot no enemy in a game for hours
+        _job(who, "AttackStatic", target, queue=far)
         return
     _job(who, "AttackMelee", target, queue=bool(weapon))
 
