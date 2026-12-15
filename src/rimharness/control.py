@@ -65,7 +65,12 @@ def keep(role: str, messages: Any, alarm: bool = False) -> None:
     prompts = Path(folder) / "prompts"
     turn = prompts / f"t{_number[0]}"
     turn.mkdir(parents=True, exist_ok=True)
-    text = "\n\n".join(f"=== {str(m.get('role', '?')).upper()} ===\n{m.get('content') or ''}" for m in messages if isinstance(m, dict))
+    def part(m: Any) -> str:  # the SDK sends ChatMessage objects; the rounds of tools, plain dicts
+        get = m.get if isinstance(m, dict) else lambda k, d=None: getattr(m, k, d)
+        role = get("role", "?")
+        return f"=== {str(getattr(role, 'value', role)).upper()} ===\n{get('content') or ''}"
+
+    text = "\n\n".join(part(m) for m in messages)
     (turn / f"{role}{'-alarm' if alarm else ''}.txt").write_text(text, encoding="utf-8")
     for old in prompts.glob("t*"):
         if old.name[1:].isdigit() and int(old.name[1:]) <= _number[0] - KEEP:

@@ -214,6 +214,8 @@ def test_the_ai_writes_in_the_language_of_the_game_unless_told(sandbox: Path) ->
 
 
 def test_the_whole_prompt_of_an_agent_can_be_read(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from felix_agent_sdk.providers.types import ChatMessage, MessageRole
+
     from rimharness.screens import Reader
 
     monkeypatch.setattr(engine, "RUNS", sandbox / "runs")
@@ -223,8 +225,8 @@ def test_the_whole_prompt_of_an_agent_can_be_read(sandbox: Path, monkeypatch: py
     monkeypatch.setattr(control, "KEEP", 2)
     for n in (1, 2, 3):
         control._number[0] = n
-        control.keep("construction_planner", [{"role": "system", "content": "You are the CONSTRUCTION PLANNER"},
-                                              {"role": "user", "content": f"turn {n}: build"}])
+        control.keep("construction_planner", [ChatMessage(MessageRole.SYSTEM, "You are the CONSTRUCTION PLANNER"),  # as the SDK sends them
+                                              ChatMessage(MessageRole.USER, f"turn {n}: build")])
     control.keep("construction_planner", [{"role": "user", "content": "a raid"}], alarm=True)
     assert sorted(p.name for p in (run / "prompts").iterdir()) == ["t2", "t3"]  # only the last ones stay
 
