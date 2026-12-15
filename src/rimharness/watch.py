@@ -486,14 +486,31 @@ def attack(params: dict[str, Any]) -> None:
     if held and not weapon and _weapon(held[0])["gun"]:
         engine.game("POST", "/api/v1/pawn/edit/status", 10, {"pawn_id": who, "is_drafted": True})
         me, it = _at(others[who]), _at(others[target])
-        far = math.dist(me, it) > 20  # out of the range of almost any gun: walk closer first
-        if far:
-            x, z = (round(b + (a - b) * 15 / math.dist(me, it)) for a, b in zip(me, it, strict=True))
-            _job(who, "Goto", at=(x, z))
+        spot = _shooting_spot(me, it)  # out of range or behind walls, the order alone leaves them standing there waiting
+        far = spot is not None
+        if spot:
+            _job(who, "Goto", at=spot)
         # as the player's order to shoot: left drafted to fire by themselves, one shot no enemy in a game for hours
         _job(who, "AttackStatic", target, queue=far)
         return
     _job(who, "AttackMelee", target, queue=bool(weapon))
+
+
+def _shooting_spot(me: tuple[int, int], it: tuple[int, int]) -> tuple[int, int] | None:
+    """Where to walk to shoot at a target: past the last wall, door or rock the base knows of on the line between, or
+    within 10 cells if it is out of range. None if it can be shot from where they stand."""
+    from rimharness import layout
+
+    far = math.dist(me, it)
+    steps = int(far * 2) + 1
+    line = list(dict.fromkeys((round(me[0] + (it[0] - me[0]) * k / steps), round(me[1] + (it[1] - me[1]) * k / steps))
+                              for k in range(1, steps)))
+    walls = [i for i, c in enumerate(line) if c != it and (layout._barrier(layout._built.get(c, "")) or c in layout._rock)]
+    if walls:
+        return line[min(walls[-1] + 2, len(line) - 1)]
+    if far > 20:  # out of the range of almost any gun
+        return round(it[0] + (me[0] - it[0]) * 10 / far), round(it[1] + (me[1] - it[1]) * 10 / far)
+    return None
 
 
 def _job(who: int, job: str, thing: int | None = None, at: tuple[int, int] | None = None, queue: bool = False) -> None:

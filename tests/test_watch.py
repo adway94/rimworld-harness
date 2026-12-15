@@ -155,8 +155,16 @@ def test_attackers_are_found_by_the_wounds_they_leave(watched: dict) -> None:
     watched["inventory"] = {"equipment": [rifle]}
     watch.attack({"colonist_id": "1", "target": 7})
     assert watched["posts"] == [("status", {"pawn_id": 1, "is_drafted": True}), (
-        "job", {"pawn_id": 1, "job_def": "Goto", "queue": False, "target_position": {"x": 27, "y": 0, "z": 10}}), (
+        "job", {"pawn_id": 1, "job_def": "Goto", "queue": False, "target_position": {"x": 22, "y": 0, "z": 10}}), (
         "job", {"pawn_id": 1, "job_def": "AttackStatic", "queue": True, "target_thing_id": 7})]
+    watched["posts"].clear()
+    watched["pawns"] = [*beasts, {"id": 1, "position": {"x": 20, "z": 10}}]
+    from rimharness import layout
+    layout._built[(16, 10)] = "Wall"  # near enough, but a wall between: it would stand there waiting, as it did in a game
+    watch.attack({"colonist_id": "1", "target": 7})
+    assert [(b.get("job_def"), b.get("target_position")) for _, b in watched["posts"][1:]] == [
+        ("Goto", {"x": 14, "y": 0, "z": 10}), ("AttackStatic", None)]
+    layout._built.clear()
 
     beasts[0]["health"] = 0.05
     look(2100)
