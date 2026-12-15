@@ -133,6 +133,10 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
 - A colony without a name stops the clock every 1000 ticks from the fourth day on, with a window that asks for one. The
   passing copy that `games.load` makes names it after the save, if the player did not.
 - Loading saves many times in a row may bring the game down. Real checks load once or twice.
+- RIMAPI 2.0 lists only the work that is on. The harness read a missing type as "can't do": the chief was told nobody
+  could be a doctor, never turned Doctor on, and the wounded were neither tended nor fed in bed. Missing is off; a newer
+  mod lists every type, with what a colonist can never do. `chief.care` tells the chief and the medic about wounds nobody
+  tended and who could tend them.
 - RIMAPI 2.0 has no real delivery: its inventory edit creates the item in the receiver's hands and the stock does not go
   down. `give` uses the newer mod's `pawn/give-items`, the game's own job; with RIMAPI 2.0 it says it cannot. Weapons go
   through `equip`, where the colonist walks to the gun.

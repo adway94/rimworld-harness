@@ -68,6 +68,8 @@ def _extend(role: str) -> str:
     if role != "map_analyst" and layout._researched:  # they asked themselves "is it researched?" over a thousand times a night
         done = sorted(layout._researched[0])
         p.append(f"RESEARCH DONE ({len(done)}): " + (", ".join(done) or "nothing yet") + ". Anything else is not researched.")
+    if "tend" in can and (wounds := chief.care()):
+        p.append(wounds + " Only the chief sets work: if Doctor has to be on for somebody, tell it with to_chief, and why.")
     if role != "map_analyst":
         if "tame" in can and (animals := taming.text()):
             p.append(animals)

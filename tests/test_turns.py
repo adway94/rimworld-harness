@@ -309,7 +309,11 @@ def test_the_chief_sends_only_the_work_that_changes(sandbox: Path, monkeypatch: 
     plan = asyncio.run(chief.review(crew, state))
     assert [(a.target_colonist_id, a.parameters) for a in plan.actions] == [("7", {"PlantCutting": 1})]
     assert all(a.ALLOWED_ACTIONS == {"craft", "no_action"} for a in crew._role_agents)
-    assert "Can't do: Firefighter" in crew.asked[0] and "Ana: skills none. Set to 1: Cooking" in crew.asked[0]
+    asked = crew.asked[0]  # RIMAPI 2.0 lists only the work that is on: the rest is off, not something they can't do
+    assert "Bob: skills Plants 8. On, 3: PlantCutting, Hauling. Off: Firefighter, Patient, Doctor," in asked
+    assert "Ana: skills none. On, 1: Cooking. Off:" in asked and "Can't do:" not in asked
+    newer = chief._describe_work(state, {"8": {"Cooking": 1, "Doctor": 0, "Mining": -1}})  # a newer mod says who can't
+    assert "Off: Firefighter, Patient, Doctor," in newer and newer.endswith("Can't do: Mining.")
     assert "YOUR TASK: Cut 10 trees" in prompts.extend("resource_manager")
     assert "nothing this turn" in prompts.extend("quest_runner") and "CHIEF" not in prompts.extend("map_analyst")
     assert asyncio.run(chief.review(crew, state)) is plan and len(crew.asked) == 1  # thinking again, nothing new for it
@@ -387,3 +391,28 @@ def test_the_time_between_turns_can_change_while_the_game_runs(monkeypatch: pyte
     (sandbox / "control.json").write_text(json.dumps({"interval": 300}), encoding="utf-8")
     assert control.interval(180) == 300
     assert engine.DEFAULTS["interval"] >= 120  # the AI takes minutes to think: the game should run about as long
+
+
+def test_wounds_nobody_tends_reach_the_chief_and_the_medic(monkeypatch: pytest.MonkeyPatch) -> None:
+    detailed = [
+        {"colonist": {"id": 7, "name": "Bob"}, "colonist_work_info": {"work_priorities": [{"work_type": "Cooking", "priority": 1}]},
+         "colonist_medical_info": {"is_downed": False, "hediffs": [{"tendable_now": True, "is_tended": False}]}},
+        {"colonist": {"id": 8, "name": "Ana"}, "colonist_work_info": {"work_priorities": [{"work_type": "Hauling", "priority": 3}]},
+         "colonist_medical_info": {"is_downed": True, "hediffs": [{"tendable_now": True, "is_tended": False},
+                                                                  {"tendable_now": True, "is_tended": True}]}},
+        {"colonist": {"id": 9, "name": "Kim"}, "colonist_work_info": {"work_priorities": [
+            {"work_type": "Doctor", "priority": 0, "is_totally_disabled": True}]}, "colonist_medical_info": {"hediffs": []}}]
+    monkeypatch.setattr(engine, "game", lambda *a, **k: detailed)
+    now = chief._work_now()
+    chief._medicine.update({"7": 2, "8": 9, "9": 6})
+    said = chief.care(now)
+    assert said.startswith("WOUNDS NOBODY TENDED: Bob 1, Ana 1 (down). Nobody up has Doctor on")
+    assert said.endswith("Doctor is off for Bob (Medicine 2).")  # Ana is down, Kim can never do it
+    chief._last_work.update(now)
+    assert said in prompts.extend("medical_officer") and "tell it with to_chief" in prompts.extend("medical_officer")
+    assert "WOUNDS" not in prompts.extend("construction_planner")
+    detailed[0]["colonist_work_info"]["work_priorities"].append({"work_type": "Doctor", "priority": 2})
+    assert chief.care(chief._work_now()).endswith("Doctor is on for Bob (Medicine 2, priority 2).")
+    detailed[0]["colonist_medical_info"]["hediffs"].clear()
+    detailed[1]["colonist_medical_info"]["hediffs"].clear()
+    assert chief.care(chief._work_now()) == ""

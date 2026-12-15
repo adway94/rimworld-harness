@@ -26,6 +26,9 @@ WORK = ("Firefighter", "Patient", "Doctor", "PatientBedRest", "BasicWorker", "Wa
 
 _turn: dict[str, Any] = memory.keep({"key": None, "priorities": [], "tasks": {}, "plan": None, "quiet": False}, "chief._turn")
 _notes: dict[str, str] = memory.keep({}, "chief._notes")  # what the agents told the chief last turn
+_care: list[dict[str, Any]] = memory.keep([], "chief._care")  # each colonist: id, name, wounds nobody tended, down
+_last_work: dict[str, dict[str, int]] = memory.keep({}, "chief._last_work")  # the work grid the chief read this turn
+_medicine: dict[str, int] = memory.keep({}, "chief._medicine")  # each colonist's Medicine skill, this turn
 
 SYSTEM = """You are the chief of a RimWorld colony run by a team of AI agents. Every turn you decide what matters now, \
 give each agent one task and set what each colonist works on. The agents turn your tasks into orders.
@@ -64,6 +67,8 @@ turn finishes nothing.
 crops Growing, ore Mining.
 - Give each job to who does it best and can do it, and few 1s each. Keep someone on Cooking and on Doctor.
 - bed_rest (medical_officer) stops all the work of that colonist: it is for the bleeding, the sick and the badly hurt. Old age conditions such as Alzheimer's or a bad back do not heal in bed. The job LayDown at night is plain sleep: leave it.
+- Off work is not done by that colonist at all, even when nobody else does it. Can't do is what the game never lets them do; \
+if a colonist turns out unable to do something set, the game refuses it and says so.
 - <WorkType> is one of WORK_TYPES.
 
 steps: the plan for the player's goal; [] when there is no goal.
@@ -95,16 +100,24 @@ SYSTEM = SYSTEM.replace("WORK_TYPES", ", ".join(WORK))
 # ---------------------------------------------------------------- what the chief reads
 
 def _work_now() -> dict[str, dict[str, int]]:
-    """{colonist id: {work type: priority}} as the game has it. A type that is missing is one they can't do."""
+    """{colonist id: {work type: priority}} as the game has it: 0 is off, -1 something they can never do.
+
+    RIMAPI 2.0 lists only the work that is on, so a type that is missing is off, or one they can't do: the game says
+    which when it is set. A newer mod lists the rest too."""
     try:
         found = engine.game("GET", "/api/v1/colonists/detailed", 10)
     except (httpx.HTTPError, ValueError):
         return {}
     out = {}
+    _care.clear()
     for c in found if isinstance(found, list) else []:
+        health = c.get("colonist_medical_info") or {}
+        _care.append({"id": str((c.get("colonist") or {}).get("id")), "name": str((c.get("colonist") or {}).get("name") or ""),
+                      "down": bool(health.get("is_downed")),
+                      "open": sum(1 for h in health.get("hediffs") or [] if h.get("tendable_now") and not h.get("is_tended"))})
         set_ = (c.get("colonist_work_info") or {}).get("work_priorities") or []
         out[str((c.get("colonist") or {}).get("id"))] = {
-            str(w["work_type"]): int(w.get("priority") or 0) for w in set_ if not w.get("is_totally_disabled")}
+            str(w["work_type"]): -1 if w.get("is_totally_disabled") else int(w.get("priority") or 0) for w in set_}
     return out
 
 
@@ -113,13 +126,35 @@ def _describe_work(state: Any, now: dict[str, dict[str, int]]) -> str:
     for c in state.colonists:
         skills = ", ".join(f"{k} {v}" for k, v in sorted(c.skills.items(), key=lambda x: -x[1]) if v)
         line = f"- {c.name}: skills {skills or 'none'}."
-        if mine := now.get(c.colonist_id):
-            levels = [f"{n}: {', '.join(w for w, v in mine.items() if v == n)}" for n in (1, 2, 4, 0) if n in mine.values()]
-            line += f" Set to {'; '.join(levels)}; the rest at 3." if levels else " Everything at 3."
-            if cannot := [w for w in WORK if w not in mine]:
+        if (mine := now.get(c.colonist_id)) is not None:
+            levels = [f"{n}: {', '.join(w for w, v in mine.items() if v == n)}" for n in (1, 2, 3, 4) if n in mine.values()]
+            line += f" On, {'; '.join(levels)}." if levels else " No work on."
+            if off := [w for w in WORK if mine.get(w, 0) == 0]:
+                line += f" Off: {', '.join(off)}."
+            if cannot := [w for w in WORK if mine.get(w) == -1]:
                 line += f" Can't do: {', '.join(cannot)}."
         lines.append(line)
     return "\n".join(lines)
+
+
+def care(now: dict[str, dict[str, int]] | None = None) -> str:
+    """Wounds nobody tended and who could tend them. With Doctor off for everybody up, the game sends nobody: no tending,
+    and nobody feeds the ones in bed. Only the chief turns it on, so the medic only sees it and asks."""
+    now = _last_work if now is None else now
+    hurt = [c for c in _care if c["open"]]
+    if not hurt:
+        return ""
+    medicine = _medicine
+    up = [c for c in _care if not c["down"]]
+    on = [c for c in up if now.get(c["id"], {}).get("Doctor", 0) > 0]
+    line = "WOUNDS NOBODY TENDED: " + ", ".join(f"{c['name']} {c['open']}" + (" (down)" if c["down"] else "") for c in hurt) + ". "
+    if on:
+        return line + "Doctor is on for " + ", ".join(f"{c['name']} (Medicine {medicine.get(c['id'], 0)}, priority "
+                                                     f"{now[c['id']]['Doctor']})" for c in on) + "."
+    could = sorted((c for c in up if now.get(c["id"], {}).get("Doctor", 0) == 0), key=lambda c: -medicine.get(c["id"], 0))
+    return (line + "Nobody up has Doctor on, so the game sends nobody to tend them, and nobody feeds the ones in bed. "
+            + ("Doctor is off for " + ", ".join(f"{c['name']} (Medicine {medicine.get(c['id'], 0)})" for c in could) + "."
+               if could else "Nobody up can do Doctor."))
 
 
 def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now: dict[str, dict[str, int]]) -> str:
@@ -132,6 +167,8 @@ def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now
                      + "\n".join(f"- <<<{o}>>>" for o in orders))
     parts += [f"AGENTS:\n{team}", f"COLONY NOW:\n{json.dumps({k: v for k, v in facts.items() if k != 'alerts'}, ensure_ascii=False, default=str)}",
               f"WORK NOW:\n{_describe_work(state, now)}"]
+    if wounds := care(now):
+        parts.append(wounds)
     parts[:0] = [x for x in (watch.text(), alerts.text(), watch.happened()) if x]
     if problems := layout.problems():
         parts.append("PROBLEMS OF THE BASE:\n" + "\n".join(f"- {x}" for x in problems))
@@ -275,6 +312,10 @@ async def review(harness: Any, state: Any) -> Any:
     began, usage = time.monotonic(), {}
     try:
         facts, now = await asyncio.gather(asyncio.to_thread(goals.gather, state), asyncio.to_thread(_work_now))
+        _last_work.clear()
+        _last_work.update(now)
+        _medicine.clear()
+        _medicine.update({c.colonist_id: int(c.skills.get("Medicine", 0)) for c in state.colonists})
         goals.start(goal)
         from rle.agents.actions import Action, ActionPlan
 
