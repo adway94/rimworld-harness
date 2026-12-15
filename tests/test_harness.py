@@ -1762,3 +1762,93 @@ def test_the_map_agent_is_asked_again_only_when_the_map_changed(monkeypatch: pyt
     assert not hooks.map_changed(state((1, 1), 12))  # only the temperature moved
     assert said == ["same_map"]
     assert hooks.map_changed(state((2, 1), 12))  # a wall more
+
+
+def test_the_tools_answer_with_numbers_and_places(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import places, tools
+    monkeypatch.setattr(stock, "_have", Counter({"WoodLog": 120, "MealSimple": 7, "MealFine": 2}))
+    monkeypatch.setattr(stock, "_away", Counter({"WoodLog": 300}))
+    monkeypatch.setattr(watch, "_people", [
+        {"name": "Vivo", "at": (140, 136), "job": "Sow", "skills": {"plants": 9, "construction": 3}},
+        {"name": "Bob", "at": (130, 130), "job": "", "skills": {"plants": 2, "construction": 8}}])
+    monkeypatch.setattr(layout, "_blocks", [(130, 120, 2)])
+    monkeypatch.setattr(knowledge, "facts", lambda defs: [f"{d} [Building]" for d in defs if d in ("Bed", "SleepingSpot")])
+    monkeypatch.setattr(knowledge, "menu", lambda m: [("Bed", "Bed [Building]; cost 45 of stuff"), ("SleepingSpot", "SleepingSpot [Building]; cost free")]
+                        if m.lower() == "furniture" else [])
+    monkeypatch.setattr(knowledge, "menus", lambda: ["Furniture", "Joy"])
+    monkeypatch.setattr(places, "_why_not", lambda d: "needs the research ComplexFurniture" if d == "Bed" else "")
+    monkeypatch.setattr(supply, "cost", lambda d: (45, "WoodLog", {}) if d == "Bed" else (0, "WoodLog", {}))
+
+    ask = lambda tool, **args: tools.answer(tool, json.dumps(args))  # noqa: E731
+    assert ask("count", item="woodlog") == "woodlog: 120 near the base, 300 farther away (colonists walk for those)."
+    assert ask("count", item="meals").startswith("meals: 9 near")
+    assert ask("best_at", skill="Construction") == "Construction: Bob 8, Vivo 3"
+    assert ask("where", name="vivo") == "Vivo is at x=140,z=136, doing Sow."
+    assert ask("where", name="A1").startswith("Lot A1: walls x1=130,z1=")
+    told = ask("can_build", thing="Bed")
+    assert "45 WoodLog" in told and "120 WoodLog" in told and "needs the research ComplexFurniture" in told
+    assert "no building named 'Throne'" in ask("can_build", thing="Throne")
+    told = ask("buildable", menu="Furniture")
+    assert told.startswith("Can be ordered now (1):\nSleepingSpot") and "Bed (needs the research ComplexFurniture)" in told
+    assert "Menus: Furniture, Joy" in ask("buildable", menu="Spaceships")
+    # a wrong call is answered, never raised: the model reads why and goes on
+    assert "could not use those arguments" in tools.answer("count", "{not json")
+    assert "could not use those arguments" in ask("count", what="WoodLog")
+    assert tools.answer("teleport", "{}") == "There is no tool named teleport."
+    assert "can_build" in tools.text("construction_planner") and tools.text("colony_chief") == ""
+
+
+def test_an_agent_asks_its_tools_before_it_answers(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The model calls a tool, reads the answer and gives its plan; the rounds are capped."""
+    import dataclasses
+    from rimharness import tools
+
+    @dataclasses.dataclass(frozen=True)
+    class Done:  # like felix's CompletionResult
+        content: str
+        usage: dict
+
+    reported: list[dict] = []
+    monkeypatch.setattr(control, "report", lambda kind, **kw: reported.append({"kind": kind, **kw}))
+    monkeypatch.setattr(stock, "_have", Counter({"Steel": 42}))
+    monkeypatch.setattr(stock, "_away", Counter())
+    sent: list[dict] = []
+
+    def reply(calls: list | None, content: str = "") -> SimpleNamespace:
+        msg = SimpleNamespace(content=content, tool_calls=calls,
+                              model_dump=lambda **kw: {"role": "assistant", "content": content, "tool_calls": [{"id": "c1"}]})
+        return SimpleNamespace(choices=[SimpleNamespace(message=msg, finish_reason="stop")],
+                               usage=SimpleNamespace(prompt_tokens=100, completion_tokens=50, total_tokens=150), model="m")
+
+    call = SimpleNamespace(id="c1", function=SimpleNamespace(name="count", arguments='{"item": "Steel"}'))
+
+    class Client:
+        def __init__(self, script: list) -> None:
+            self.chat = SimpleNamespace(completions=SimpleNamespace(create=self.create))
+            self.script = script
+
+        async def create(self, **kw: Any) -> Any:
+            sent.append(kw)
+            return self.script.pop(0)
+
+    def provider(script: list) -> SimpleNamespace:
+        client = Client(script)
+        return SimpleNamespace(
+            _get_async_client=lambda: client,
+            _build_create_kwargs=lambda m, t, mx, stop, extra: {"model": "m", "messages": [{"role": "user", "content": m}], **extra},
+            _to_completion_result=lambda r: Done(r.choices[0].message.content, {}),
+            _translate_error=lambda e: e)
+
+    done = asyncio.run(tools.complete("resource_manager", provider([reply([call]), reply(None, '{"actions": []}')]),
+                                      "plan the turn", temperature=0.2, max_tokens=900, extra_body={"x": 1}))
+    assert done.content == '{"actions": []}' and done.usage["completion_tokens"] == 100
+    assert sent[1]["messages"][-1] == {"role": "tool", "tool_call_id": "c1", "content": "Steel: 42 near the base, 0 farther away (colonists walk for those)."}
+    assert sent[0]["extra_body"] == {"x": 1} and {t["function"]["name"] for t in sent[0]["tools"]} == set(tools.ROLES["resource_manager"])
+    assert reported[-1]["kind"] == "tools" and reported[-1]["asked"][0]["tool"] == "count"
+
+    # a model that never stops asking is told to answer: the last round offers no tool
+    sent.clear()
+    done = asyncio.run(tools.complete("resource_manager", provider([reply([call])] * tools.ROUNDS + [reply(None, "{}")]),
+                                      "plan", temperature=0.2, max_tokens=900))
+    assert len(sent) == tools.ROUNDS + 1 and sent[-1]["tool_choice"] == "none" and done.content == "{}"
+    assert sent[-1]["messages"][-1] == {"role": "user", "content": tools.LAST}

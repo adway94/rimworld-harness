@@ -22,7 +22,7 @@ from pathlib import Path
 from rimharness import DATA
 
 DB = DATA / "knowledge.db"
-VERSION = 4  # of what is stored for each object; an older index is built again
+VERSION = 5  # of what is stored for each object; an older index is built again
 
 DEF_TYPES = {
     "ThingDef", "TerrainDef", "RecipeDef", "ResearchProjectDef", "HediffDef", "TraitDef",
@@ -208,6 +208,7 @@ def describe(def_type: str, n: ET.Element) -> tuple[str, str]:
     if kind == "Building":
         s = re.findall(r"\d+", n.findtext("size", "(1,1)"))
         p.append(f"size {s[0]}x{s[1]}" if len(s) == 2 else "size 1x1")
+        p.append(f"menu {n.findtext('designationCategory')}")
         cost = []
         if int(float(n.findtext("costStuffCount", "0") or 0)) > 0:
             cost.append(f"{n.findtext('costStuffCount')} of stuff ({'/'.join(_items(n, 'stuffCategories')) or 'any'})")
@@ -386,6 +387,31 @@ def search(query: str, limit: int = 6) -> list[str]:
         if len(out) == limit:
             break
     return list(out.values())
+
+
+def menu(name: str) -> list[tuple[str, str]]:
+    """(def, facts) of the buildings in a menu of the game's build menu."""
+    if not DB.exists():
+        return []
+    con = _connect()
+    try:
+        return con.execute("SELECT def, facts FROM entry WHERE kind = 'Building' AND lower(facts) LIKE ? ORDER BY def",
+                           (f"%; menu {name.strip().lower()};%",)).fetchall()
+    finally:
+        con.close()
+
+
+def menus() -> list[str]:
+    """The menus of the game's build menu."""
+    if not DB.exists():
+        return []
+    con = _connect()
+    try:
+        found = (f.split("; menu ", 1)[1].split(";", 1)[0] for (f,) in con.execute(
+            "SELECT facts FROM entry WHERE kind = 'Building' AND facts LIKE '%; menu %'"))
+        return sorted(set(found) - {"", "None"})
+    finally:
+        con.close()
 
 
 def facts(defs: list[str]) -> list[str]:

@@ -56,6 +56,7 @@ parallel → merge their actions → send them → run the game for `interval` s
 | `alerts.py` | The game's alerts: what each means, which agent answers it and which got solved |
 | `guides.py`, `guide.md`, `wiki.py` | How to play well: pieces of guides that fit the moment, answers to the agents' questions, and the wiki as the last resort |
 | `quests.py`, `knowledge.py` | Active quests; search index over the game's own data files |
+| `tools.py` | What an agent may ask while it thinks (costs, stock, free ground, where things are, skills) and the rounds of asking |
 | `hooks.py` | The only module the patched RLE imports |
 
 ## RLE and its patch
@@ -117,7 +118,11 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
   passing copy that `games.load` makes names it after the save, if the player did not.
 - Loading saves many times in a row may bring the game down. Real checks load once or twice.
 - `give` creates the item in the receiver's hands; the stock does not go down. The mod has no real delivery.
-- Reasoning models spend tokens thinking: too low a `max_tokens` gives empty answers.
+- Reasoning models spend tokens thinking: too low a `max_tokens` gives empty answers. Some servers close the thinking
+  early to leave room for the answer, with a sentence of their own: at 10000 the chief's thinking was cut every turn,
+  mid-sum. Look for it in the thinking before blaming the model.
+- With no tool offered on the last round, the model wrote its next call as text and the plan never came. The last
+  round also says in words that the plan is due (`tools.LAST`).
 - If the computer sleeps, the model connection dies. The turn is retried with the game paused, never
   skipped. A turn that less than half of the team answered is not played either: see `control.turn`.
 

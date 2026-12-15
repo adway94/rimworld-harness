@@ -3,7 +3,7 @@
 import asyncio
 from typing import Any
 
-from rimharness import alerts, control, goals, guides, layout, places, prison, sites, stock, supply, taming, watch
+from rimharness import alerts, control, goals, guides, layout, places, prison, sites, stock, supply, taming, tools, watch
 from rimharness.agents import refresh
 from rimharness.chief import quiet, review
 from rimharness.control import turn
@@ -13,7 +13,7 @@ from rimharness.prompts import extend, receive
 from rimharness.sites import place
 from rimharness.stock import available, craft
 
-__all__ = ["attack", "available", "building", "capture", "craft", "demolish", "equip", "extend", "floor", "furnish", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "wait"]
+__all__ = ["attack", "available", "building", "capture", "complete", "craft", "demolish", "equip", "extend", "floor", "furnish", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "wait"]
 
 QUIET = 2  # times longer that the game runs in a quiet turn
 
@@ -22,6 +22,7 @@ async def survey(state: Any) -> Any:
     """Look at the base, the map and the stock before the agents think. Returns the state with what was found."""
     state = await sites.crops(await layout.survey(state))
     await sites.survey(state, layout.reserved(), layout.free_lots())
+    tools.survey(state)
     state = await stock.survey(await watch.survey(state))
     await supply.survey(state)
     alerts.survey(state)
@@ -61,6 +62,11 @@ def _meanwhile() -> str:
     taming.step()
     prison.step()
     return watch.trouble()
+
+
+async def complete(role: str, provider: Any, messages: Any, **kw: Any) -> Any:
+    """The model's answer to an agent, after the questions it asked its tools."""
+    return await tools.complete(role, provider, messages, **kw)
 
 
 async def demolish(params: dict[str, Any]) -> None:

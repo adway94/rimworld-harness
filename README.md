@@ -72,6 +72,10 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   every room is and what the base lacks.
 - **Prisoners who join.** An enemy who falls can be captured and taken to a cell, where a warden feeds them and invites them
   to join, with the game's own times and odds. Beds for prisoners and patients are set by the harness, since the mod can't.
+- **Tools to ask while thinking.** An agent may ask what a building costs and what it still lacks, what a build menu
+  offers now, how much of an item there is, where a free rectangle fits, what the ground of an area is, where a lot, room
+  or colonist is, who is best at a skill, and where to cut wood or mine. Code answers with numbers: the agents write less
+  than half of what they used to and get the sums right. The tools only look; orders still go through actions.
 - **Quiet turns.** When everybody has work and nothing is wrong, the chief may order nothing: the team is not asked and the
   game runs twice as long, unless something happens. The map agent is asked again only when the map changed: a new
   building, zone or room.

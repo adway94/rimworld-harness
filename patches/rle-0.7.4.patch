@@ -24,7 +24,7 @@ index 95ecc80..457eb72 100644
              f"\nReconciling billed cost for {len(generation_ids)} generations "
              "against OpenRouter...",
 diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
-index eea9783..24bf1c1 100644
+index eea9783..4fd75ec 100644
 --- a/src/rle/harness/felix/agents/base_role.py
 +++ b/src/rle/harness/felix/agents/base_role.py
 @@ -5,6 +5,8 @@ from __future__ import annotations
@@ -215,7 +215,18 @@ index eea9783..24bf1c1 100644
              token_budget=token_budget,
          )
          self._last_action_plan: ActionPlan | None = None
-@@ -412,7 +476,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -367,6 +431,10 @@ class RimWorldRoleAgent(LLMAgent):
+         messages = self._build_messages(system_prompt, user_prompt)
+ 
+         async def _do_complete() -> CompletionResult:
++            own = _rimharness()  # Local change: the agent may ask the harness's tools before it answers
++            if own is not None and hasattr(own, "complete"):
++                return await own.complete(self.ROLE_NAME, self.provider, messages, temperature=temperature,
++                                          max_tokens=max_tokens, **self._provider_kwargs)
+             return await self.provider.acomplete(
+                 messages,
+                 temperature=temperature,
+@@ -412,7 +480,8 @@ class RimWorldRoleAgent(LLMAgent):
      @staticmethod
      def _build_map_summary(state: GameState) -> str | None:
          """Compact map summary shared by every agent (core builder, see rle.harness.brief)."""
@@ -225,7 +236,7 @@ index eea9783..24bf1c1 100644
  
      def build_task(
          self,
-@@ -492,6 +557,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -492,6 +561,9 @@ class RimWorldRoleAgent(LLMAgent):
          early_game = _BOOTSTRAP_PLAYBOOK if day < 3 else ""
  
          system_prompt = _SHARED_SYSTEM_PREFIX + early_game + phase_block + role_block
@@ -235,7 +246,7 @@ index eea9783..24bf1c1 100644
  
          parts = []
          # Disable thinking for local models (e.g. Qwen3.5 thinking mode)
-@@ -510,6 +578,7 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -510,6 +582,7 @@ class RimWorldRoleAgent(LLMAgent):
          allowed = ", ".join(sorted(self.ALLOWED_ACTIONS))
          user_prompt = (
              "\n".join(parts)
@@ -243,7 +254,7 @@ index eea9783..24bf1c1 100644
              + _RESPONSE_FORMAT_REMINDER
              + f" Valid action_type values for this role: {allowed}."
          )
-@@ -550,6 +619,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -550,6 +623,9 @@ class RimWorldRoleAgent(LLMAgent):
                  f'"actions" must be a list, got {type(data["actions"]).__name__}',
              )
  

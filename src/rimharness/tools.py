@@ -1,0 +1,220 @@
+"""Tools an agent may call while it thinks: questions that code answers with numbers and places.
+
+They come from what the agents asked and worked out by hand, turn after turn, in past games. They only look: the
+agent still decides, and orders only through its actions. The model asks, the harness answers and passes the answer
+back, a few rounds at most; then the plan is due.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import dataclasses
+import json
+import logging
+from collections.abc import Callable
+from typing import Any
+
+from rimharness import control, guides, knowledge, layout, places, sites, stock, supply, watch
+
+logger = logging.getLogger("rimharness")
+ROUNDS = 3  # rounds of questions before the plan is due
+LAST = ("That was your last round of tools. Answer now with your plan, in the JSON asked for above, "
+        "without calling any tool.")  # offering no tool is not enough: the model then wrote its call as text
+_center: list[tuple[int, int]] = []  # the colony center of this turn
+
+
+def _at(r: sites.Rect) -> str:
+    return f"x1={r[0]},z1={r[1]},x2={r[2]},z2={r[3]}"
+
+
+def _name(item: str, names: Any) -> str:
+    return next((k for k in names if k.lower() == item.lower()), item)
+
+
+def look_up(what: str) -> str:
+    found = [*knowledge.search(what, 4), *(f"{p.title}: {p.text}" for p in guides.search(what, 1))]
+    return "\n".join(found) or f"Nothing about {what!r} in the game's data. Try a def name, like Bed or Steel."
+
+
+def count(item: str) -> str:
+    near, far = stock._have, stock._away
+    if item.lower() in ("meals", "medicine"):
+        n, m = stock._group(item.lower(), near), stock._group(item.lower(), far)
+    else:
+        n, m = near[_name(item, near)], far[_name(item, far)]
+    return f"{item}: {n} near the base, {m} farther away (colonists walk for those)."
+
+
+def can_build(thing: str) -> str:
+    if not knowledge.facts([thing]):
+        return f"The game has no building named {thing!r}. Use look_up or buildable to find its def name."
+    amount, usual, parts = supply.cost(thing)
+    cost = [*([f"{amount} {usual} or another material"] if amount else []), *(f"{n} {d}" for d, n in parts.items())]
+    have = [f"{stock._have[d]} {d}" for d in ([usual] if amount else []) + list(parts)]
+    lacks = places._why_not(thing)
+    return (f"{thing} costs {', '.join(cost) or 'nothing'}; the base has {', '.join(have) or 'all it needs'}. "
+            + (f"It can't be built yet: it {lacks}." if lacks else "Nothing else is missing to order it."))
+
+
+def buildable(menu: str) -> str:
+    found = knowledge.menu(menu)
+    if not found:
+        return f"No building in the menu {menu!r}. Menus: {', '.join(knowledge.menus())}."
+    ready = [f for d, f in found if not places._why_not(d)]
+    later = [f"{d} ({places._why_not(d)})" for d, _ in found if places._why_not(d)]
+    return "\n".join([f"Can be ordered now ({len(ready)}):", *ready[:15],
+                      *([f"Not yet: {'; '.join(later[:12])}"] if later else [])])
+
+
+def free_ground(width: int, height: int, fertile: bool = False) -> str:
+    if not _center:
+        return "The base was not looked at this turn."
+    g = sites.ground()
+    r = sites.find((int(width), int(height)), g["soil" if fertile else "solid"], sites._built() | layout.reserved(), _center[0])
+    kind = "fertile soil" if fertile else "free ground"
+    return f"{kind.capitalize()} for {width}x{height}, nearest the base: {_at(r)}." if r else f"No {kind} for {width}x{height} near the base."
+
+
+def ground_at(x1: int, z1: int, x2: int, z2: int) -> str:
+    g, cells = sites.ground(), list(sites._cells((min(x1, x2), min(z1, z2), max(x1, x2), max(z1, z2))))
+    solid = sum(c in g["solid"] for c in cells)
+    soil = sum(c in g["soil"] for c in cells)
+    built = sum(c in layout._built for c in cells)
+    planned = sum(c in layout._plans for c in cells)
+    return (f"{len(cells)} cells: {solid} buildable ({soil} of them fertile), {len(cells) - solid} water, marsh or rough; "
+            f"{built} with a building, {planned} with a plan.")
+
+
+def where(name: str) -> str:
+    key = name.strip().lower()
+    for lot, r, door in layout._lots():
+        if lot.lower() == key:
+            return f"Lot {lot}: walls {_at(r)}, door at x={door[0]},z={door[1]}, {'free' if layout._free(r, door) else 'taken'}."
+    for room in layout._seen["rooms"]:
+        if room["name"].lower() == key or key in room["name"].lower():
+            return f"Room {room['name']}: inside {_at(room['box'])}."
+    for p in watch._people:
+        if p["name"].lower() == key:
+            return f"{p['name']} is at x={p['at'][0]},z={p['at'][1]}, doing {p['job'] or 'nothing'}."
+    rooms = ", ".join(r["name"] for r in layout._seen["rooms"])
+    return f"Nothing called {name!r}. Lots: {', '.join(n for n, _, _ in layout._lots())}. Rooms: {rooms}."
+
+
+def best_at(skill: str) -> str:
+    rows = sorted(((int(p["skills"].get(skill.lower()) or 0), p["name"]) for p in watch._people), reverse=True)
+    return f"{skill}: " + ", ".join(f"{n} {lv}" for lv, n in rows) if rows else "Nobody was looked at this turn."
+
+
+def nearest(what: str) -> str:
+    if not _center:
+        return "The base was not looked at this turn."
+    if what.lower() in ("trees", "tree", "wood", "woodlog"):
+        found = sites.woods(_center[0])
+        return f"Most trees for the walk: {_at(found[0])}, about {found[1]} trees." if found else "No trees near the base."
+    found = sites.vein(what, _center[0])
+    return f"Best place to mine {what}: {_at(found[0])}, {found[1]} cells of it." if found else f"No {what} a miner can reach."
+
+
+def _spec(fn: Callable[..., str], doc: str, **params: tuple[str, str]) -> dict[str, Any]:
+    required = [k for k, (t, _) in params.items() if not t.endswith("?")]
+    props = {k: {"type": t.rstrip("?"), "description": d} for k, (t, d) in params.items()}
+    return {"type": "function", "function": {"name": fn.__name__, "description": doc,
+                                             "parameters": {"type": "object", "properties": props, "required": required}}}
+
+
+TOOLS: dict[str, tuple[Callable[..., str], dict[str, Any]]] = {s["function"]["name"]: (f, s) for f, s in (
+    (look_up, _spec(look_up, "What the game's data and guides say about a thing, a building, a plant, an animal or a topic.",
+                    what=("string", "a def name or a few words"))),
+    (count, _spec(count, "How many of an item the colony has, near the base and farther away.",
+                  item=("string", "def name like WoodLog, Steel, RawRice, or the groups meals and medicine"))),
+    (can_build, _spec(can_build, "What a building costs, what the base has of that, and what is still missing: research, power, skill.",
+                      thing=("string", "def name like Bed, Wall, FueledStove"))),
+    (buildable, _spec(buildable, "The buildings of a menu of the game's build menu, split into those that can be ordered now and those not yet.",
+                      menu=("string", "Furniture, Joy, Security, Production, Temperature, Power, Misc, Structure, Floors, Ideology..."))),
+    (free_ground, _spec(free_ground, "The free rectangle of that size nearest to the base, checked against the game.",
+                        width=("integer", "cells along x"), height=("integer", "cells along z"),
+                        fertile=("boolean?", "true for soil that grows crops"))),
+    (ground_at, _spec(ground_at, "What the ground of a rectangle is: buildable, fertile, water or rough, and what is built or planned on it.",
+                      x1=("integer", ""), z1=("integer", ""), x2=("integer", ""), z2=("integer", ""))),
+    (where, _spec(where, "Where something is: a lot of the base plan (A1), a room (R144-144 or its name), or a colonist.",
+                  name=("string", "its name"))),
+    (best_at, _spec(best_at, "The colonists from best to worst at a skill.",
+                    skill=("string", "Construction, Plants, Mining, Cooking, Medicine, Social, Animals, Intellectual, Shooting, Melee, Crafting, Artistic"))),
+    (nearest, _spec(nearest, "Where to cut wood or mine an ore near the base, and how much there is.",
+                    what=("string", "trees, or an ore like Steel, Silver, Gold, ComponentIndustrial"))),
+)}
+
+ROLES = {  # what each agent is offered; from what each one asked and worked out in past games
+    "construction_planner": ("can_build", "buildable", "free_ground", "where", "count"),
+    "resource_manager": ("count", "free_ground", "nearest", "ground_at", "look_up"),
+    "research_director": ("can_build", "buildable", "best_at", "look_up"),
+    "defense_commander": ("buildable", "can_build", "count", "where", "best_at"),
+    "medical_officer": ("count", "best_at", "look_up"),
+    "social_overseer": ("buildable", "can_build", "look_up"),
+    "quest_runner": ("best_at", "count", "look_up"),
+    "map_analyst": ("ground_at", "free_ground", "nearest", "where"),
+}
+
+
+def offered(role: str) -> list[str]:
+    return [n for n in ROLES.get(role, ()) if n in TOOLS]
+
+
+def text(role: str) -> str:
+    """The line of the prompt that says the tools are there."""
+    names = offered(role)
+    return (f"TOOLS: you may call {', '.join(names)} before your answer, for numbers and places you would otherwise work "
+            "out by hand. They only look; orders still go in your actions.") if names else ""
+
+
+def survey(state: Any) -> None:
+    terrain = state.map.terrain
+    _center[:] = [tuple(terrain.colony_center)] if terrain and terrain.colony_center else []
+
+
+def answer(name: str, arguments: str) -> str:
+    """What a tool says, or why it can't. Never raises: the model reads it either way."""
+    fn = TOOLS.get(name, (None, None))[0]
+    if fn is None:
+        return f"There is no tool named {name}."
+    try:
+        args = json.loads(arguments or "{}")
+        return fn(**args)
+    except (ValueError, TypeError) as exc:
+        return f"{name} could not use those arguments: {exc}"
+    except Exception as exc:  # a tool that fails must not end the agent's turn
+        logger.warning("tool %s failed", name, exc_info=True)
+        return f"{name} failed: {exc}"
+
+
+async def complete(role: str, provider: Any, messages: Any, *, temperature: float, max_tokens: int, **extra: Any) -> Any:
+    """The model's answer, after the questions it asked its tools."""
+    tools = [TOOLS[n][1] for n in offered(role)]
+    if not tools or not hasattr(provider, "_get_async_client"):
+        return await provider.acomplete(messages, temperature=temperature, max_tokens=max_tokens, **extra)
+    client = provider._get_async_client()
+    kw = provider._build_create_kwargs(messages, temperature, max_tokens, None, extra)
+    talk = list(kw.pop("messages"))
+    used = {"prompt_tokens": 0, "completion_tokens": 0, "total_tokens": 0}
+    asked: list[dict[str, str]] = []
+    for round_ in range(ROUNDS + 1):
+        last = round_ == ROUNDS
+        if last:
+            talk.append({"role": "user", "content": LAST})
+        try:
+            reply = await client.chat.completions.create(**kw, messages=talk, tools=tools, tool_choice="none" if last else "auto")
+        except Exception as exc:
+            raise provider._translate_error(exc) from exc
+        for k in used:
+            used[k] += getattr(reply.usage, k, 0) or 0 if reply.usage else 0
+        said = reply.choices[0].message
+        if not said.tool_calls or last:
+            break
+        talk.append(said.model_dump(exclude_none=True))
+        for call in said.tool_calls:
+            told = await asyncio.to_thread(answer, call.function.name, call.function.arguments)
+            asked.append({"tool": call.function.name, "asked": call.function.arguments[:200], "answer": told[:400]})
+            talk.append({"role": "tool", "tool_call_id": call.id, "content": told})
+    if asked:
+        control.report("tools", role=role, asked=asked, rounds=round_ + 1, wrote=used["completion_tokens"])
+    return dataclasses.replace(provider._to_completion_result(reply), usage=used)

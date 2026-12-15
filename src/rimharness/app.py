@@ -266,6 +266,9 @@ class HarnessApp(App[None]):
             self.say(f"♥ {e['who']} won over {e['what']} after {e['tries']} attempts", "green")
         elif kind == "captured":
             self.say(f"♥ {e['who']} took {e['what']} prisoner; they will be invited to join", "green")
+        elif kind == "tools":
+            for a in e.get("asked") or []:
+                self.say(f"  ⚒ {e.get('role', '?').replace('_', ' ')} asked {a['tool']} {a['asked']}: {a['answer'][:110]}", "grey62")
         elif kind == "same_map":
             self.say("· The map has not changed: the map reading of the last turn is used again", "grey62")
         elif kind == "beds_set":
