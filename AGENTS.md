@@ -108,6 +108,9 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
   `layout.json` remembers ours, and `things-at` confirms them cell by cell.
   Plans left by an earlier run were unknown: four stonecutter's tables waited while the builder placed a fifth. A newer
   mod lists them (`map/blueprints`); `supply` reads the game's list and its count of the materials still to bring.
+  Marking a plan Deconstruct answers success and does nothing: three steel stonecutter's tables got built while the goal
+  was to free the steel. A newer mod cancels plans by id (`map/blueprints/cancel`, the `cancel_plan` action), and every
+  agent sees what the team ordered the turn before (`goals.ordered`).
 - The mod does not tell which walls are marked to come down either. `layout.marked` remembers them: a room going away
   must not count as a neighbor, and a new room must take the mark off the walls it uses.
 - `map/destroy/rect` erases everything on a cell, people included. Only `layout._cancel` uses it, after looking.
