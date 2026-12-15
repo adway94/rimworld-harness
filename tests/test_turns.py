@@ -404,7 +404,7 @@ def test_wounds_nobody_tends_reach_the_chief_and_the_medic(monkeypatch: pytest.M
             {"work_type": "Doctor", "priority": 0, "is_totally_disabled": True}]}, "colonist_medical_info": {"hediffs": []}}]
     monkeypatch.setattr(engine, "game", lambda *a, **k: detailed)
     now = chief._work_now()
-    chief._medicine.update({"7": 2, "8": 9, "9": 6})
+    chief._skills.update({"7": {"Medicine": 2}, "8": {"Medicine": 9}, "9": {"Medicine": 6}})
     said = chief.care(now)
     assert said.startswith("WOUNDS NOBODY TENDED: Bob 1, Ana 1 (down). Nobody up has Doctor on")
     assert said.endswith("Doctor is off for Bob (Medicine 2).")  # Ana is down, Kim can never do it
@@ -416,3 +416,31 @@ def test_wounds_nobody_tends_reach_the_chief_and_the_medic(monkeypatch: pytest.M
     detailed[0]["colonist_medical_info"]["hediffs"].clear()
     detailed[1]["colonist_medical_info"]["hediffs"].clear()
     assert chief.care(chief._work_now()) == ""
+
+
+def test_short_food_shows_who_works_for_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    detailed = [
+        {"colonist": {"id": 7, "name": "Bob"}, "colonist_work_info": {"work_priorities": [
+            {"work_type": "Cooking", "priority": 2}, {"work_type": "Hunting", "priority": 0}, {"work_type": "Growing", "priority": 0}]},
+         "colonist_medical_info": {"hediffs": []}},
+        {"colonist": {"id": 8, "name": "Ana"}, "colonist_work_info": {"work_priorities": [
+            {"work_type": "Hunting", "priority": 0}, {"work_type": "Growing", "priority": 1}]},
+         "colonist_medical_info": {"is_downed": True, "hediffs": []}}]
+    monkeypatch.setattr(engine, "game", lambda *a, **k: detailed)
+    chief._last_work.update(chief._work_now())
+    chief._skills.update({"7": {"Shooting": 6, "Plants": 2, "Cooking": 4}, "8": {"Shooting": 9, "Plants": 8}})
+    chief._food["days"] = 2.0
+    said = chief.food()
+    assert said.startswith("FOOD IS SHORT: 2.0 days left, 0 meals ready, 0 raw food near the base.")
+    assert "- Hunting: on for nobody; off for Bob (Shooting 6)." in said  # Ana is down
+    assert "- Growing: on for nobody; off for Bob (Plants 2)." in said and "Fishing" not in said
+    assert "- Cooking: on for Bob (Cooking 4, priority 2)." in said and said.endswith("Cooking has nothing to cook.")
+    team = [agents.Agent("resource_manager", actions=frozenset({"growing_zone"})), agents.Agent("defense_commander", actions=frozenset({"attack"}))]
+    monkeypatch.setattr(agents, "load", lambda: team)
+    assert said in prompts.extend("resource_manager") and "WOUNDS" not in prompts.extend("resource_manager")
+    assert "FOOD IS SHORT" not in prompts.extend("defense_commander")
+    detailed[0]["colonist_medical_info"]["hediffs"].append({"tendable_now": True, "is_tended": False})
+    assert "- Cooking: on for Bob (Cooking 4, wounded, priority 2)." in chief.food(chief._work_now())
+    stock._have.update({"MealSimple": 20, "RawRice": 50})
+    chief._food["days"] = 6.0
+    assert chief.food() == ""

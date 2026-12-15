@@ -28,7 +28,10 @@ _turn: dict[str, Any] = memory.keep({"key": None, "priorities": [], "tasks": {},
 _notes: dict[str, str] = memory.keep({}, "chief._notes")  # what the agents told the chief last turn
 _care: list[dict[str, Any]] = memory.keep([], "chief._care")  # each colonist: id, name, wounds nobody tended, down
 _last_work: dict[str, dict[str, int]] = memory.keep({}, "chief._last_work")  # the work grid the chief read this turn
-_medicine: dict[str, int] = memory.keep({}, "chief._medicine")  # each colonist's Medicine skill, this turn
+_skills: dict[str, dict[str, int]] = memory.keep({}, "chief._skills")  # each colonist's skills, this turn
+_food: dict[str, float] = memory.keep({}, "chief._food")  # days of food the colony has, as RLE counts them
+FEED = (("Hunting", "Shooting"), ("Fishing", "Animals"), ("Growing", "Plants"), ("Cooking", "Cooking"))  # work, its skill
+SHORT = 4  # days of food under which the food check is shown
 
 SYSTEM = """You are the chief of a RimWorld colony run by a team of AI agents. Every turn you decide what matters now, \
 give each agent one task and set what each colonist works on. The agents turn your tasks into orders.
@@ -144,7 +147,7 @@ def care(now: dict[str, dict[str, int]] | None = None) -> str:
     hurt = [c for c in _care if c["open"]]
     if not hurt:
         return ""
-    medicine = _medicine
+    medicine = {i: s.get("Medicine", 0) for i, s in _skills.items()}
     up = [c for c in _care if not c["down"]]
     on = [c for c in up if now.get(c["id"], {}).get("Doctor", 0) > 0]
     line = "WOUNDS NOBODY TENDED: " + ", ".join(f"{c['name']} {c['open']}" + (" (down)" if c["down"] else "") for c in hurt) + ". "
@@ -155,6 +158,34 @@ def care(now: dict[str, dict[str, int]] | None = None) -> str:
     return (line + "Nobody up has Doctor on, so the game sends nobody to tend them, and nobody feeds the ones in bed. "
             + ("Doctor is off for " + ", ".join(f"{c['name']} (Medicine {medicine.get(c['id'], 0)})" for c in could) + "."
                if could else "Nobody up can do Doctor."))
+
+
+def food(now: dict[str, dict[str, int]] | None = None) -> str:
+    """When food runs short: what there is, and who is on the work that brings more. Off work is done by nobody."""
+    now = _last_work if now is None else now
+    have = stock._have
+    meals = sum(n for k, n in have.items() if k.startswith("Meal"))
+    raw = sum(n for k, n in have.items() if k.startswith(stock.RAW))
+    days = _food.get("days", 0.0)
+    if days >= SHORT and meals + raw:
+        return ""
+    up = [c for c in _care if not c["down"]]
+    lines = [f"FOOD IS SHORT: {days:.1f} days left, {meals} meals ready, {raw} raw food near the base. Food comes only "
+             "from work somebody up has on; off work is done by nobody:"]
+    for work, skill in FEED:
+        if work == "Fishing" and not any(work in now.get(c["id"], {}) for c in up):
+            continue  # the game has no fishing here
+        on = [c for c in up if now.get(c["id"], {}).get(work, 0) > 0]
+        off = sorted((c for c in up if now.get(c["id"], {}).get(work, 0) == 0), key=lambda c: -_skills.get(c["id"], {}).get(skill, 0))
+        said = lambda cs, p=False: ", ".join(  # noqa: E731
+            f"{c['name']} ({skill} {_skills.get(c['id'], {}).get(skill, 0)}" + (", wounded" if c["open"] else "")
+            + (f", priority {now[c['id']][work]})" if p else ")")
+            for c in cs)
+        lines.append(f"- {work}: " + (f"on for {said(on, True)}" if on else "on for nobody")
+                     + (f"; off for {said(off)}" if off else "") + ".")
+    if not raw:
+        lines.append("- With no raw food, Cooking has nothing to cook.")
+    return "\n".join(lines)
 
 
 def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now: dict[str, dict[str, int]]) -> str:
@@ -169,6 +200,8 @@ def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now
               f"WORK NOW:\n{_describe_work(state, now)}"]
     if wounds := care(now):
         parts.append(wounds)
+    if short := food(now):
+        parts.append(short)
     parts[:0] = [x for x in (watch.text(), alerts.text(), watch.happened()) if x]
     if problems := layout.problems():
         parts.append("PROBLEMS OF THE BASE:\n" + "\n".join(f"- {x}" for x in problems))
@@ -314,8 +347,9 @@ async def review(harness: Any, state: Any) -> Any:
         facts, now = await asyncio.gather(asyncio.to_thread(goals.gather, state), asyncio.to_thread(_work_now))
         _last_work.clear()
         _last_work.update(now)
-        _medicine.clear()
-        _medicine.update({c.colonist_id: int(c.skills.get("Medicine", 0)) for c in state.colonists})
+        _skills.clear()
+        _skills.update({c.colonist_id: {k: int(v) for k, v in c.skills.items()} for c in state.colonists})
+        _food["days"] = float(getattr(state.colony, "food_days", 0) or 0)
         goals.start(goal)
         from rle.agents.actions import Action, ActionPlan
 

@@ -136,7 +136,8 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
 - RIMAPI 2.0 lists only the work that is on. The harness read a missing type as "can't do": the chief was told nobody
   could be a doctor, never turned Doctor on, and the wounded were neither tended nor fed in bed. Missing is off; a newer
   mod lists every type, with what a colonist can never do. `chief.care` tells the chief and the medic about wounds nobody
-  tended and who could tend them.
+  tended and who could tend them; `chief.food`, when food runs short, who is on the work that brings more. The game does
+  nothing nobody has on: knowing food is short is not enough, somebody must hunt, grow or cook.
 - RIMAPI 2.0 has no real delivery: its inventory edit creates the item in the receiver's hands and the stock does not go
   down. `give` uses the newer mod's `pawn/give-items`, the game's own job; with RIMAPI 2.0 it says it cannot. Weapons go
   through `equip`, where the colonist walks to the gun.
