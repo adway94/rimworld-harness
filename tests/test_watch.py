@@ -524,5 +524,22 @@ def test_our_fallen_come_with_how_long_they_last_and_the_enemies_near_them(watch
                            "down": False, "did": "", "seen": 1000}
     said = watch.text()
     assert "DANGER NOW" in said and "1 enemies within 12 cells of them" in said and "hold them off first" in said
+    assert "FORCES: 1 of them standing against 0 of us up, armed and above half health. Fewer of us" in said
+    assert "Raiders carry off whoever lies down" in said and "rescue sends one colonist" in said
+    posted: list = []
+    watched["offers"] = True
+    import rimharness.engine as engine
+    old = engine.offers, engine.game
+    engine.offers, engine.game = (lambda route: True), (lambda *a, **k: posted.append(a))
+    try:
+        watch.rescue({"colonist_id": 2, "target": 1})
+        with pytest.raises(ValueError, match="OUR FALLEN"):
+            watch.rescue({"colonist_id": 2})
+        engine.offers = lambda route: False
+        with pytest.raises(ValueError, match="Doctor work on"):
+            watch.rescue({"colonist_id": 2, "target": 1})
+    finally:
+        engine.offers, engine.game = old
+    assert posted == [("POST", "/api/v1/pawn/rescue", 10, {"pawn_id": 2, "target_pawn_id": 1})]
     del watch._attackers[7]
     assert watch.text().startswith("OUR FALLEN")  # with nobody to fight, the fallen are said alone

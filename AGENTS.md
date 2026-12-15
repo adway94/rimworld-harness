@@ -138,6 +138,9 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
   mod lists every type, with what a colonist can never do. `chief.care` tells the chief and the medic about wounds nobody
   tended and who could tend them; `chief.food`, when food runs short, who is on the work that brings more. The game does
   nothing nobody has on: knowing food is short is not enough, somebody must hunt, grow or cook.
+- Raiders carry off whoever lies down and leave the map with them: two colonists were lost that way while the defense
+  agent held the others back. RIMAPI 2.0 cannot order a rescue; the game does it only through somebody up, not drafted,
+  with Doctor on. A newer mod has `pawn/rescue` (`watch.rescue`), and the danger text counts both sides before going out.
 - RIMAPI 2.0 has no real delivery: its inventory edit creates the item in the receiver's hands and the stock does not go
   down. `give` uses the newer mod's `pawn/give-items`, the game's own job; with RIMAPI 2.0 it says it cannot. Weapons go
   through `equip`, where the colonist walks to the gun.

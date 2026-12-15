@@ -13,7 +13,7 @@ from rimharness.prompts import extend, receive
 from rimharness.sites import place
 from rimharness.stock import craft
 
-__all__ = ["alarm", "answered", "attack", "building", "capture", "complete", "craft", "demolish", "equip", "extend", "floor", "furnish", "give", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "unforbid", "wait"]
+__all__ = ["alarm", "answered", "attack", "building", "capture", "complete", "craft", "demolish", "equip", "extend", "floor", "furnish", "give", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "rescue", "review", "room", "survey", "tame", "turn", "unforbid", "wait"]
 
 QUIET = 2  # times longer that the game runs in a quiet turn
 
@@ -97,6 +97,10 @@ async def complete(role: str, provider: Any, messages: Any, **kw: Any) -> Any:
 
 async def demolish(params: dict[str, Any]) -> None:
     await asyncio.to_thread(layout.demolish, params)
+
+
+async def rescue(params: dict[str, Any]) -> None:
+    await asyncio.to_thread(watch.rescue, params)
 
 
 async def attack(params: dict[str, Any]) -> None:

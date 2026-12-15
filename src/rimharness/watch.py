@@ -363,10 +363,11 @@ def fallen() -> str:
         lines.append(f"- {p['name']} (id {p['id']}) at x={p['at'][0]},z={p['at'][1]}, {bleeding}; "
                      + (f"{close} enemies within {NEAR} cells of them" if close else "no enemy near them") + "; closest who could go: "
                      + (", ".join(f"{q['name']} {math.dist(q['at'], p['at']):.0f} cells" for q in able) or "nobody"))
-    return ("OUR FALLEN, down and unable to move:\n" + "\n".join(lines) + "\nRescue now if no enemy is near them, or if they "
-            "would bleed out before the fight ends. While enemies are close, hold them off first: whoever carries someone does "
-            "not fight, and both may be lost. The game carries them to a free bed by itself: anyone not drafted with Doctor "
-            "work on does it; give that work first to the one who should go.")
+    return ("OUR FALLEN, down and unable to move:\n" + "\n".join(lines) + "\nRaiders carry off whoever lies down and leave the "
+            "map with them: that colonist is lost to the colony. Rescue now if no enemy is near them, or if they would bleed out "
+            "or be carried off before the fight ends. While enemies are close, hold them off first: whoever carries someone "
+            "does not fight, and both may be lost. rescue sends one colonist to carry them to a bed, which the game chooses; "
+            "without it the game does it only through somebody up, not drafted, with Doctor work on.")
 
 
 def text() -> str:
@@ -381,6 +382,7 @@ def text() -> str:
         return min(math.dist(at, a["at"]) for _, a in enemies)
 
     _faced.update(i for i, _ in enemies)
+    fit = [p for p in _people if not p.get("down") and p.get("weapon") and p["health"] >= 0.5]
     said = [f"- {a['name']} (target {i}) at x={a['at'][0]},z={a['at'][1]}, health {a['health']:.0%}"
             + (f", {a['did']}" if a["did"] else "") for i, a in enemies[:12]]
     if len(enemies) > 12:
@@ -389,7 +391,12 @@ def text() -> str:
              f"{p['skills'].get('melee', '?')}, Shooting {p['skills'].get('shooting', '?')}, "
              + (p["weapon"]["name"] if p.get("weapon") else "unarmed") + (f", doing {p['job']}" if p["job"] else "")
              + f". {_verdict(p)}" for p in sorted(_people, key=lambda p: near(p["at"]))]
+    odds = (f"FORCES: {len(enemies)} of them standing against {len(fit)} of us up, armed and above half health"
+            + (f" ({', '.join(p['name'] for p in fit)})" if fit else "") + ". "
+            + ("Fewer of us: going out to them risks losing the ones who go; behind walls at the base they come to us."
+               if len(fit) < len(enemies) else "We are at least as many."))
     return ("DANGER NOW. These attack the colony and do not stop by themselves; everything else can wait:\n" + "\n".join(said)
+            + f"\n{odds}"
             + "\nOUR PEOPLE, the closest first:\n" + "\n".join(hands)
             + _rack()
             + "\nattack is the order that fights: one for each fighter, with the target and, if unarmed, a weapon on the way. "
@@ -501,6 +508,23 @@ def equip(params: dict[str, Any]) -> None:
         raise ValueError(f"nobody can take {wanted or 'that'}: it does not lie anywhere. There are: "
                          + (", ".join(f"{t['def_name']} {t['thing_id']}" for t in lying[:10]) or "no weapons"))
     _job(who, "Wear" if _wearable(found) else "Equip", int(found["thing_id"]))
+
+
+RESCUE = "/api/v1/pawn/rescue"  # a newer RIMAPI
+
+
+def rescue(params: dict[str, Any]) -> None:
+    """Carry one of ours who is down to a bed, as the player's rescue order does: the game checks it and chooses the bed."""
+    who, target = params.get("colonist_id"), params.get("target") or params.get("target_id")
+    if not str(who or "").isdigit() or not str(target or "").isdigit():
+        raise ValueError('rescue needs target_colonist_id (who carries) and "target": the id of one of OUR FALLEN')
+    if not engine.offers(RESCUE):
+        raise ValueError("this version of RIMAPI cannot order a rescue: the game carries the fallen to a bed only through "
+                         "somebody up, not drafted, with Doctor work on; the chief sets work")
+    try:
+        engine.game("POST", RESCUE, 10, {"pawn_id": int(who), "target_pawn_id": int(target)})
+    except httpx.HTTPStatusError as e:
+        raise ValueError(engine.reason(e)) from e
 
 
 def attack(params: dict[str, Any]) -> None:
