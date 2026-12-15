@@ -49,6 +49,7 @@ pauses it and asks only the agents it concerns (`hooks.alarm`, RLE's `answer_ala
 | `sites.py` | Free places to build and farm, and where the trees are, worked out every turn |
 | `layout.py` | The base seen whole: lots, what stands and what is ordered, read from the game every turn |
 | `layout_review.py`, `layout_orders.py` | Parts of `layout.py`: the review of each room and the drawing; the `room`, `demolish` and `floor` actions. They reach its memory as `layout.X` |
+| `ledger.py` | Everything the colony was, one line per turn, kept with the game across runs (`data/ledger/`): the history for trends and forecasts |
 | `history.py` | Reads the files of a run into turns: times, tokens, orders. The live screen and `/turns` share it |
 | `supply.py` | What the ordered buildings still need, and the agent who gets it |
 | `stock.py` | What the colony really has, suggested reserves, what lies forbidden or dead around the map, and the `craft` and `unforbid` actions |

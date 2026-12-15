@@ -21,7 +21,7 @@ from rich.text import Text
 from textual.widgets import RichLog, Static
 
 from rimharness import (
-    agents, alerts, chief, control, engine, games, goals, guides, help, history, knowledge, layout, memory, models, prompts, quests,
+    agents, alerts, chief, control, engine, games, goals, guides, help, history, knowledge, layout, ledger, memory, models, prompts, quests,
     screens, stock, supply, taming, watch, wiki,
 )
 from rimharness.app import MODES, HarnessApp, Picker, model_rows
@@ -34,6 +34,7 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(goals, "GOAL", tmp_path / "goal.txt")
     monkeypatch.setattr(agents, "FOLDER", tmp_path / "agents")
     monkeypatch.setattr(layout, "FILE", tmp_path / "layout.json")
+    monkeypatch.setattr(ledger, "FOLDER", tmp_path / "ledger")
     monkeypatch.setattr(games, "SAVES", tmp_path / "saves")
     monkeypatch.setattr(games, "INDEX", tmp_path / "games.json")
     monkeypatch.setattr(games, "BACKUPS", tmp_path / "backups")

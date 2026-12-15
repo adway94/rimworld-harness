@@ -285,3 +285,38 @@ def test_an_older_mod_leaves_the_letters_to_the_passing_copy(monkeypatch: pytest
 
     monkeypatch.setattr(engine, "game", game)
     assert letters.tidy(100000) == 0 and not letters.live()
+
+
+def test_the_ledger_keeps_every_turn_of_a_game() -> None:
+    from types import SimpleNamespace
+
+    from rimharness import ledger, stock
+
+    class State(SimpleNamespace):
+        def model_dump(self, mode: str, exclude: dict) -> dict:
+            assert exclude == ledger.LEAVE_OUT
+            return {"colony": {"tick": self.colony.tick}, "colonists": [{"name": "Kopp", "mood": 0.6, "needs": {"food": 0.4}}]}
+
+    def turn(tick: int) -> None:
+        ledger.write(State(colony=SimpleNamespace(tick=tick)), f"tick {tick}")
+
+    turn(100)  # no game chosen: nothing written
+    assert not ledger.FOLDER.exists()
+    engine.write_json(engine.CONFIG, {"game": "Fort: one"})
+    stock._have.update({"Steel": 10})
+    for tick in (100, 200, 300):
+        turn(tick)
+    lines = ledger.read("Fort: one")
+    assert [x["tick"] for x in lines] == [100, 200, 300] and ledger.path("Fort: one").name == "Fort_ one.jsonl"
+    assert lines[0]["stock"]["near"] == {"Steel": 10} and lines[0]["colonists"][0]["needs"] == {"food": 0.4}
+    turn(300)  # the same turn played again: replaced
+    turn(150)  # loaded back to before 200: what came after did not happen
+    assert [x["tick"] for x in ledger.read("Fort: one")] == [100, 150]
+    memory.forget()  # a new run of the same game goes on from its file
+    turn(400)
+    assert [x["tick"] for x in ledger.read("Fort: one")] == [100, 150, 400]
+    run = Path(os.environ["RIMHARNESS_RUN_DIR"])  # a run whose progress goes to a copy
+    engine.write_json(run / "run.json", {"game": "Fort: one", "save": "Fort: one (AI)"})
+    turn(500)
+    assert [x["tick"] for x in ledger.read("Fort: one (AI)")] == [100, 150, 400, 500]
+    assert [x["tick"] for x in ledger.read("Fort: one")] == [100, 150, 400]
