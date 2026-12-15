@@ -128,16 +128,18 @@ The AI writes in the language RimWorld is set to, so that names match the screen
 
 ## Setup
 
-[RLE](https://github.com/AppSprout-dev/RLE) (MIT) drives the agents. It is not bundled: get version 0.7.4
-next to this README and apply the patch.
+You need [Python](https://www.python.org/downloads/) 3.14 or newer and [git](https://git-scm.com/downloads). Then, in this
+folder:
 
 ```powershell
-git clone --depth 1 --branch rimworld-learning-environment-v0.7.4 https://github.com/AppSprout-dev/RLE
-git -C RLE apply ../patches/rle-0.7.4.patch
-python -m venv RLE\.venv
-RLE\.venv\Scripts\python -m pip install -e "RLE[felix,openai]" textual pytest
+python install.py
 .\rimworld-harness.cmd
 ```
+
+`install.py` gets [RLE](https://github.com/AppSprout-dev/RLE) 0.7.4 (MIT), which drives the agents, next to this README,
+applies [our patch](patches/rle-0.7.4.patch) to it and installs everything in `RLE/.venv`. Run it again after updating this
+repository: it swaps the old patch for the new one. On Linux or macOS start it with `./rimworld-harness.sh`; the app was
+made and tested on Windows, where Steam keeps RimWorld's saves.
 
 Then follow the [first steps](#first-steps). Without a game chosen, `/play` starts a small test colony and keeps it as
 `Test colony (AI)`, where the next `/play` carries on.

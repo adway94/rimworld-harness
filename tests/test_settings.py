@@ -140,3 +140,32 @@ def test_a_tunnel_gets_time_to_come_up(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(engine, "_connect", opened.append)
     box = models.parse(BOX + 'connect = ["open", "it"]')[0].servers
     assert engine.list_models(box) == {"box": [("m", "")]} and opened == [("open", "it")]
+
+
+def test_installing_again_swaps_the_old_patch_for_the_new_one(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import subprocess
+
+    sys.path.insert(0, str(HOME))
+    import install
+
+    rle = tmp_path / "RLE"
+    rle.mkdir()
+    (rle / "a.txt").write_text("one\n", encoding="utf-8")
+    subprocess.run(["git", "init", "-q", str(rle)], check=True)
+    patches = {n: tmp_path / f"{n}.patch" for n in ("two", "three")}
+    for n, p in patches.items():
+        p.write_text(f"--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+{n}\n", encoding="utf-8")
+    monkeypatch.setattr(install, "RLE", rle)
+    monkeypatch.setattr(install, "APPLIED", rle / ".rimharness.patch")
+
+    def run(patch: Path) -> str:
+        monkeypatch.setattr(install, "PATCH", patch)
+        install.patched()
+        return (rle / "a.txt").read_text(encoding="utf-8")
+
+    assert run(patches["two"]) == "two\n" and run(patches["two"]) == "two\n"  # a second time changes nothing
+    assert run(patches["three"]) == "three\n"  # an update of the harness
+    (rle / "a.txt").write_text("changed by hand\n", encoding="utf-8")
+    with pytest.raises(SystemExit):
+        run(patches["two"])
+    assert (rle / "a.txt").read_text(encoding="utf-8") == "changed by hand\n"  # left as it was
