@@ -384,3 +384,26 @@ def test_weapons_are_a_reserve_with_the_best_gun_for_the_best_shooter(watched: d
     assert "Ana (Shooting 4) -> revolver (weapon 71) instead of boltactionrifle" in said and "Eva (Shooting 2) ->" not in said
     assert "GUNS THE COLONY CAN MAKE NOW (order them with craft): Bow_Short (about 3.7 damage per second; WoodLog 30; at CraftingSpot)." in said
     assert "Gun_Revolver (" not in said.split("MAKE NOW")[1]  # its research is not done
+
+
+def test_a_tool_says_who_is_fit_to_fight_as_advice() -> None:
+    from rimharness import tools
+
+    gun = {"id": 5, "name": "revolver", "gun": True, "wear": False, "def": "Gun_Revolver", "at": (0, 0)}
+    knife = {"id": 6, "name": "knife", "gun": False, "wear": False, "def": "MeleeWeapon_Knife", "at": (0, 0)}
+    watch._weapons[:] = [{**gun, "id": 7}]
+    watch._people[:] = [
+        {"id": 1, "name": "Sugar", "health": 0.4, "job": "", "at": (0, 0), "skills": {"shooting": 6}, "weapon": None},
+        {"id": 2, "name": "Axle", "health": 1.0, "job": "", "at": (0, 0), "skills": {"shooting": 14, "melee": 10}, "weapon": knife},
+        {"id": 3, "name": "Tee", "health": 0.9, "job": "", "at": (0, 0), "skills": {"shooting": 8}, "weapon": gun},
+        {"id": 4, "name": "Tia", "health": 0.3, "job": "Wait_Downed", "at": (0, 0), "skills": {}, "weapon": gun}]
+    said = tools.answer("fit_to_fight", "{}").splitlines()
+    assert said[0].startswith("Tee (id 3, Shooting 8, Melee 0, 90% health, revolver (ranged")
+    assert said[0].endswith("): FIT")
+    assert "Sugar (id 1" in said[-1] and said[-1].endswith(
+        "NOT FIT: unarmed: hand to hand is the worst way to fight; equip a gun first; hurt, 40% health: a few hits down them")
+    axle = tools.answer("fit_to_fight", '{"name": "axle"}')
+    assert axle.endswith("NOT IDEAL: only a melee weapon; a gun lies around, better take it")
+    assert "NOT FIT: down or nearly" in tools.answer("fit_to_fight", '{"name": "Tia"}')
+    assert "Nobody called 'Leo'" in tools.answer("fit_to_fight", '{"name": "Leo"}')
+    assert "fit_to_fight" in tools.offered("defense_commander")

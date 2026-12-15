@@ -106,6 +106,10 @@ def best_at(skill: str) -> str:
     return f"{skill}: " + ", ".join(f"{n} {lv}" for lv, n in rows) if rows else "Nobody was looked at this turn."
 
 
+def fit_to_fight(name: str = "") -> str:
+    return watch.fitness(name)
+
+
 def nearest(what: str) -> str:
     if not _center:
         return "The base was not looked at this turn."
@@ -162,16 +166,19 @@ TOOLS: dict[str, tuple[Callable[..., str], dict[str, Any]]] = {s["function"]["na
                   name=("string", "its name"))),
     (best_at, _spec(best_at, "The colonists from best to worst at a skill.",
                     skill=("string", "Construction, Plants, Mining, Cooking, Medicine, Social, Animals, Intellectual, Shooting, Melee, Crafting, Artistic"))),
+    (fit_to_fight, _spec(fit_to_fight, "Whether colonists are in shape to fight: weapon, skill and health, as advice. "
+                                       "Ask it before sending somebody against an enemy.",
+                         name=("string?", "one colonist's name; leave it out for all"))),
     (nearest, _spec(nearest, "Where to cut wood or mine an ore near the base, and how much there is.",
                     what=("string", "trees, or an ore like Steel, Silver, Gold, ComponentIndustrial"))),
 )}
 
 ROLES = {  # what each agent is offered; from what each one asked and worked out in past games
-    "colony_chief": ("count", "best_at", "can_build", "where", "look_up"),
+    "colony_chief": ("count", "best_at", "can_build", "where", "look_up", "fit_to_fight"),
     "construction_planner": ("can_build", "buildable", "free_ground", "where", "count"),
     "resource_manager": ("count", "free_ground", "nearest", "ground_at", "look_up"),
     "research_director": ("can_build", "buildable", "best_at", "look_up"),
-    "defense_commander": ("buildable", "can_build", "count", "where", "best_at"),
+    "defense_commander": ("fit_to_fight", "buildable", "can_build", "count", "where", "best_at"),
     "medical_officer": ("count", "best_at", "look_up"),
     "social_overseer": ("buildable", "can_build", "look_up"),
     "quest_runner": ("best_at", "count", "look_up"),

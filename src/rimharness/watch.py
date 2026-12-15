@@ -358,7 +358,7 @@ def text() -> str:
     hands = [f"- {p['name']} (id {p['id']}), {near(p['at']):.0f} cells away: health {p['health']:.0%}, Melee "
              f"{p['skills'].get('melee', '?')}, Shooting {p['skills'].get('shooting', '?')}, "
              + (p["weapon"]["name"] if p.get("weapon") else "unarmed") + (f", doing {p['job']}" if p["job"] else "")
-             for p in sorted(_people, key=lambda p: near(p["at"]))]
+             + f". {_verdict(p)}" for p in sorted(_people, key=lambda p: near(p["at"]))]
     return ("DANGER NOW. These attack the colony and do not stop by themselves; everything else can wait:\n" + "\n".join(said)
             + "\nOUR PEOPLE, the closest first:\n" + "\n".join(hands)
             + _rack()
@@ -402,6 +402,40 @@ def _makeable() -> list[str]:
             made.append((float(power[1]), f"{name} (about {power[1]} damage per second; {cost[1] if cost else 'no materials'}; "
                                           f"at {where[1]})"))
     return [x for _, x in sorted(made, reverse=True)[:4]]
+
+
+def _verdict(p: dict[str, Any]) -> str:
+    """FIT, NOT IDEAL or NOT FIT to fight, and why: what a player would look at before sending them."""
+    weapon, health, shooting = p.get("weapon"), float(p.get("health", 1)), p["skills"].get("shooting") or 0
+    why = []
+    if p.get("job") in ("Wait_Downed", "Downed") or health < 0.25:
+        return "NOT FIT: down or nearly. Keep them out; rescue them when it is safe"
+    if not weapon:
+        why.append("unarmed: hand to hand is the worst way to fight" + ("; equip a gun first" if any(w["gun"] for w in _weapons) else ""))
+    elif not weapon["gun"]:
+        why.append("only a melee weapon" + ("; a gun lies around, better take it" if any(w["gun"] for w in _weapons) else ""))
+    if health < 0.6:
+        why.append(f"hurt, {health:.0%} health: a few hits down them")
+    if weapon and weapon["gun"] and shooting < 4:
+        why.append(f"a poor shot (Shooting {shooting})")
+    return (("NOT FIT" if not weapon or health < 0.4 else "NOT IDEAL") + ": " + "; ".join(why)) if why else "FIT"
+
+
+def fit(p: dict[str, Any]) -> str:
+    """One colonist, what they fight with, and the verdict."""
+    held = f"{p['weapon']['name']} ({_what(p['weapon'])})" if p.get("weapon") else "unarmed"
+    return (f"{p['name']} (id {p['id']}, Shooting {p['skills'].get('shooting') or 0}, Melee {p['skills'].get('melee') or 0}, "
+            f"{float(p.get('health', 1)):.0%} health, {held}): {_verdict(p)}")
+
+
+def fitness(name: str = "") -> str:
+    """fit for one colonist by name, or for all, best fighters first. A hint: the agent decides."""
+    people = [p for p in _people if not name or p["name"].lower() == name.lower().strip()] or (
+        [] if name else _people)
+    if not people:
+        return f"Nobody called {name!r}. Colonists: {', '.join(p['name'] for p in _people) or 'none looked at this turn'}."
+    order = sorted(people, key=lambda p: (not (p.get("weapon") or {}).get("gun"), -float(p.get("health", 1))))
+    return "\n".join(fit(p) for p in order)
 
 
 def armory() -> str:
