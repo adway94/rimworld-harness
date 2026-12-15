@@ -66,6 +66,7 @@ _people: dict[str, Cell] = memory.keep({}, "layout._people")
 _blocks: list[tuple[int, int, int]] = memory.keep([], "layout._blocks")  # x, z, columns: two rows of lots with a hall between
 _researched: list[set[str]] = memory.keep([], "layout._researched")  # the finished projects, once the game told them
 _offsets: dict[str, tuple[int, int] | None] = memory.keep({}, "layout._offsets")  # where its user stands, by def
+_unstandable: dict[str, bool] = memory.keep({}, "layout._unstandable")  # by def, as the game data says
 _used: dict[Cell, tuple[str, Cell]] = memory.keep({}, "layout._used")  # built things used from a cell: (def, that cell)
 _seen: dict[str, Any] = memory.keep({"rooms": [], "problems": [], "drawing": "", "loose": []}, "layout._seen")
 
@@ -108,12 +109,17 @@ def user_cell(at: Cell, name: str, rotation: int) -> Cell | None:
     return at[0] + dx, at[1] + dz
 
 
-def blocked(c: Cell) -> str:
-    """What stands on a cell where nobody can stand: a wall, rock."""
+def blocked(c: Cell, but: Iterable[Cell] = ()) -> str:
+    """What stands, or is ordered, on a cell where nobody can stand: a wall, rock, a stove, a table. Cells in but do not count."""
     if c in _rock:
         return "rock"
-    name = _to_be().get(c, "")
-    return name if name and not DOOR.search(name) and (_barrier(name) or IN_WALLS.search(name)) else ""
+    name = "" if c in set(but) else _to_be().get(c, "")
+    if not name or DOOR.search(name):
+        return ""
+    if name not in _unstandable:
+        facts = " ".join(knowledge.facts([name]))
+        _unstandable[name] = bool(re.search(r"impassable|walked through, not stood on", facts))
+    return name if _barrier(name) or IN_WALLS.search(name) or _unstandable[name] else ""
 
 
 def _barrier(name: str) -> bool:

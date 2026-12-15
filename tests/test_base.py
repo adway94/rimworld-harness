@@ -242,6 +242,14 @@ def test_furniture_goes_where_the_game_would_allow_it(monkeypatch: pytest.Monkey
     layout.building(turned)
     assert turned["rotation"] == 2
     assert layout.user_cell((54, 51), "FueledStove", 1) == (53, 51) and layout.user_cell((54, 51), "FueledStove", 3) == (55, 51)
+    monkeypatch.setattr(knowledge, "facts", lambda names: {
+        "FueledStove": ["FueledStove [Building]; size 3x1; walked through, not stood on; used from the cell at offset (x 0, z -1)"],
+        "Table1x2c": ["Table1x2c [Building]; size 1x2; walked through, not stood on"]}.get(names[0], []))
+    layout._offsets.clear()
+    world.stands.append(("Table1x2c", 52, 53))  # a table where the cook would stand: the game refuses that too
+    layout._look((60, 60))
+    with pytest.raises(ValueError, match=r"used from x=52,z=53, where Table1x2c is"):
+        layout.building({"def_name": "FueledStove", "x": 52, "z": 54})
     world.stands.append(("FueledStove", 54, 55))  # one built against the north wall, turned to it
     world.rotations[("FueledStove", 54, 55)] = 2
     layout._look((60, 60))

@@ -22,7 +22,7 @@ from pathlib import Path
 from rimharness import DATA
 
 DB = DATA / "knowledge.db"
-VERSION = 6  # of what is stored for each object; an older index is built again
+VERSION = 7  # of what is stored for each object; an older index is built again
 
 DEF_TYPES = {
     "ThingDef", "TerrainDef", "RecipeDef", "ResearchProjectDef", "HediffDef", "TraitDef",
@@ -215,6 +215,8 @@ def describe(def_type: str, n: ET.Element) -> tuple[str, str]:
         if _pairs(n, "costList"):
             cost.append(_pairs(n, "costList"))
         p.append("cost " + (" + ".join(cost) or "free"))
+        if n.findtext("passability") in ("PassThroughOnly", "Impassable"):  # nobody can stand on it, nor use another thing from it
+            p.append("impassable" if n.findtext("passability") == "Impassable" else "walked through, not stood on")
         if n.findtext("hasInteractionCell", "").lower() == "true":  # the game refuses it where that cell is blocked
             dx, _, dz = (int(v) for v in re.findall(r"-?\d+", n.findtext("interactionCellOffset", "(0,0,0)"))[:3])
             p.append(f"used from the cell at offset (x {dx}, z {dz})")
