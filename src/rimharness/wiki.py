@@ -13,7 +13,7 @@ import time
 
 import httpx
 
-from rimharness import DATA, engine, knowledge
+from rimharness import DATA, engine, knowledge, memory
 
 URL = "https://rimworldwiki.com"
 FILE = DATA / "wiki.json"
@@ -21,7 +21,7 @@ MOST = 700  # characters of an excerpt
 DAYS = 30  # that an excerpt is kept
 BUSY_S = 900  # without asking after the wiki says it gets too many requests
 
-_quiet_until = [0.0]
+_quiet_until = memory.keep([0.0], "wiki._quiet_until")
 
 
 def _kept() -> dict[str, dict[str, object]]:

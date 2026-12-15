@@ -9,14 +9,14 @@ from __future__ import annotations
 import re
 from typing import Any
 
-from rimharness import control
+from rimharness import control, memory
 
 RANK = {"critical": 0, "high": 1, "medium": 2}
 LONG = (500, 500, 220)  # characters of the explanation, by rank
 
-_now: list[dict[str, Any]] = []  # label, priority, about, why, turns, agent, doing
-_solved: list[dict[str, Any]] = []  # since the last turn
-_tick: list[int] = []  # when it was looked at last
+_now: list[dict[str, Any]] = memory.keep([], "alerts._now")  # label, priority, about, why, turns, agent, doing
+_solved: list[dict[str, Any]] = memory.keep([], "alerts._solved")  # since the last turn
+_tick: list[int] = memory.keep([], "alerts._tick")  # when it was looked at last
 
 
 def _key(label: str) -> str:

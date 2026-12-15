@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import agents, alerts, control, engine, goals, guides, knowledge, layout, places, prison, quests, stock, supply, taming, tools, watch
+from rimharness import agents, alerts, control, engine, goals, guides, knowledge, layout, memory, places, prison, quests, stock, supply, taming, tools, watch
 
 logger = logging.getLogger("rimharness")
 NAME = "colony_chief"
@@ -24,8 +24,8 @@ WORK = ("Firefighter", "Patient", "Doctor", "PatientBedRest", "BasicWorker", "Wa
         "Construction", "Growing", "Mining", "PlantCutting", "Smithing", "Tailoring", "Art", "Crafting", "Hauling",
         "Cleaning", "Research")
 
-_turn: dict[str, Any] = {"key": None, "priorities": [], "tasks": {}, "plan": None, "quiet": False}
-_notes: dict[str, str] = {}  # what the agents told the chief last turn
+_turn: dict[str, Any] = memory.keep({"key": None, "priorities": [], "tasks": {}, "plan": None, "quiet": False}, "chief._turn")
+_notes: dict[str, str] = memory.keep({}, "chief._notes")  # what the agents told the chief last turn
 
 SYSTEM = """You are the chief of a RimWorld colony run by a team of AI agents. Every turn you decide what matters now, \
 give each agent one task and set what each colonist works on. The agents turn your tasks into orders.

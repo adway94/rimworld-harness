@@ -21,17 +21,19 @@ from collections.abc import Awaitable, Callable
 from pathlib import Path
 from typing import Any
 
+from rimharness import memory
+
 ORDER_TURNS = 3  # turns an order stays in front of the agents
 POLL_S = 0.25
 ALARM_S = 2  # between looks at the colony while the game runs
 RETRY_S = (5, 10, 20, 40, 60)  # waits when no agent answers; the last one repeats
-_taken: set[int] = set()
-_active: list[dict[str, Any]] = []
-_started: set[str] = set()  # agents whose prompt for this turn is already written
+_taken: set[int] = memory.keep(set(), "control._taken")
+_active: list[dict[str, Any]] = memory.keep([], "control._active")
+_started: set[str] = memory.keep(set(), "control._started")  # agents whose prompt for this turn is already written
 _push = 0
 _hurry = False  # a steered order missed some agents: do not wait for the next turn
-_last: dict[str, Any] = {}
-_number = [0]  # the turn being thought or played
+_last: dict[str, Any] = memory.keep({}, "control._last")
+_number = memory.keep([0], "control._number")  # the turn being thought or played
 KEEP = 5  # turns whose prompts stay in the run folder, for /prompt
 
 

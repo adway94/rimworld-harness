@@ -23,7 +23,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import DATA, control, engine, knowledge, sites
+from rimharness import DATA, control, engine, knowledge, memory, sites
 
 logger = logging.getLogger("rimharness")
 Cell = tuple[int, int]
@@ -53,20 +53,20 @@ GUIDE = """HOW A BASE WORKS (a guide, adapt it):
 - Floors come last, in finished rooms: kitchen and hospital first, they keep them clean.
 - A stockpile_zone inside a finished room keeps food and goods from spoiling outdoors."""
 
-_built: dict[Cell, str] = {}  # def name of what stands on each cell
-_plans: dict[Cell, str] = {}  # ordered, not built yet
-_leaving: set[Cell] = set()  # walls and doors marked to come down
-_unwanted: set[Cell] = set()  # plans of a demolished room that could not be erased yet
-_stuff: dict[Cell, str] = {}  # what the AI asked each plan to be made of
-_rock: set[Cell] = set()
-_floors: set[Cell] = set()
-_laying: dict[Cell, str] = {}  # floors ordered, not laid yet
-_uses: dict[Cell, str] = {}  # what the room around a cell is meant for
-_scanned: list[bool] = []  # whether this run looked for plans of its own already
-_people: dict[str, Cell] = {}
-_blocks: list[tuple[int, int, int]] = []  # x, z, columns: two rows of lots with a hall between
-_researched: list[set[str]] = []  # the finished projects, once the game told them
-_seen: dict[str, Any] = {"rooms": [], "problems": [], "drawing": "", "loose": []}
+_built: dict[Cell, str] = memory.keep({}, "layout._built")  # def name of what stands on each cell
+_plans: dict[Cell, str] = memory.keep({}, "layout._plans")  # ordered, not built yet
+_leaving: set[Cell] = memory.keep(set(), "layout._leaving")  # walls and doors marked to come down
+_unwanted: set[Cell] = memory.keep(set(), "layout._unwanted")  # plans of a demolished room that could not be erased yet
+_stuff: dict[Cell, str] = memory.keep({}, "layout._stuff")  # what the AI asked each plan to be made of
+_rock: set[Cell] = memory.keep(set(), "layout._rock")
+_floors: set[Cell] = memory.keep(set(), "layout._floors")
+_laying: dict[Cell, str] = memory.keep({}, "layout._laying")  # floors ordered, not laid yet
+_uses: dict[Cell, str] = memory.keep({}, "layout._uses")  # what the room around a cell is meant for
+_scanned: list[bool] = memory.keep([], "layout._scanned")  # whether this run looked for plans of its own already
+_people: dict[str, Cell] = memory.keep({}, "layout._people")
+_blocks: list[tuple[int, int, int]] = memory.keep([], "layout._blocks")  # x, z, columns: two rows of lots with a hall between
+_researched: list[set[str]] = memory.keep([], "layout._researched")  # the finished projects, once the game told them
+_seen: dict[str, Any] = memory.keep({"rooms": [], "problems": [], "drawing": "", "loose": []}, "layout._seen")
 
 
 # ---------------------------------------------------------------- geometry

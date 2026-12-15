@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import agents, control, knowledge, layout, sites, stock
+from rimharness import agents, control, knowledge, layout, memory, sites, stock
 
 logger = logging.getLogger("rimharness")
 COSTS = {  # without the search index: (amount of a material of choice, fixed parts)
@@ -27,7 +27,7 @@ MATERIALS = (("Woody", "WoodLog"), ("Metallic", "Steel"), ("Stony", "BlocksGrani
 WALLS = re.compile(r"WoodLog|Steel|Blocks")  # what rooms can be made of
 SPARE = 150  # about one room
 
-_needs: list[dict[str, Any]] = []
+_needs: list[dict[str, Any]] = memory.keep([], "supply._needs")
 
 
 def cost(name: str) -> tuple[int, str, dict[str, int]]:

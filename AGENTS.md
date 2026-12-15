@@ -58,6 +58,7 @@ pauses it and asks only the agents it concerns (`hooks.alarm`, RLE's `answer_ala
 | `guides.py`, `guide.md`, `wiki.py` | How to play well: pieces of guides that fit the moment, answers to the agents' questions, and the wiki as the last resort |
 | `quests.py`, `knowledge.py` | Active quests; search index over the game's own data files |
 | `tools.py` | What an agent may ask while it thinks (costs, stock, free ground, where things are, skills) and the rounds of asking |
+| `memory.py` | What the modules remember between turns: each registers its memory with `memory.keep`, and `memory.forget` starts them all from nothing |
 | `hooks.py` | The only module the patched RLE imports |
 
 ## RLE and its patch

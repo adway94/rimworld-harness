@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import engine
+from rimharness import engine, memory
 from rimharness.sites import REACH
 
 logger = logging.getLogger("rimharness")
@@ -22,10 +22,10 @@ JUNK = ("Plant_", "Filth", "Chunk", "Corpse_", "Mineable")
 TABLES = 12  # workbenches described to the agents
 RESERVES = {"meals": "meals ready to eat", "medicine": "medicine"}  # groups; anything else is a def name
 
-_stock: list[str] = []
-_benches: list[str] = []
-_have: Counter[str] = Counter()
-_away: Counter[str] = Counter()
+_stock: list[str] = memory.keep([], "stock._stock")
+_benches: list[str] = memory.keep([], "stock._benches")
+_have: Counter[str] = memory.keep(Counter(), "stock._have")
+_away: Counter[str] = memory.keep(Counter(), "stock._away")
 
 
 def _ask(method: str, path: str, body: dict[str, Any] | None = None) -> Any:

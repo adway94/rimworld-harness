@@ -21,8 +21,8 @@ from rich.text import Text
 from textual.widgets import RichLog, Static
 
 from rimharness import (
-    agents, alerts, chief, control, engine, games, goals, guides, help, history, knowledge, layout, models, prompts, quests, screens,
-    stock, supply, taming, watch, wiki,
+    agents, alerts, chief, control, engine, games, goals, guides, help, history, knowledge, layout, memory, models, prompts, quests,
+    screens, stock, supply, taming, watch, wiki,
 )
 from rimharness.app import MODES, HarnessApp, Picker, model_rows
 
@@ -36,11 +36,7 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(games, "SAVES", tmp_path / "saves")
     monkeypatch.setattr(games, "INDEX", tmp_path / "games.json")
     monkeypatch.setattr(games, "BACKUPS", tmp_path / "backups")
-    goals._plan.update(goal="", status="active", steps=[], note="")
-    chief._turn.update(key=None, priorities=[], tasks={}, plan=None)
-    chief._notes.clear()
-    goals._last_turn.clear()
-    goals._failed.clear()
+    memory.forget()  # every module starts from nothing known, as in a new run
     monkeypatch.setattr(engine, "CONFIG", tmp_path / "config.json")
     monkeypatch.setattr(models, "FILE", tmp_path / "models.toml")
     monkeypatch.setattr(engine, "RUNS", tmp_path / "runs")
@@ -48,13 +44,8 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.delenv("RIMHARNESS_LANGUAGE", raising=False)
     monkeypatch.setattr(engine, "GAME", "http://127.0.0.1:9")
     monkeypatch.setattr(control, "_push", 0)
-    monkeypatch.setattr(control, "_last", {})
     monkeypatch.setattr(control, "_hurry", False)
-    control._started.clear()
-    control._taken.clear()
-    control._active.clear()
-    for name, value in (("_questions", {}), ("_answers", {}), ("_answered", []), ("FOLDER", tmp_path / "guides")):
-        monkeypatch.setattr(guides, name, value)
+    monkeypatch.setattr(guides, "FOLDER", tmp_path / "guides")
     monkeypatch.setattr(wiki, "FILE", tmp_path / "wiki.json")
     return tmp_path
 
@@ -587,7 +578,6 @@ def test_sites_avoid_what_is_there(monkeypatch: pytest.MonkeyPatch) -> None:
         return {"issues": {"zones": [{"x": 24, "z": 24}] if a["x"] <= 24 <= b["x"] and a["z"] <= 24 <= b["z"] else []}}
 
     monkeypatch.setattr(engine, "game", world)
-    monkeypatch.setattr(sites, "_ground", {})
     lines = sites._look((20, 20))
     rects = {x.split(" ")[0]: [int(n.split("=")[1].strip(",.")) for n in
                               x.replace(",", " ").split() if n[:3] in ("x1=", "z1=", "x2=", "z2=")] for x in lines}
@@ -734,9 +724,7 @@ class Ground:
         self.floors: set[tuple[int, int]] = set()
         self.extra: dict[tuple[int, int], str] = {}  # something else lying on a cell
         self.removed: list[tuple[str, int, int]] = []
-        layout._scanned.clear()
         monkeypatch.setattr(engine, "game", self.game)
-        monkeypatch.setattr(sites, "_ground", {})
         monkeypatch.setattr(knowledge, "facts", lambda names: [])
         layout._size.cache_clear()
 
@@ -1190,7 +1178,6 @@ def test_what_is_ordered_is_priced_and_someone_gets_it(monkeypatch: pytest.Monke
     monkeypatch.setattr(stock, "_away", Counter({"WoodLog": 6}))
     monkeypatch.setattr(stock, "_tables", lambda: [{"thing_def": "Campfire"}])
     monkeypatch.setattr(stock, "makers", lambda item: ["TableStonecutter"])
-    monkeypatch.setattr(supply, "_needs", [])
     supply._look((60, 60))
     said = supply.text()
     assert "WoodLog: 36 of 160 (6 of them far away, hauling brings them) -> 124 TO GET. resource_manager has it as a task: designate_area Harvest" in said
@@ -1242,11 +1229,6 @@ def test_what_is_not_researched_comes_back_with_the_project(monkeypatch: pytest.
 @pytest.fixture
 def watched(monkeypatch: pytest.MonkeyPatch) -> dict:
     """What the game answers to the watch, starting from nothing known."""
-    from collections import deque
-
-    for name, value in (("_before", {}), ("_events", deque()), ("_news", []), ("_told", []), ("_said", {}), ("_turn", [0]),
-                        ("_targets", []), ("_attackers", {}), ("_kinds", {}), ("_people", []), ("_weapons", []), ("_listening", [None]), ("_alarm", {}), ("_faced", set()), ("_answering", {})):
-        monkeypatch.setattr(watch, name, value)
     answers: dict = {"posts": []}
 
     def game(method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
@@ -1619,9 +1601,6 @@ def test_the_whole_prompt_of_an_agent_can_be_read(sandbox: Path, monkeypatch: py
 @pytest.fixture
 def zoo(watched: dict, monkeypatch: pytest.MonkeyPatch) -> dict:
     """A colony with Bob, good with animals, and Vivo, who is not; an alpaca, a hare and a tamed donkey."""
-    for name, value in (("_tasks", {}), ("_around", {}), ("_ours", {}), ("_handlers", []), ("_facts", {})):
-        monkeypatch.setattr(taming, name, value)
-    monkeypatch.setattr(watch, "strangers", {})
     monkeypatch.setattr(knowledge, "facts", lambda defs: {
         "Alpaca": ["Alpaca [Creature]; wildness 25.0%; gives WoolAlpaca every 10 days; needs a pen; value 350"],
         "Hare": ["Hare [Creature]; wildness 75.0%; value 50"]}[defs[0]])
@@ -1753,8 +1732,6 @@ def jail(watched: dict, monkeypatch: pytest.MonkeyPatch) -> dict:
     """A base whose lot A1 is a closed room with two beds, Vivo and Bob, and the saved game as text."""
     from rimharness import prison
 
-    for name, value in (("_fallen", {}), ("_held", {}), ("_cells", {}), ("_asked", {}), ("_tasks", {}), ("_set", set())):
-        monkeypatch.setattr(prison, name, value)
     world = Ground(monkeypatch)
     layout._look((60, 60))
     world.order(lot="A1")
@@ -2000,3 +1977,18 @@ def test_an_agent_asks_its_tools_before_it_answers(monkeypatch: pytest.MonkeyPat
                                       "plan", temperature=0.2, max_tokens=900))
     assert len(sent) == tools.ROUNDS + 1 and sent[-1]["tool_choice"] == "none" and done.content == "{}"
     assert sent[-1]["messages"][-1] == {"role": "user", "content": tools.LAST}
+
+
+def test_what_a_module_remembers_is_registered_so_a_new_run_starts_clean() -> None:
+    loose = []
+    for f in (Path(__file__).parent.parent / "src" / "rimharness").glob("*.py"):
+        if f.name in ("app.py", "screens.py", "help.py", "engine.py", "memory.py"):  # the screen and process handles
+            continue
+        for line in f.read_text(encoding="utf-8").splitlines():
+            if re.match(r"_?[a-z][a-z_0-9]*(: [^=]+)? = (\{\}|\[\]|set\(\)|deque\()", line):
+                loose.append(f"{f.stem}: {line}")
+    assert not loose, "register these with memory.keep: " + "; ".join(loose)
+    goals._plan["goal"] = "x"
+    watch._faced.add(1)
+    memory.forget()
+    assert goals._plan["goal"] == "" and not watch._faced

@@ -20,7 +20,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import engine
+from rimharness import engine, memory
 
 logger = logging.getLogger("rimharness")
 SERIOUS = ("critical",)  # alerts that end a turn; low food or a bad mood can wait for the next one
@@ -34,24 +34,24 @@ DOWN = 0.3  # health under which one that stays where it was has fallen; the mod
 STILL = 300  # ticks
 FORGET = 60_000  # ticks without new signs after which an attacker is not one any more
 
-_before: dict[str, Any] = {}
-_events: deque[tuple[str, dict[str, Any]]] = deque(maxlen=300)
-_news: list[str] = []  # what happened since the last turn was thought
-_told: list[str] = []  # the same, as this turn's prompts say it
-_said: dict[str, int] = {}  # what ended a turn, and which
-_turn = [0]
-_targets: list[tuple[str, tuple[int, int]]] = []  # (kind, place) that the threats announced pointed at
-_attackers: dict[int, dict[str, Any]] = {}
-_kinds: dict[int, dict[str, Any]] = {}  # what each creature is; it never changes
-_people: list[dict[str, Any]] = []
-_weapons: list[dict[str, Any]] = []  # lying around
-_listening: list[threading.Thread] = []
-_alarm: dict[str, Any] = {}  # what the last alarm was about: kind, who, the alert
-_faced: set[int] = set()  # attackers that the agents who fight were already told about
-_answering: dict[str, Any] = {}  # the alarm answered right now, while the turn goes on
+_before: dict[str, Any] = memory.keep({}, "watch._before")
+_events: deque[tuple[str, dict[str, Any]]] = memory.keep(deque(maxlen=300), "watch._events")
+_news: list[str] = memory.keep([], "watch._news")  # what happened since the last turn was thought
+_told: list[str] = memory.keep([], "watch._told")  # the same, as this turn's prompts say it
+_said: dict[str, int] = memory.keep({}, "watch._said")  # what ended a turn, and which
+_turn = memory.keep([0], "watch._turn")
+_targets: list[tuple[str, tuple[int, int]]] = memory.keep([], "watch._targets")  # (kind, place) that the threats announced pointed at
+_attackers: dict[int, dict[str, Any]] = memory.keep({}, "watch._attackers")
+_kinds: dict[int, dict[str, Any]] = memory.keep({}, "watch._kinds")  # what each creature is; it never changes
+_people: list[dict[str, Any]] = memory.keep([], "watch._people")
+_weapons: list[dict[str, Any]] = memory.keep([], "watch._weapons")  # lying around
+_listening: list[threading.Thread] = memory.keep([], "watch._listening")
+_alarm: dict[str, Any] = memory.keep({}, "watch._alarm")  # what the last alarm was about: kind, who, the alert
+_faced: set[int] = memory.keep(set(), "watch._faced")  # attackers that the agents who fight were already told about
+_answering: dict[str, Any] = memory.keep({}, "watch._answering")  # the alarm answered right now, while the turn goes on
 FIGHTING = ("AttackMelee", "AttackStatic", "Wait_Combat")  # jobs of somebody already in the fight
 CRITICAL = "Critical alert: "  # a message the game sends with a critical alert, as if it were a threat
-strangers: dict[str, tuple[int, str]] = {}  # people that a calm letter was about: when, and its title. Some are wild
+strangers: dict[str, tuple[int, str]] = memory.keep({}, "watch.strangers")  # people that a calm letter was about: when, and its title. Some are wild
 
 
 # ---------------------------------------------------------------- what the game announces

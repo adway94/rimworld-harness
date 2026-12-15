@@ -11,16 +11,16 @@ from typing import Any
 
 import httpx
 
-from rimharness import DATA, control, engine
+from rimharness import DATA, control, engine, memory
 
 GOAL = DATA / "goal.txt"
 MAX_STEPS = 8
 STATUSES = ("todo", "doing", "done", "blocked")
 ALIASES = {"woodlog": "wood", "componentindustrial": "components", "medicineindustrial": "medicine"}
 
-_plan: dict[str, Any] = {"goal": "", "status": "active", "steps": [], "note": ""}
-_last_turn: list[str] = []
-_failed: dict[str, int] = {}  # refused order -> turns it is still remembered
+_plan: dict[str, Any] = memory.keep({"goal": "", "status": "active", "steps": [], "note": ""}, "goals._plan")
+_last_turn: list[str] = memory.keep([], "goals._last_turn")
+_failed: dict[str, int] = memory.keep({}, "goals._failed")  # refused order -> turns it is still remembered
 REMEMBER_TURNS = 6
 
 

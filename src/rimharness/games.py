@@ -26,7 +26,7 @@ from xml.sax.saxutils import escape
 
 import httpx
 
-from rimharness import DATA, HOME, control, engine, knowledge
+from rimharness import DATA, HOME, control, engine, knowledge, memory
 from rimharness.engine import Problem
 
 logger = logging.getLogger("rimharness")
@@ -269,7 +269,7 @@ def _named(data: bytes, title: str) -> bytes:
     return re.sub(rb'<li Class="Settlement">.*?</nameInt>', town, data, flags=re.S)
 
 
-_odd: list[str] = []  # what could not be done because the saved game looked different
+_odd: list[str] = memory.keep([], "games._odd")  # what could not be done because the saved game looked different
 
 
 def odd(what: str) -> None:

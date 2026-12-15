@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import control, engine, games, layout, places, watch
+from rimharness import control, engine, games, layout, memory, places, watch
 from rimharness.layout import Cell
 
 logger = logging.getLogger("rimharness")
@@ -27,13 +27,13 @@ DOING = {"AttemptRecruit": "being invited to join", "Release": "about to be let 
 BED = re.compile(r'^(\t+)<thing Class="Building_Bed">\r?\n.*?^\1</thing>', re.M | re.S)
 PERSON = re.compile(r'^(\t+)<thing Class="Pawn">\r?\n\t+<def>Human</def>.*?^\1</thing>', re.M | re.S)
 
-_fallen: dict[int, dict[str, Any]] = {}  # on the ground and not ours: name, at
-_held: dict[int, dict[str, Any]] = {}  # prisoners: name, at, resistance, loyal, mode
-_cells: dict[str, int] = {}  # prison rooms: beds
-_coming: list[str] = []  # prison rooms whose beds are ordered, not built
-_asked: dict[int, str] = {}  # what to do with each prisoner, not set in the game yet
-_tasks: dict[int, dict[str, Any]] = {}  # who goes to capture each fallen one
-_set: set[tuple[str, Cell]] = set()  # beds already seen with the use of their room
+_fallen: dict[int, dict[str, Any]] = memory.keep({}, "prison._fallen")  # on the ground and not ours: name, at
+_held: dict[int, dict[str, Any]] = memory.keep({}, "prison._held")  # prisoners: name, at, resistance, loyal, mode
+_cells: dict[str, int] = memory.keep({}, "prison._cells")  # prison rooms: beds
+_coming: list[str] = memory.keep([], "prison._coming")  # prison rooms whose beds are ordered, not built
+_asked: dict[int, str] = memory.keep({}, "prison._asked")  # what to do with each prisoner, not set in the game yet
+_tasks: dict[int, dict[str, Any]] = memory.keep({}, "prison._tasks")  # who goes to capture each fallen one
+_set: set[tuple[str, Cell]] = memory.keep(set(), "prison._set")  # beds already seen with the use of their room
 
 
 # ---------------------------------------------------------------- the saved game

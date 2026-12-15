@@ -15,13 +15,13 @@ import re
 from collections.abc import Callable
 from typing import Any
 
-from rimharness import control, guides, knowledge, layout, places, sites, stock, supply, watch
+from rimharness import control, guides, knowledge, layout, memory, places, sites, stock, supply, watch
 
 logger = logging.getLogger("rimharness")
 ROUNDS = 3  # rounds of questions before the plan is due
 LAST = ("That was your last round of tools. Answer now with your plan, in the JSON asked for above, "
         "without calling any tool.")  # offering no tool is not enough: the model then wrote its call as text
-_center: list[tuple[int, int]] = []  # the colony center of this turn
+_center: list[tuple[int, int]] = memory.keep([], "tools._center")  # the colony center of this turn
 
 
 def _at(r: sites.Rect) -> str:

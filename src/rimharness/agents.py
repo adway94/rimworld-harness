@@ -23,7 +23,7 @@ from functools import cache
 from pathlib import Path
 from typing import Any
 
-from rimharness import DATA
+from rimharness import DATA, memory
 
 logger = logging.getLogger("rimharness")
 FOLDER = DATA / "agents"
@@ -229,7 +229,7 @@ An agent can do nothing beyond those actions: if the request needs more, say so 
 
 # ---------------------------------------------------------------- inside RLE
 
-_built: dict[str, Agent] = {}
+_built: dict[str, Agent] = memory.keep({}, "agents._built")
 
 
 def _section(state: Any, name: str) -> Any:

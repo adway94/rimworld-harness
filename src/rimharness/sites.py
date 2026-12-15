@@ -13,16 +13,16 @@ from typing import Any
 
 import httpx
 
-from rimharness import engine
+from rimharness import engine, memory
 
 logger = logging.getLogger("rimharness")
 REACH = 60  # cells from the colony center
 SPECIAL_TREES = {"Plant_TreeAnima", "Plant_TreeGauranlen", "Plant_TreePolux", "Plant_TreeHarbinger"}
 Rect = tuple[int, int, int, int]  # x1, z1, x2, z2, all included
 
-_ground: dict[str, Any] = {}  # the terrain does not change during a run
-_lines: list[str] = []
-_trees: list[tuple[Rect, int]] = []  # where to cut wood this turn
+_ground: dict[str, Any] = memory.keep({}, "sites._ground")  # the terrain does not change during a run
+_lines: list[str] = memory.keep([], "sites._lines")
+_trees: list[tuple[Rect, int]] = memory.keep([], "sites._trees")  # where to cut wood this turn
 ORES = {"ComponentIndustrial": "componentsindustrial"}  # named in their own way inside the rock
 
 

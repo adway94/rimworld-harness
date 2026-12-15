@@ -13,7 +13,7 @@ from collections import Counter
 from dataclasses import dataclass
 from pathlib import Path
 
-from rimharness import DATA, control, knowledge, wiki
+from rimharness import DATA, control, knowledge, memory, wiki
 
 OWN = Path(__file__).with_name("guide.md")
 FOLDER = DATA / "guides"
@@ -55,11 +55,11 @@ class Piece:
     body: frozenset[str]
 
 
-_pieces: list[Piece] = []
-_seen: list[float] = []  # when the player's guides changed last
-_questions: dict[str, list[str]] = {}
-_answers: dict[str, list[tuple[str, list[str]]]] = {}
-_answered: list[int] = []  # the game tick of the last answers
+_pieces: list[Piece] = memory.keep([], "guides._pieces")
+_seen: list[float] = memory.keep([], "guides._seen")  # when the player's guides changed last
+_questions: dict[str, list[str]] = memory.keep({}, "guides._questions")
+_answers: dict[str, list[tuple[str, list[str]]]] = memory.keep({}, "guides._answers")
+_answered: list[int] = memory.keep([], "guides._answered")  # the game tick of the last answers
 
 
 def _stems(text: str) -> list[str]:

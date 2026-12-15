@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import control, engine, knowledge, watch
+from rimharness import control, engine, knowledge, memory, watch
 
 logger = logging.getLogger("rimharness")
 AGAIN = 30_000  # ticks between two attempts on the same animal: TameUtility.MinTameInterval in the game
@@ -26,11 +26,11 @@ NEAR = 70  # cells from our people: farther ones are not worth the walk
 BUSY = ("LayDown", "Ingest", "Wait_Combat", "AttackMelee", "AttackStatic", "Wear", "Equip")  # what is not interrupted
 WILD = "Wild person"
 
-_tasks: dict[int, dict[str, Any]] = {}  # target: who, name, kind, tries, next, since (following, or 0)
-_around: dict[int, dict[str, Any]] = {}  # every animal and wild person that is not ours: kind, at
-_ours: dict[str, int] = {}
-_handlers: list[dict[str, Any]] = []
-_facts: dict[str, tuple[float, str]] = {}  # kind: (wildness, what is worth knowing)
+_tasks: dict[int, dict[str, Any]] = memory.keep({}, "taming._tasks")  # target: who, name, kind, tries, next, since (following, or 0)
+_around: dict[int, dict[str, Any]] = memory.keep({}, "taming._around")  # every animal and wild person that is not ours: kind, at
+_ours: dict[str, int] = memory.keep({}, "taming._ours")
+_handlers: list[dict[str, Any]] = memory.keep([], "taming._handlers")
+_facts: dict[str, tuple[float, str]] = memory.keep({}, "taming._facts")  # kind: (wildness, what is worth knowing)
 
 
 def least_skill(wildness: float) -> int:
