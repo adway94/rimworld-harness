@@ -1470,7 +1470,7 @@ def test_help_covers_every_command(sandbox: Path, monkeypatch: pytest.MonkeyPatc
             return "\n".join(line.text for line in app.query_one("#log", RichLog).lines)
 
     text = asyncio.run(go())
-    assert "SEEING WHAT HAPPENS" in text and "Did you mean /steer?" in text and "runs 30 s between turns" in text
+    assert "SEEING WHAT HAPPENS" in text and "Did you mean /steer?" in text and "runs 180 s between turns" in text
     assert engine.load_config()["interval"] == 45
 
 
@@ -1736,3 +1736,29 @@ def test_a_room_gets_the_furniture_of_its_kind_where_it_fits(monkeypatch: pytest
     layout._look((60, 60))
     with pytest.raises(ValueError, match="A2 got nothing new as DiningRoom: it has all its furniture"):
         places.furnish({"room": "A2", "as": "DiningRoom"})
+
+
+
+def test_the_time_between_turns_can_change_while_the_game_runs(monkeypatch: pytest.MonkeyPatch, sandbox: Path) -> None:
+    monkeypatch.setattr(control, "_last", {})
+    assert control.interval(180) == 180
+    (sandbox / "control.json").write_text(json.dumps({"interval": 300}), encoding="utf-8")
+    assert control.interval(180) == 300
+    assert engine.DEFAULTS["interval"] >= 120  # the AI takes minutes to think: the game should run about as long
+
+
+def test_the_map_agent_is_asked_again_only_when_the_map_changed(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import hooks
+    said: list[str] = []
+    monkeypatch.setattr(control, "report", lambda kind, **kw: said.append(kind))
+    monkeypatch.setattr(hooks, "_map", None)
+
+    def state(wall: tuple[int, int], warm: float) -> SimpleNamespace:
+        room = SimpleNamespace(model_dump=lambda: {"id": 1, "role_label": "bedroom", "temperature": warm})
+        return SimpleNamespace(colony=SimpleNamespace(population=3), map=SimpleNamespace(
+            season="spring", structures=[SimpleNamespace(def_name="Wall", position=wall)], zones=[], ore_deposits=[], rooms=[room]))
+
+    assert hooks.map_changed(state((1, 1), 20))
+    assert not hooks.map_changed(state((1, 1), 12))  # only the temperature moved
+    assert said == ["same_map"]
+    assert hooks.map_changed(state((2, 1), 12))  # a wall more

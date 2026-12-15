@@ -31,7 +31,7 @@ DEFAULTS: dict[str, Any] = {
     "model": "",
     "game": "",  # name of the save to play; "" is the test colony
     "turns": 0,  # 0 = until the colony wins or dies
-    "interval": 30,  # seconds the game runs between turns
+    "interval": 180,  # seconds the game runs between turns; the AI takes about as long to think one
     "mode": "queue",  # what Enter does with an order: queue, steer or interrupt
     "language": "",  # what the AI writes in; "" is the language of the game
     "save_keep": 10,  # copies of the last turns to go back to; 0 = none. The game itself is saved every turn

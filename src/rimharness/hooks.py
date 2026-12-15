@@ -13,9 +13,9 @@ from rimharness.prompts import extend, receive
 from rimharness.sites import place
 from rimharness.stock import available, craft
 
-__all__ = ["attack", "available", "building", "capture", "craft", "demolish", "equip", "extend", "floor", "furnish", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "wait"]
+__all__ = ["attack", "available", "building", "capture", "craft", "demolish", "equip", "extend", "floor", "furnish", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "wait"]
 
-QUIET = 4  # times longer that the game runs in a quiet turn
+QUIET = 2  # times longer that the game runs in a quiet turn
 
 
 async def survey(state: Any) -> Any:
@@ -36,7 +36,25 @@ async def survey(state: Any) -> Any:
 async def wait(seconds: float, pause_game: Any) -> None:
     """Let the game run until the next turn, or until something goes wrong. With everything in order it runs longer."""
     await asyncio.to_thread(watch.start)
-    await control.wait(seconds * (QUIET if quiet() else 1), pause_game, _meanwhile)
+    await control.wait(control.interval(seconds) * (QUIET if quiet() else 1), pause_game, _meanwhile)
+
+
+_map: str | None = None  # what the map agent read last time
+
+
+def map_changed(state: Any) -> bool:
+    """Whether the map agent has something new to read: buildings, zones, rooms, ore, season or people.
+
+    Who walks where and the temperature of a room change every turn and are left out."""
+    global _map
+    m = state.map
+    now = repr((m.season, state.colony.population, sorted((s.def_name, repr(s.position)) for s in m.structures),
+                [z.model_dump() for z in m.zones], [o.model_dump() for o in m.ore_deposits],
+                sorted(repr({k: v for k, v in r.model_dump().items() if k != "temperature"}) for r in m.rooms)))
+    changed, _map = now != _map, now
+    if not changed:
+        control.report("same_map")
+    return changed
 
 
 def _meanwhile() -> str:

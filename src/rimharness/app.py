@@ -266,6 +266,8 @@ class HarnessApp(App[None]):
             self.say(f"♥ {e['who']} won over {e['what']} after {e['tries']} attempts", "green")
         elif kind == "captured":
             self.say(f"♥ {e['who']} took {e['what']} prisoner; they will be invited to join", "green")
+        elif kind == "same_map":
+            self.say("· The map has not changed: the map reading of the last turn is used again", "grey62")
         elif kind == "beds_set":
             self.say("· The game was loaded again to set beds or prisoners, which the mod can't do", "grey62")
         elif kind == "supply":
@@ -467,7 +469,8 @@ class HarnessApp(App[None]):
         """Hand the queue, the pushes and the pause over to RLE."""
         if self.run_ and self.run_.dir.exists():
             engine.write_json(self.run_.dir / "control.json", {
-                "paused": self.paused, "resumes": self.resumes, "push": self.pushes, "orders": self.queue})
+                "paused": self.paused, "resumes": self.resumes, "push": self.pushes, "orders": self.queue,
+                "interval": self.cfg["interval"]})
 
     def order(self, text: str, mode: str) -> None:
         if not self.run_:
@@ -963,7 +966,8 @@ class HarnessApp(App[None]):
             if num:
                 self.cfg["interval"] = num
                 engine.write_json(engine.CONFIG, self.cfg)
-            self.say(f"The game runs {self.cfg['interval']} s between turns" + (", from the next run on." if num and self.run_ else "."), "cyan")
+                self.sync()
+            self.say(f"The game runs {self.cfg['interval']} s between turns" + (", from the next turn on." if num and self.run_ else "."), "cyan")
         elif cmd == "/language":
             if arg:
                 self.cfg["language"] = "" if arg.lower() in ("game", "auto", "default") else arg[:40].capitalize()

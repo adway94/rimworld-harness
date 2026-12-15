@@ -211,7 +211,7 @@ def test_a_turn_most_agents_failed_is_not_played(world: World) -> None:
 
     def player(app: HarnessApp) -> None:
         if app.state.startswith("stopped by a failure") and app.paused:
-            stops.append(len(world.prompts(team[0])))
+            stops.append(len(world.prompts(team[1])))  # team[0] is the map agent: the map is the same, it is not asked again
             world.mute = {team[-1]}  # one agent failing is no reason to stop
             app.action_pause()
 
@@ -219,7 +219,7 @@ def test_a_turn_most_agents_failed_is_not_played(world: World) -> None:
     assert stops == [2], said  # tried again once by itself, then left it to the player
     assert f"Only 3 of {len(team) + 1} agents answered" in said  # the chief is one of them
     assert "■ Stopped" in said and "with error" not in said
-    assert world.ran_silent == 0 and app.turn == 1 and len(world.prompts(team[0])) == 3
+    assert world.ran_silent == 0 and app.turn == 1 and len(world.prompts(team[1])) == 3 and len(world.prompts(team[0])) == 1
 
 
 def test_without_a_chief_the_team_plays_on_its_own(world: World) -> None:
@@ -336,6 +336,7 @@ def test_nothing_the_agents_need_is_left_out_of_the_run_folder(world: World) -> 
 
 def test_quiet_turns_ask_only_the_chief_and_an_alarm_ends_them(world: World) -> None:
     (games.SAVES / "Home.rws").write_text("x", encoding="utf-8")
+    engine.write_json(engine.CONFIG, {**engine.load_config(), "interval": 2})  # a quiet turn runs twice as long: 4 s
     world.quiet = True
 
     def player(app: HarnessApp) -> None:
@@ -346,8 +347,10 @@ def test_quiet_turns_ask_only_the_chief_and_an_alarm_ends_them(world: World) -> 
     began = time.monotonic()
     app, said, _ = play(turns=3, each=player)
     assert "with error" not in said and "not answering" not in said and not world.stray, said
-    # turn 1: the analyst looks at the map next to the chief. Turn 2: the chief alone. Turn 3: everybody
-    assert [len(world.prompts(w)) for w in ("chief", "map_analyst", "construction_planner")] == [3, 2, 1]
+    # turn 1: the analyst looks at the map next to the chief. Turn 2: the chief alone. Turn 3: everybody, but the map
+    # is the same and the analyst's reading of turn 1 is used again
+    assert [len(world.prompts(w)) for w in ("chief", "map_analyst", "construction_planner")] == [3, 1, 1]
+    assert "· The map has not changed: the map reading of the last turn is used again" in said
     assert [t.quiet for t in app.history.turns] == [True, True, False]
     assert said.count("☾ Quiet turn") == 2 and "⚠ Raid: the next turn starts now" in said
     assert app.history.turns[0].ran >= 4 > app.history.turns[1].ran and time.monotonic() - began < 120

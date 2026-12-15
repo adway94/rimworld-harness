@@ -289,7 +289,7 @@ index cba891b..228cf10 100644
              "work_priority Construction=1."
          )
 diff --git a/src/rle/harness/felix/harness.py b/src/rle/harness/felix/harness.py
-index 8b494f1..8aa6198 100644
+index 8b494f1..23c4d77 100644
 --- a/src/rle/harness/felix/harness.py
 +++ b/src/rle/harness/felix/harness.py
 @@ -10,7 +10,9 @@ feedback, helix visualisation, generation-id / token accounting.
@@ -355,7 +355,7 @@ index 8b494f1..8aa6198 100644
          # Route previous tick's messages to agent spokes + broadcast phase changes
          messages_before = self.hub.total_messages_processed
          self.spoke_manager.process_all_messages()
-@@ -151,10 +183,26 @@ class FelixHarness(BaseHarness):
+@@ -151,10 +183,31 @@ class FelixHarness(BaseHarness):
          plans: list[ActionPlan] = []
  
          # MapAnalyst deliberates FIRST (sequential, timeout-wrapped)
@@ -367,6 +367,11 @@ index 8b494f1..8aa6198 100644
 +        # After a quiet turn it goes first: if this one is quiet too, nobody else is asked.
 +        async def analyse() -> Any:
 +            if self._map_analyst and not (own is not None and own.quiet()):
++                last = self._map_analyst._last_action_plan
++                if own is not None and not own.map_changed(state) and last is not None:
++                    self._send_task_complete(self._map_analyst, last)  # same map, same reading, no new order
++                    self.spoke_manager.process_all_messages()
++                    return None
 +                return await self._deliberate_agent_with_timeout(
 +                    self._map_analyst, state, macro_time, tick,
 +                )
@@ -386,7 +391,7 @@ index 8b494f1..8aa6198 100644
              if ma_plan is not None:
                  plans.append(ma_plan)
                  self._update_visualizer_agent(ma_agent, ma_plan, macro_time)
-@@ -169,7 +217,9 @@ class FelixHarness(BaseHarness):
+@@ -169,7 +222,9 @@ class FelixHarness(BaseHarness):
              if spoke and spoke.has_pending_messages():
                  agents_with_messages.add(ra.agent_id)
  
@@ -397,7 +402,7 @@ index 8b494f1..8aa6198 100644
              results = await self._deliberate_parallel(state, macro_time, tick)
          else:
              results = await self._deliberate_sequential(state, macro_time, tick)
-@@ -216,6 +266,8 @@ class FelixHarness(BaseHarness):
+@@ -216,6 +271,8 @@ class FelixHarness(BaseHarness):
          self, tick: int, state: GameState, step: StepResult,
          execution: ExecutionResult, score: ScoreSnapshot | None,
      ) -> None:
@@ -406,7 +411,7 @@ index 8b494f1..8aa6198 100644
          # Surface per-action errors back to agents so they can avoid
          # re-proposing the same invalid action next tick.
          failed_outcomes = [o for o in execution.outcomes if not o.success and o.error]
-@@ -307,10 +359,18 @@ class FelixHarness(BaseHarness):
+@@ -307,10 +364,18 @@ class FelixHarness(BaseHarness):
      async def _deliberate_parallel(
          self, state: GameState, macro_time: float, tick: int,
      ) -> list[tuple[RimWorldRoleAgent, ActionPlan | None]]:

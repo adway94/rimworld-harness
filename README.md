@@ -73,7 +73,8 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
 - **Prisoners who join.** An enemy who falls can be captured and taken to a cell, where a warden feeds them and invites them
   to join, with the game's own times and odds. Beds for prisoners and patients are set by the harness, since the mod can't.
 - **Quiet turns.** When everybody has work and nothing is wrong, the chief may order nothing: the team is not asked and the
-  game runs four times longer, unless something happens.
+  game runs twice as long, unless something happens. The map agent is asked again only when the map changed: a new
+  building, zone or room.
 - **Crafting and reserves.** Agents order workbenches to make things, meals included: a fixed amount, or "keep 10 in
   stock". They see what the colony really has near the base and a suggested reserve, to know when to use it, when to
   make more and when an emergency justifies spending it.

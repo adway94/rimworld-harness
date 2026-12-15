@@ -53,6 +53,14 @@ def report(kind: str, **data: Any) -> None:
             f.write(json.dumps({"ts": time.time(), "kind": kind, **data}, ensure_ascii=False) + "\n")
 
 
+def interval(default: float) -> float:
+    """Seconds the game runs between turns: the player can change them while the game runs."""
+    try:
+        return float(_read().get("interval") or default)
+    except (TypeError, ValueError):
+        return default
+
+
 def _pushed() -> bool:
     return int(_read().get("push", 0)) > _push
 
