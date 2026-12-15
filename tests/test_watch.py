@@ -37,7 +37,7 @@ def test_a_turn_is_cut_by_what_is_new(watched: dict) -> None:
     alerts.append({"label": "Low medicine", "priority": "High"})
     assert watch.trouble() == ""  # what was there already, or is minor, does not count
     people[1]["hunger"] = 0.05
-    assert watch.trouble() == "Leo is starving"
+    assert watch.trouble() == "Leo is urgently hungry"
     people[1]["health"] = 0.5
     assert watch.trouble() == "Leo is hurt"
     people[1].update(health=0.9, hunger=1)
@@ -79,7 +79,7 @@ def test_an_alarm_calls_only_the_agents_it_concerns(watched: dict) -> None:
     watched.update(colonists=people, alerts=[])
     watch.start()
     people[0]["hunger"] = 0.05
-    assert watch.trouble() == "Ana is starving" and watch.answers(team, owner) == ["farmer"]
+    assert watch.trouble() == "Ana is urgently hungry" and watch.answers(team, owner) == ["farmer"]
     people[0]["health"] = 0.5
     assert watch.trouble() == "Ana is hurt" and watch.answers(team, owner) == ["medic"]
     watch._attackers[7] = {"name": "mad raccoon", "def": "Raccoon", "down": False, "at": (1, 1), "health": 1.0, "did": ""}

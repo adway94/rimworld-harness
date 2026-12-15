@@ -152,9 +152,9 @@ def trouble() -> str:
             _alarm.update(kind="hurt", who=name, alert="")
             return f"{name} is hurt"
     for name in sorted(now["hungry"] - _before["hungry"]):
-        if _new(f"{name} is starving"):
+        if _new(f"{name} is urgently hungry"):  # the game's own words; starving comes later, at an empty stomach
             _alarm.update(kind="starving", who=name, alert="")
-            return f"{name} is starving"
+            return f"{name} is urgently hungry"
     if alert := next((a for a in sorted(now["alerts"] - _before["alerts"]) if _new(a)), ""):
         _alarm.update(kind="alert", who="", alert=alert)
     return alert

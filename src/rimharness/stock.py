@@ -21,6 +21,7 @@ logger = logging.getLogger("rimharness")
 JUNK = ("Plant_", "Filth", "Chunk", "Corpse_", "Mineable")
 TABLES = 12  # workbenches described to the agents
 RESERVES = {"meals": "meals ready to eat", "medicine": "medicine"}  # groups; anything else is a def name
+RAW = ("Raw", "Meat_", "Egg", "Milk")  # food to cook, or to eat raw when there is nothing else
 
 _stock: list[str] = memory.keep([], "stock._stock")
 _benches: list[str] = memory.keep([], "stock._benches")
@@ -74,6 +75,10 @@ def _reserve_lines(near: Counter[str], far: Counter[str], people: int) -> list[s
         away = _group(name, far)
         lines.append(f"- {RESERVES.get(name, name)}: {have}, reserve {keep}{' -> LOW' if have < keep else ''}"
                      + (f" ({away} more far away)" if away else ""))
+        if name == "meals":
+            raw = Counter({k: n for k, n in near.items() if k.startswith(RAW)})
+            lines.append(f"- raw food to cook (eaten raw it upsets them): {sum(raw.values())}"
+                         + (f" ({', '.join(f'{k} {n}' for k, n in raw.most_common(4))})" if raw else ""))
     lines.append("Above the reserve, use it freely. Below it, make, gather or grow more. If it is urgent (wounded, "
                  "hunger, an attack, what the player asks), use the reserve and refill it afterwards. This is a guide: "
                  "you decide.")

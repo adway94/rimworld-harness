@@ -111,7 +111,7 @@ def test_stock_counts_what_colonists_can_use(monkeypatch: pytest.MonkeyPatch) ->
         return {"def_name": name, "stack_count": n, "position": {"x": x, "z": 50}, **more}
 
     things = [thing("Steel", 10, 50), thing("Steel", 500, 240), thing("Silver", 800, 55), thing("MealSimple", 2, 50),
-              thing("MealSurvivalPack", 9, 51), thing("WoodLog", 5, 50, is_forbidden=True), thing("Plant_Grass", 1, 50)]
+              thing("MealSurvivalPack", 9, 51), thing("RawRice", 900, 50), thing("Meat_Hare", 20, 52), thing("WoodLog", 5, 50, is_forbidden=True), thing("Plant_Grass", 1, 50)]
     monkeypatch.setattr(stock, "_ask", lambda method, path, body=None: things if "things" in path else [])
 
     class State(SimpleNamespace):
@@ -124,6 +124,7 @@ def test_stock_counts_what_colonists_can_use(monkeypatch: pytest.MonkeyPatch) ->
     assert (real.steel, real.silver, real.wood, real.items["MealSurvivalPack"]) == (10, 800, 0, 9)
     said = stock.text(False)
     assert "Steel: 10, reserve 120 -> LOW (500 more far away)" in said and "meals ready to eat: 11, reserve 12 -> LOW" in said
+    assert "raw food to cook (eaten raw it upsets them): 920 (RawRice 900, Meat_Hare 20)" in said
     assert "WORKBENCHES" not in said and "none built yet" in stock.text(True)
 
     def down(*a: object) -> None:
