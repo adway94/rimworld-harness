@@ -79,6 +79,7 @@ class Turn:
     alerts: list[dict[str, Any]] = field(default_factory=list)  # label, priority, turns, agent, doing
     solved: list[dict[str, Any]] = field(default_factory=list)  # the alerts that were there the turn before
     needs: list[dict[str, Any]] = field(default_factory=list)  # item, need, have, owner of what is ordered
+    questions: list[tuple[str, str]] = field(default_factory=list)  # asked the turn before, and where the answer came from
     player: list[str] = field(default_factory=list)  # the player's orders in force
     priorities: list[str] = field(default_factory=list)
     tasks: dict[str, str] = field(default_factory=dict)
@@ -156,6 +157,8 @@ class History:
             t.trouble.append(f"{e['answered']} of {e['team']} agents answered")
         elif kind == "alarm":
             t.trouble.append(e["reason"])
+        elif kind == "questions":
+            t.questions = [(a["question"], a["found"]) for a in e.get("asked") or []]
         elif kind == "colony":
             t.colony = {k: v for k, v in e.items() if k not in ("ts", "kind")}
         elif kind == "alerts":

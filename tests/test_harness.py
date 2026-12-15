@@ -1425,6 +1425,10 @@ def test_questions_go_to_the_game_the_guides_and_then_the_wiki(tmp_path: Path, m
                                         "<p>A <b>deep drill</b> digs metals from under the ground &amp; needs power to work.</p>"}}}
 
     monkeypatch.setattr(knowledge, "search", lambda q, n: [])
+    monkeypatch.setattr(knowledge, "facts", lambda defs: [])
+    monkeypatch.setattr(stock, "_have", Counter({"Steel": 40}))
+    monkeypatch.setattr(stock, "_away", Counter())
+    monkeypatch.setenv("RIMHARNESS_RUN_DIR", str(tmp_path))
     monkeypatch.setattr(wiki, "FILE", tmp_path / "wiki.json")
     monkeypatch.setattr(wiki, "_api", api)
     monkeypatch.setattr(wiki, "_quiet_until", [0.0])
@@ -1435,6 +1439,13 @@ def test_questions_go_to_the_game_the_guides_and_then_the_wiki(tmp_path: Path, m
     assert "deep drill digs metals from under the ground & needs power" in said and "xx" not in said.replace(" ", "")
     assert "https://rimworldwiki.com/wiki/Deep_drill" in said and "How much to plant" in said
     assert len(asked) == 2  # the guides know about rice: the wiki is not asked
+    guides.ask("resource_manager", ["how much steel is left", "¿algo raro?"])
+    guides.look_up(9)
+    assert "NOW: Steel: 40 near the base" in guides.answers("resource_manager")  # the tools first
+    found = [(a["question"], a["found"]) for a in engine.Tail(tmp_path / "harness.jsonl").read()[-1]["asked"]]
+    assert found == [("how much steel is left", "tools"), ("¿algo raro?", "")]  # not in English: not for the wiki
+    guides.ask("research_director", ["deep drill", "rice field"])
+    guides.look_up(10)
     guides.look_up(10)
     assert guides.answers("research_director") == said  # the same turn, thought again
     guides.ask("research_director", ["wiki: deep drill", "wiki: rice", "wiki: how much to plant for rice?"])
@@ -1860,6 +1871,12 @@ def test_the_tools_answer_with_numbers_and_places(monkeypatch: pytest.MonkeyPatc
     assert "could not use those arguments" in ask("count", what="WoodLog")
     assert tools.answer("teleport", "{}") == "There is no tool named teleport."
     assert "can_build" in tools.text("construction_planner") and "best_at" in tools.text("colony_chief") and tools.text("nobody") == ""
+
+    # a question asked in words, in the questions of a plan, gets the same numbers on the next turn
+    assert tools.numbers("What does a bed cost, and what research?") == [ask("can_build", thing="Bed")]
+    assert tools.numbers("how many woodlog do we have") == [ask("count", item="WoodLog")]
+    assert tools.numbers("who is best at construction") == ["construction: Bob 8, Vivo 3"]
+    assert tools.numbers("how does fire spread") == tools.numbers("wood") == []
 
 
 def test_an_agent_asks_its_tools_before_it_answers(monkeypatch: pytest.MonkeyPatch) -> None:

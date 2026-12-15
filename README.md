@@ -91,7 +91,8 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   continues on a copy named `<save> (AI)`, saved every turn, so a crash loses one turn at most. It also keeps a copy of
   each of the last turns (`<save> (AI) t12`) to go back to. `/save <name>` keeps the open colony under another name. If the game is closed, the mod is missing or the save does not exist, it says so.
 - **Game knowledge.** A local search index is built from your own copy of the game, DLC included. Agents get
-  the facts that matter for the goal and can ask questions that are answered on their next turn.
+  the facts that matter for the goal and can ask questions that are answered on their next turn: first by the tools,
+  with this colony's numbers, then by the game's data and the guides. The screen says how many got an answer.
 - **Guides on playing well.** The chief and the agents get short advice that fits the moment, from a
   [guide](src/rimharness/guide.md) written for this harness, the tips inside your copy of the game, and your own
   guides: leave `.md` or `.txt` files in `data/guides/`. When none of them answers an agent's question, it looks for it

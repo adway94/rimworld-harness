@@ -277,6 +277,14 @@ class HarnessApp(App[None]):
                 self.say(f"  ⚒ {e.get('role', '?').replace('_', ' ')} asked {a['tool']} {a['asked']}: {a['answer'][:110]}", "grey62")
         elif kind == "same_map":
             self.say("· The map has not changed: the map reading of the last turn is used again", "grey62")
+        elif kind == "questions":
+            asked = e.get("asked") or []
+            left = [a for a in asked if not a["found"]]
+            by = sorted({a["found"] for a in asked if a["found"]})
+            self.say(f"? {len(asked) - len(left)} of {len(asked)} questions of the last turn answered"
+                     + (f" ({', '.join(by)})" if by else ""), "grey62")
+            for a in left:
+                self.say(f"  ? {self.roster.get(a['role'], (a['role'], ''))[0]}: {a['question']}: nothing found", "grey62")
         elif kind == "beds_set":
             self.say("· The game was loaded again to set beds or prisoners, which the mod can't do", "grey62")
         elif kind == "supply":

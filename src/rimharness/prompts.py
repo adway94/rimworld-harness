@@ -98,8 +98,9 @@ def _extend(role: str) -> str:
     if told := guides.answers(role):
         p.append(told)
     p.append(
-        "If you are unsure about an object, cost, recipe or research, or about how something is done well, do not guess: "
-        'add an optional top-level key "questions": ["short keywords in English", ...] (max 3) next to "actions". The game '
+        "If you are unsure about an object, cost, recipe or research, or about how something is done well, do not guess. "
+        "Numbers you need now (costs, stock, skills, ground) your tools answer before you answer, if you have them. For the "
+        'rest add an optional top-level key "questions": ["short keywords in English", ...] (max 3) next to "actions". The game '
         "data, the guides and, when they do not know, the RimWorld wiki answer them next turn. To ask "
         'the wiki directly write "wiki:" and the name of one thing, in one to three words, such as "wiki: herbal medicine": it '
         "finds pages by their name, not sentences. Ask about how the game works, never about this colony: you have its data "

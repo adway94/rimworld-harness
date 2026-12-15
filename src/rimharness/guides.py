@@ -143,7 +143,7 @@ def ask(role: str, questions: object) -> None:
 
 
 def look_up(tick: int) -> None:
-    """Answer what was asked last turn: the game's own data, the guides and, if neither says, the wiki."""
+    """Answer what was asked last turn: the tools, the game's own data, the guides and, if none says, the wiki."""
     if _answered == [tick]:  # the same turn thought again
         return
     _answered[:] = [tick]
@@ -153,13 +153,26 @@ def look_up(tick: int) -> None:
         for role, asked in _questions.items():
             if nth < len(asked):
                 _answers.setdefault(role, []).append((asked[nth], _answer(role, asked[nth], left)))
+    if _answers:
+        control.report("questions", asked=[{"role": role, "question": q, "found": _source(found)}
+                                           for role, told in _answers.items() for q, found in told])
     _questions.clear()
 
 
+def _source(found: list[str]) -> str:
+    """Where an answer came from, for the player: the most exact source wins."""
+    if not found:
+        return ""
+    return "tools" if found[0].startswith("NOW: ") else "wiki" if found[-1].startswith("RimWorld wiki") else "game data and guides"
+
+
 def _answer(role: str, question: str, left: list[int]) -> list[str]:
+    from rimharness import tools  # it reads the guides too
+
     to_wiki = question.lower().startswith("wiki")
     q = re.sub(r"(?i)^wiki\W*", "", question)
-    out = knowledge.search(q, 2 if to_wiki else 4)
+    out = [f"NOW: {x}" for x in ([] if to_wiki else tools.numbers(q))]
+    out += knowledge.search(q, 2 if to_wiki else 4)
     told = search(q, 2, GOOD)
     out += [f"{p.title}: {p.text}" for p in told]
     if (not told or to_wiki and len(q.split()) <= 3) and (left[0] > 0 or wiki.kept(english(q))):

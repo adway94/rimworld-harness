@@ -11,6 +11,7 @@ import asyncio
 import dataclasses
 import json
 import logging
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -113,6 +114,27 @@ def nearest(what: str) -> str:
         return f"Most trees for the walk: {_at(found[0])}, about {found[1]} trees." if found else "No trees near the base."
     found = sites.vein(what, _center[0])
     return f"Best place to mine {what}: {_at(found[0])}, {found[1]} cells of it." if found else f"No {what} a miner can reach."
+
+
+SKILLS = ("construction", "plants", "mining", "cooking", "medicine", "social", "animals", "intellectual", "shooting", "melee",
+          "crafting", "artistic")
+ABOUT_BUILDING = re.compile(r"\b(cost|costs|price|materials?|build|built|buildable|needs?|research|requires?|requirements?)\b")
+ABOUT_STOCK = re.compile(r"\b(how many|how much|count|stock|amount|have|left)\b")
+
+
+def numbers(question: str) -> list[str]:
+    """What the tools say about a question asked in words, when it is about costs, stock or skills. Often nothing."""
+    q, out = question.lower(), []
+    if (skill := next((s for s in SKILLS if s in q), None)) and re.search(r"\b(best|who|skills?|level)\b", q):
+        out.append(best_at(skill))
+    for word in dict.fromkeys(re.findall(r"[A-Za-z_]{3,}", question)):
+        name = word if word[:1].isupper() else word.capitalize()
+        facts = knowledge.facts([name])
+        if facts and "[Building]" in facts[0] and ABOUT_BUILDING.search(q):
+            out.append(can_build(name))
+        elif ABOUT_STOCK.search(q) and any(k.lower() == word.lower() for k in [*stock._have, *stock._away]):
+            out.append(count(_name(word, [*stock._have, *stock._away])))
+    return out[:3]
 
 
 def _spec(fn: Callable[..., str], doc: str, **params: tuple[str, str]) -> dict[str, Any]:
