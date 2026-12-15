@@ -65,6 +65,8 @@ _scanned: list[bool] = memory.keep([], "layout._scanned")  # whether this run lo
 _people: dict[str, Cell] = memory.keep({}, "layout._people")
 _blocks: list[tuple[int, int, int]] = memory.keep([], "layout._blocks")  # x, z, columns: two rows of lots with a hall between
 _researched: list[set[str]] = memory.keep([], "layout._researched")  # the finished projects, once the game told them
+_offsets: dict[str, tuple[int, int] | None] = memory.keep({}, "layout._offsets")  # where its user stands, by def
+_used: dict[Cell, tuple[str, Cell]] = memory.keep({}, "layout._used")  # built things used from a cell: (def, that cell)
 _seen: dict[str, Any] = memory.keep({"rooms": [], "problems": [], "drawing": "", "loose": []}, "layout._seen")
 
 
@@ -86,6 +88,32 @@ def footprint(x: int, z: int, size: tuple[int, int], rotation: int = 0) -> list[
 def _size(name: str) -> tuple[int, int]:
     found = re.search(r"size (\d+)x(\d+)", " ".join(knowledge.facts([name])))
     return (int(found[1]), int(found[2])) if found else SIZES.get(name, (1, 1))
+
+
+def offset(name: str) -> tuple[int, int] | None:
+    """Where somebody stands to use a building, from its center as it is built unturned, as the game data says."""
+    if name not in _offsets:
+        found = re.search(r"used from the cell at offset \(x (-?\d+), z (-?\d+)\)", " ".join(knowledge.facts([name])))
+        _offsets[name] = (int(found[1]), int(found[2])) if found else None
+    return _offsets[name]
+
+
+def user_cell(at: Cell, name: str, rotation: int) -> Cell | None:
+    """The cell from which a building is used, turned as it is."""
+    if (o := offset(name)) is None:
+        return None
+    dx, dz = o
+    for _ in range(rotation % 4):  # each turn goes clockwise, as the game turns it
+        dx, dz = dz, -dx
+    return at[0] + dx, at[1] + dz
+
+
+def blocked(c: Cell) -> str:
+    """What stands on a cell where nobody can stand: a wall, rock."""
+    if c in _rock:
+        return "rock"
+    name = _to_be().get(c, "")
+    return name if name and not DOOR.search(name) and (_barrier(name) or IN_WALLS.search(name)) else ""
 
 
 def _barrier(name: str) -> bool:
@@ -185,6 +213,7 @@ def _ordered_at(c: Cell) -> str:
 
 def _read(center: Cell) -> None:
     _built.clear()
+    _used.clear()
     frames: dict[Cell, str] = {}
     laying: dict[Cell, str] = {}
     for b in engine.game("GET", "/api/v1/map/buildings?map_id=0", 15) or []:
@@ -198,6 +227,8 @@ def _read(center: Cell) -> None:
                 frames[c] = core
             elif not _barrier(_built.get(c, "")):  # a conduit in a wall does not hide the wall
                 _built[c] = core
+        if core == name and (spot := user_cell((p["x"], p["z"]), core, int(b.get("rotation") or 0))):
+            _used[(p["x"], p["z"])] = core, spot
     ore = engine.game("GET", "/api/v1/map/ore?map_id=0", 20) or {}
     _rock.clear()
     if isinstance(ore, dict):

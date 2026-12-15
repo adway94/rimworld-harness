@@ -67,6 +67,10 @@ def _review(center: layout.Cell) -> None:
         problems.insert(0, f"{name} IS SHUT IN at x={c[0]},z={c[1]} and will starve: " + (
             f"the door ordered at x={soon[0][0]},z={soon[0][1]} lets them out, Construction=1 for them." if soon
             else _door_at(_way_out(cage, now, now_closed)) + " Construction=1 for them."))
+    for at, (name, spot) in layout._used.items():
+        if what := layout.blocked(spot):
+            problems.append(f"{name} at x={at[0]},z={at[1]} cannot be used: whoever uses it stands at x={spot[0]},z={spot[1]}, "
+                            f"where {what} is. Deconstruct it and build it again turned, or elsewhere, with that cell free")
     layout._seen.update(rooms=rooms, problems=problems, drawing=_draw(center), loose=_rows(loose))
 
 

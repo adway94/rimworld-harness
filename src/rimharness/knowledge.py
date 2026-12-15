@@ -22,7 +22,7 @@ from pathlib import Path
 from rimharness import DATA
 
 DB = DATA / "knowledge.db"
-VERSION = 5  # of what is stored for each object; an older index is built again
+VERSION = 6  # of what is stored for each object; an older index is built again
 
 DEF_TYPES = {
     "ThingDef", "TerrainDef", "RecipeDef", "ResearchProjectDef", "HediffDef", "TraitDef",
@@ -215,6 +215,9 @@ def describe(def_type: str, n: ET.Element) -> tuple[str, str]:
         if _pairs(n, "costList"):
             cost.append(_pairs(n, "costList"))
         p.append("cost " + (" + ".join(cost) or "free"))
+        if n.findtext("hasInteractionCell", "").lower() == "true":  # the game refuses it where that cell is blocked
+            dx, _, dz = (int(v) for v in re.findall(r"-?\d+", n.findtext("interactionCellOffset", "(0,0,0)"))[:3])
+            p.append(f"used from the cell at offset (x {dx}, z {dz})")
         if n.findtext("constructionSkillPrerequisite"):
             p.append(f"needs Construction {n.findtext('constructionSkillPrerequisite')}")
         for c in n.findall("comps/li"):

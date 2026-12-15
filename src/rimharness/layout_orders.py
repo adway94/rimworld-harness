@@ -90,6 +90,12 @@ def building(params: dict[str, Any]) -> None:
                 free = _room_for(at, size, turn)
                 raise ValueError(f"{name} does not fit at x={at[0]},z={at[1]}: {there[c]} is at x={c[0]},z={c[1]}" + (
                     f". Free spot: x={free[0]},z={free[1]}, rotation {turn}" if free else ", and there is no room around it"))
+    if (spot := layout.user_cell(at, name, turn)) and (what := layout.blocked(spot)):
+        turns = [r for r in range(4) if r != turn and (s := layout.user_cell(at, name, r)) and not layout.blocked(s)
+                 and not any(c in there for c in layout.footprint(*at, size, r))]
+        raise ValueError(f"{name} at x={at[0]},z={at[1]} would be used from x={spot[0]},z={spot[1]}, where {what} is: the game's "
+                         "build menu does not allow it" + (f". With rotation {turns[0]} that cell is free" if turns else
+                                                            ". Place it where the cell in front of it is free"))
     if layout._barrier(name) or not layout.IN_WALLS.search(name):
         layout._plans.update(dict.fromkeys(cells, name))
         layout._leaving.difference_update(cells)

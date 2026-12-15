@@ -107,6 +107,7 @@ class Ground:
         self.floors: set[tuple[int, int]] = set()
         self.extra: dict[tuple[int, int], str] = {}  # something else lying on a cell
         self.removed: list[tuple[str, int, int]] = []
+        self.rotations: dict[tuple[str, int, int], int] = {}
         monkeypatch.setattr(engine, "game", self.game)
         monkeypatch.setattr(knowledge, "facts", lambda names: [])
         layout._size.cache_clear()
@@ -125,7 +126,8 @@ class Ground:
             c = (body["position"]["x"], body["position"]["z"])
             return [{"def_name": n} for n in ("Plant_Grass", self.extra.get(c), self.plans.get(c) and f"Blueprint_{self.plans[c]}") if n]
         if "buildings" in path:
-            return [{"def": d, "position": {"x": x, "z": z}, "size": {"x": 1, "z": 1}} for d, x, z in self.stands]
+            return [{"def": d, "position": {"x": x, "z": z}, "size": {"x": 1, "z": 1},
+                     "rotation": self.rotations.get((d, x, z), 0)} for d, x, z in self.stands]
         if "colonists" in path:
             return [{"name": n, "position": {"x": x, "z": z}} for n, (x, z) in self.people.items()]
         return {"map_width": 120, "ores": {}} if "ore" in path else {"issues": {}}
