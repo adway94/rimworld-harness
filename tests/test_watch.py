@@ -415,3 +415,27 @@ def test_a_tool_says_who_is_fit_to_fight_as_advice() -> None:
     assert "NOT FIT: down or nearly" in tools.answer("fit_to_fight", '{"name": "Tia"}')
     assert "Nobody called 'Leo'" in tools.answer("fit_to_fight", '{"name": "Leo"}')
     assert "fit_to_fight" in tools.offered("defense_commander")
+
+
+def test_our_fallen_come_with_how_long_they_last_and_the_enemies_near_them(watched: dict) -> None:
+    def person(i: int, name: str, x: int, down: bool, *hurts: dict) -> dict:
+        return {"colonist": {"id": i, "name": name, "health": 0.3 if down else 1, "position": {"x": x, "y": 0, "z": 10}},
+                "colonist_work_info": {"skills": [], "current_job": "Wait_Downed" if down else "Sow"},
+                "colonist_medical_info": {"is_downed": down, "hediffs": list(hurts)}}
+
+    cut = {"def_name": "Cut", "bleed_rate": 0.5, "source_def_name": "Human", "age_ticks": 50}
+    lost = {"def_name": "BloodLoss", "severity": 0.5, "bleed_rate": 0}
+    wolf = {"id": 7, "thing_id": 7, "health": 1, "def_name": "Wolf_Timber", "label": "timber wolf", "categories": ["Animals"],
+            "position": {"x": 14, "y": 0, "z": 10}}
+    watched.update(detailed=[person(1, "Tee", 10, True, cut, lost), person(2, "Leo", 40, False), person(3, "Ana", 70, False)],
+                   pawns=[wolf], beasts=[wolf], things=[], inventory={"equipment": []},
+                   colonists=[{"id": 1, "position": {"x": 10, "z": 10}}])
+    watch._look(1000)
+    assert watch.fallen().splitlines()[1] == ("- Tee (id 1) at x=10,z=10, bleeding: dies in about 24 hours if nobody tends them; "
+                                              "no enemy near them; closest who could go: Leo 30 cells, Ana 60 cells")
+    watch._attackers[7] = {"def": "Wolf_Timber", "name": "timber wolf", "animal": True, "at": (14, 10), "health": 1.0,
+                           "down": False, "did": "", "seen": 1000}
+    said = watch.text()
+    assert "DANGER NOW" in said and "1 enemies within 12 cells of them" in said and "hold them off first" in said
+    del watch._attackers[7]
+    assert watch.text().startswith("OUR FALLEN")  # with nobody to fight, the fallen are said alone

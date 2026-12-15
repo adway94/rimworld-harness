@@ -234,8 +234,12 @@ def _look(tick: int) -> None:
     for raw in engine.game("GET", "/api/v1/colonists/detailed", 20) or []:
         c, work = raw.get("colonist") or raw, raw.get("colonist_work_info") or {}
         skills = {str(s.get("name")).lower(): s.get("level") for s in work.get("skills") or [] if isinstance(s, dict)}
+        med = raw.get("colonist_medical_info") or {}
+        hurts = med.get("hediffs") or []
         _people.append({"id": int(c["id"]), "name": str(c["name"]), "health": float(c.get("health", 1)), "at": _at(c),
-                        "job": str(work.get("current_job") or ""), "skills": skills})
+                        "job": str(work.get("current_job") or ""), "skills": skills, "down": bool(med.get("is_downed")),
+                        "bleed": sum(float(h.get("bleed_rate") or 0) for h in hurts),
+                        "lost": max((float(h.get("severity") or 0) for h in hurts if h.get("def_name") == "BloodLoss"), default=0.0)})
         for h in (raw.get("colonist_medical_info") or {}).get("hediffs") or []:
             kind, age = str(h.get("source_def_name") or ""), int(h.get("age_ticks") or 0)
             if kind and age < FRESH and age < wounds.get(kind, (FRESH,))[0]:
@@ -340,12 +344,33 @@ def happened() -> str:
     return "WHAT HAPPENED since the last turn:\n" + "\n".join(f"- {x}" for x in _told) if _told else ""
 
 
+def fallen() -> str:
+    """Our people down on the ground: how long they last, the enemies near them and who could go. Advice: hold first."""
+    down, enemies = [p for p in _people if p.get("down")], _standing()
+    if not down:
+        return ""
+    lines = []
+    for p in down:
+        close = sum(1 for _, a in enemies if math.dist(a["at"], p["at"]) <= NEAR)
+        bleeding = (f"bleeding: dies in about {max(0.0, 1 - p['lost']) / p['bleed'] * 24:.0f} hours if nobody tends them"
+                    if p.get("bleed") else "not bleeding")
+        able = sorted((q for q in _people if not q.get("down")), key=lambda q: math.dist(q["at"], p["at"]))[:2]
+        lines.append(f"- {p['name']} (id {p['id']}) at x={p['at'][0]},z={p['at'][1]}, {bleeding}; "
+                     + (f"{close} enemies within {NEAR} cells of them" if close else "no enemy near them") + "; closest who could go: "
+                     + (", ".join(f"{q['name']} {math.dist(q['at'], p['at']):.0f} cells" for q in able) or "nobody"))
+    return ("OUR FALLEN, down and unable to move:\n" + "\n".join(lines) + "\nRescue now if no enemy is near them, or if they "
+            "would bleed out before the fight ends. While enemies are close, hold them off first: whoever carries someone does "
+            "not fight, and both may be lost. The game carries them to a free bed by itself: anyone not drafted with Doctor "
+            "work on does it; give that work first to the one who should go.")
+
+
 def text() -> str:
     """The danger and who can face it, for a prompt."""
     drafted = [p["name"] for p in _people if p["job"] == "Wait_Combat"]
     if not (enemies := _standing()):
-        return (f"NO ENEMY LEFT STANDING, AND STILL DRAFTED: {', '.join(drafted)}. They do not work, eat nor sleep until "
-                "draft with is_drafted false.") if drafted else ""
+        still = (f"NO ENEMY LEFT STANDING, AND STILL DRAFTED: {', '.join(drafted)}. They do not work, eat nor sleep until "
+                 "draft with is_drafted false.") if drafted else ""
+        return "\n\n".join(x for x in (still, fallen()) if x)
 
     def near(at: tuple[int, int]) -> float:
         return min(math.dist(at, a["at"]) for _, a in enemies)
@@ -364,7 +389,8 @@ def text() -> str:
             + _rack()
             + "\nattack is the order that fights: one for each fighter, with the target and, if unarmed, a weapon on the way. "
               "Someone only drafted and unarmed stands still while the others are bitten. Keep the badly hurt out of it. Against a "
-              "strong group, wait for them drafted, with guns and behind walls.")
+              "strong group, wait for them drafted, with guns and behind walls."
+            + (f"\n\n{down}" if (down := fallen()) else ""))
 
 
 def _rack() -> str:
