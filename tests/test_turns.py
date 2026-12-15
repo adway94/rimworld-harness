@@ -533,3 +533,23 @@ def test_the_work_check_sets_the_grid_against_the_needs(monkeypatch: pytest.Monk
     assert said[2] == "- Cooking: on for Bob (Cooking 5, priority 2); best off: Ana (Cooking 1)."
     assert said[3] == "- Hauling: on for Bob (priority 3)."
     assert "work_check" in tools.text("colony_chief")
+
+
+def test_a_newer_mod_lists_the_plans_the_game_has(monkeypatch: pytest.MonkeyPatch) -> None:
+    import asyncio
+    from types import SimpleNamespace
+    plans = [{"builds": "TableStonecutter", "stage": "blueprint", "position": {"x": 130 + i, "z": 116},
+              "materials_needed": [{"def_name": "Steel", "count": 105}]} for i in range(5)]
+    plans.append({"builds": "Wall", "stage": "frame", "position": {"x": 1, "z": 2}, "materials_needed": [{"def_name": "Steel", "count": 0}]})
+    plans.append({"builds": "Wall", "stage": "blueprint", "position": {"x": 1, "z": 3}, "materials_needed": [{"def_name": "WoodLog", "count": 5}]})
+    monkeypatch.setattr(engine, "_routes", {supply.PLANNED})
+    monkeypatch.setattr(engine, "game", lambda *a, **k: plans if supply.PLANNED in a[1] else [])
+    monkeypatch.setattr(stock, "_have", Counter({"Steel": 300}))
+    monkeypatch.setattr(stock, "_ask", lambda *a, **k: [])  # no workbench: nothing reaches the real game
+    asyncio.run(supply.survey(SimpleNamespace(map=SimpleNamespace(terrain=SimpleNamespace(colony_center=(130, 120))))))
+    assert supply.bill() == Counter({"Steel": 525, "WoodLog": 5})
+    said = supply.text()
+    assert ("- TableStonecutter x5 (5 blueprint) at x=130,z=116; x=131,z=116; x=132,z=116; x=133,z=116 .... "
+            "The same thing planned 5 times: one may be enough") in said
+    assert "- Wall x2 (1 frame, 1 blueprint) at x=1,z=2; x=1,z=3" in said and "Wall x2 (1 frame, 1 blueprint) at x=1,z=2; x=1,z=3." not in said
+    assert "- Steel: 300 of 525" in said

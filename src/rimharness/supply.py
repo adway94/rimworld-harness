@@ -15,7 +15,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import agents, control, knowledge, layout, memory, sites, stock
+from rimharness import agents, control, engine, knowledge, layout, memory, sites, stock
 
 logger = logging.getLogger("rimharness")
 COSTS = {  # without the search index: (amount of a material of choice, fixed parts)
@@ -28,6 +28,9 @@ WALLS = re.compile(r"WoodLog|Steel|Blocks")  # what rooms can be made of
 SPARE = 150  # about one room
 
 _needs: list[dict[str, Any]] = memory.keep([], "supply._needs")
+_planned: list[dict[str, Any]] = memory.keep([], "supply._planned")  # the game's own blueprints and frames, with a newer mod
+PLANNED = "/api/v1/map/blueprints"  # a newer RIMAPI
+PLAIN = re.compile(r"Wall|Door|Floor|Tile|Concrete|Carpet|Fence|Sandbag|Barricade")  # many of them is the usual
 
 
 def cost(name: str) -> tuple[int, str, dict[str, int]]:
@@ -42,8 +45,12 @@ def cost(name: str) -> tuple[int, str, dict[str, int]]:
 
 
 def bill() -> Counter[str]:
-    """Everything the plans not built yet take."""
+    """Everything the plans not built yet take: the game's own count when the mod tells it."""
     total: Counter[str] = Counter()
+    if engine.offers(PLANNED):
+        for b in _planned:
+            total.update({m["def_name"]: int(m["count"]) for m in b.get("materials_needed") or [] if int(m["count"]) > 0})
+        return total
     for (name, stuff), cells in Counter((d, layout.material(c)) for c, d in layout.plans()).items():
         units = math.ceil(cells / math.prod(layout._size(name)))
         amount, usual, parts = cost(name)
@@ -58,7 +65,8 @@ def _way(item: str, center: tuple[int, int], tables: set[str]) -> tuple[str, str
     if item == "WoodLog":
         wood = sites.trees()
         return "designate_area", (f"designate_area Harvest at {at(wood[0])}, about {wood[1]} trees; a grown one gives some 20"
-                                  if wood else "designate_area Harvest on any trees"), "PlantCutting"
+                                  if wood else "designate_area Harvest on trees farther out: the tool nearest with \"trees\" says "
+                                  "where they are, ring by ring"), "PlantCutting"
     if vein := sites.vein(item, center):
         each = 2 if item.startswith("Component") else 40
         return "designate_area", f"designate_area Mine at {at(vein[0])}, {vein[1]} cells of ore; each gives some {each}", "Mining"
@@ -91,8 +99,11 @@ def _look(center: tuple[int, int]) -> None:
 async def survey(state: Any) -> None:
     """Price the plans against the stock, once both are counted."""
     _needs.clear()
+    _planned.clear()
     terrain = state.map.terrain
     try:
+        if engine.offers(PLANNED):
+            _planned.extend(await asyncio.to_thread(engine.game, "GET", PLANNED + "?map_id=0", 20) or [])
         if terrain:
             await asyncio.to_thread(_look, tuple(terrain.colony_center))
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
@@ -112,12 +123,30 @@ def task(role: str) -> str:
                         for n in mine)) if mine else ""
 
 
+def planned() -> str:
+    """What the game has planned and not finished, by kind: how many, how far along and where."""
+    if not _planned:
+        return ""
+    kinds: dict[str, list[dict[str, Any]]] = {}
+    for b in _planned:
+        kinds.setdefault(str(b.get("builds")), []).append(b)
+    lines = ["PLANNED AND NOT BUILT YET (the game's own list; building starts when somebody with Construction on has the "
+             "materials at hand):"]
+    for name, bs in sorted(kinds.items(), key=lambda x: -len(x[1])):
+        stages = Counter(str(b.get("stage")) for b in bs)
+        where = "; ".join(f"x={b['position']['x']},z={b['position']['z']}" for b in bs[:4]) + (" ..." if len(bs) > 4 else "")
+        lines.append(f"- {name} x{len(bs)} ({', '.join(f'{n} {s}' for s, n in stages.items())}) at {where}"
+                     + (f". The same thing planned {len(bs)} times: one may be enough" if len(bs) > 1 and not PLAIN.search(name)
+                        else ""))
+    return "\n".join(lines)
+
+
 def text() -> str:
     """The whole account, for who orders buildings and for the chief."""
     if not _needs:
-        return ""
+        return planned()
     far = lambda n: f" ({n['away']} of them far away, hauling brings them)" if n["away"] else ""  # noqa: E731
-    lines = ["MATERIALS for everything ordered and not built yet:"]
+    lines = [x for x in (planned(),) if x] + ["MATERIALS for everything ordered and not built yet:"]
     for n in _needs:
         short = n["have"] < n["need"]
         lines.append(f"- {n['item']}: {n['have']} of {n['need']}{far(n)}" + (", enough." if not short else (

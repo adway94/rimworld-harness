@@ -106,6 +106,8 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
 - The mod places plans without asking the game if they fit: a bed on a wall tears the wall down, a wall erases the planned
   door under it. `layout.py` checks what the game's own build menu would. The mod does not list pending plans either:
   `layout.json` remembers ours, and `things-at` confirms them cell by cell.
+  Plans left by an earlier run were unknown: four stonecutter's tables waited while the builder placed a fifth. A newer
+  mod lists them (`map/blueprints`); `supply` reads the game's list and its count of the materials still to bring.
 - The mod does not tell which walls are marked to come down either. `layout.marked` remembers them: a room going away
   must not count as a neighbor, and a new room must take the mark off the walls it uses.
 - `map/destroy/rect` erases everything on a cell, people included. Only `layout._cancel` uses it, after looking.
