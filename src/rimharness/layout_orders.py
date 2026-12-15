@@ -78,11 +78,17 @@ def _check_research(name: str) -> None:
         raise ValueError(f"{name} can't be built yet, it needs the research {' and '.join(missing)} (research_target)")
 
 
+SIDES = tuple(f"its user stands {s} of it" for s in ("south", "west", "north", "east"))  # rotation 0 to 3, as the game turns a building
+
+
 def building(params: dict[str, Any]) -> None:
     """Check a single building the way the game's own build menu does, because the mod skips it."""
     name, at = str(params.get("def_name") or "Wall"), (int(params["x"]), int(params["z"]))
     _check_research(name)
-    size, turn = layout._size(name), int(params.get("rotation") or 0)
+    turn = int(params.get("rotation") or 0)
+    if turn % 90 == 0 and turn:  # the model often writes degrees; the game counts quarter turns, and 180 would be 0
+        turn = params["rotation"] = turn // 90 % 4
+    size = layout._size(name)
     cells, there = layout.footprint(*at, size, turn), layout._to_be()
     if not layout.IN_WALLS.search(name):
         for c in cells:
@@ -94,7 +100,7 @@ def building(params: dict[str, Any]) -> None:
         turns = [r for r in range(4) if r != turn and (s := layout.user_cell(at, name, r)) and not layout.blocked(s)
                  and not any(c in there for c in layout.footprint(*at, size, r))]
         raise ValueError(f"{name} at x={at[0]},z={at[1]} would be used from x={spot[0]},z={spot[1]}, where {what} is: the game's "
-                         "build menu does not allow it" + (f". With rotation {turns[0]} that cell is free" if turns else
+                         "build menu does not allow it" + (f". With rotation {turns[0]} ({SIDES[turns[0]]}) that cell is free" if turns else
                                                             ". Place it where the cell in front of it is free"))
     if layout._barrier(name) or not layout.IN_WALLS.search(name):
         layout._plans.update(dict.fromkeys(cells, name))

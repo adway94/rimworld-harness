@@ -236,9 +236,11 @@ def test_furniture_goes_where_the_game_would_allow_it(monkeypatch: pytest.Monkey
     # a stove is used from the cell south of it: against the south wall nobody could cook at it, as happened in a game
     monkeypatch.setattr(knowledge, "facts", lambda names: ["FueledStove [Building]; size 3x1; used from the cell at offset (x 0, z -1)"]
                         if names == ["FueledStove"] else [])
-    with pytest.raises(ValueError, match=r"used from x=54,z=50, where Wall is.*With rotation 2 that cell is free"):
+    with pytest.raises(ValueError, match=r"used from x=54,z=50, where Wall is.*With rotation 2 \(its user stands north of it\) that cell is free"):
         layout.building({"def_name": "FueledStove", "x": 54, "z": 51})
-    layout.building({"def_name": "FueledStove", "x": 54, "z": 51, "rotation": 2})
+    turned = {"def_name": "FueledStove", "x": 54, "z": 51, "rotation": 180}  # in degrees, as the model wrote it in a game
+    layout.building(turned)
+    assert turned["rotation"] == 2
     assert layout.user_cell((54, 51), "FueledStove", 1) == (53, 51) and layout.user_cell((54, 51), "FueledStove", 3) == (55, 51)
     world.stands.append(("FueledStove", 54, 55))  # one built against the north wall, turned to it
     world.rotations[("FueledStove", 54, 55)] = 2
