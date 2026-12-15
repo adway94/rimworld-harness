@@ -91,10 +91,7 @@ def find(size: int | tuple[int, int], good: set[tuple[int, int]], taken: set[tup
 
 def woods(center: tuple[int, int], size: int = 12) -> tuple[Rect, int] | None:
     """The square with the most trees for its distance, and how many it has."""
-    trees = {(p["position"]["x"], p["position"]["z"])
-             for p in engine.game("GET", "/api/v1/map/plants?map_id=0", 30) or []
-             if "Tree" in str(p.get("def_name")) and p["def_name"] not in SPECIAL_TREES}
-    return _densest(trees, center, size, 42, 3)
+    return _densest(tree_cells(), center, size, 42, 3)
 
 
 def _densest(cells: set[tuple[int, int]], center: tuple[int, int], size: int, reach: int, least: int) -> tuple[Rect, int] | None:
@@ -114,6 +111,25 @@ def _densest(cells: set[tuple[int, int]], center: tuple[int, int], size: int, re
 def trees() -> tuple[Rect, int] | None:
     """Where the survey of this turn found the most trees."""
     return _trees[0] if _trees else None
+
+
+def tree_cells() -> set[tuple[int, int]]:
+    """Every tree a colonist may cut, but the special ones."""
+    return {(p["position"]["x"], p["position"]["z"]) for p in engine.game("GET", "/api/v1/map/plants?map_id=0", 30) or []
+            if "Tree" in str(p.get("def_name")) and p["def_name"] not in SPECIAL_TREES}
+
+
+def ore_cells(item: str) -> set[tuple[int, int]] | None:
+    """The cells of an ore a miner can walk up to; None when the map has no such ore."""
+    ore = engine.game("GET", "/api/v1/map/ore?map_id=0", 20) or {}
+    width, kinds = int(ore.get("map_width") or 1), ore.get("ores") or {}
+    cells = {k: {(i % width, i // width) for i in o["cells"]} for k, o in kinds.items()}
+    wanted = "mineable" + ORES.get(item, item.lower())
+    mine = next((c for k, c in cells.items() if k.replace("_", "").lower() == wanted), None)
+    if mine is None:
+        return None
+    rock = set().union(*cells.values())
+    return {(x, z) for x, z in mine if not {(x + 1, z), (x - 1, z), (x, z + 1), (x, z - 1)} <= rock}
 
 
 def vein(item: str, center: tuple[int, int]) -> tuple[Rect, int] | None:

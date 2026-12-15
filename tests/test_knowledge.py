@@ -371,3 +371,23 @@ def test_an_agent_asks_its_tools_before_it_answers(monkeypatch: pytest.MonkeyPat
                                       "plan", temperature=0.2, max_tokens=900))
     assert len(sent) == tools.ROUNDS + 1 and sent[-1]["tool_choice"] == "none" and done.content == "{}"
     assert sent[-1]["messages"][-1] == {"role": "user", "content": tools.LAST}
+
+
+def test_nearest_answers_by_rings_instead_of_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import sites, taming, tools
+    monkeypatch.setattr(tools, "_center", [(100, 100)])
+    trees = {(x, 100) for x in range(170, 180)} | {(140, 100)}  # one 40 cells away, ten past 70
+    monkeypatch.setattr(sites, "tree_cells", lambda: trees)
+    said = tools.nearest("trees")
+    assert said.splitlines()[1:] == ["- 0-30 cells away: none", "- 30-60 cells away: 1 trees, most at x1=136,z1=96,x2=143,z2=103",
+                                     "- 60-100 cells away: 10 trees, most at x1=172,z1=96,x2=179,z2=103", "- over 100 cells away: none"]
+    monkeypatch.setattr(taming, "_around", {1: {"kind": "Hare", "at": (105, 100)}, 2: {"kind": "Deer", "at": (110, 100)},
+                                            3: {"kind": "Hare", "at": (300, 100)}})
+    said = tools.nearest("hunt")
+    assert "- 0-30 cells away: 2 wild animals (1 Hare, 1 Deer)" in said and "- over 100 cells away: 1 wild animals" in said
+    monkeypatch.setattr(sites, "ore_cells", lambda w: None)
+    monkeypatch.setattr(engine, "game", lambda *a, **k: [{"def_name": "ChunkGranite", "position": {"x": 150, "z": 100}},
+                                                          {"def_name": "ChunkSlate", "position": {"x": 151, "z": 100}, "is_forbidden": True}])
+    said = tools.nearest("chunk")
+    assert "- 30-60 cells away: 2 lying on the map (1 ChunkGranite, 1 ChunkSlate forbidden)" in said
+    assert tools.nearest("Plasteel") == "No Plasteel anywhere on the map."

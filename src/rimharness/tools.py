@@ -11,11 +11,13 @@ import asyncio
 import dataclasses
 import json
 import logging
+import math
 import re
+from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
-from rimharness import control, guides, knowledge, layout, memory, places, sites, stock, supply, watch
+from rimharness import control, engine, guides, knowledge, layout, memory, places, sites, stock, supply, taming, watch
 
 logger = logging.getLogger("rimharness")
 ROUNDS = 3  # rounds of questions before the plan is due
@@ -110,14 +112,50 @@ def fit_to_fight(name: str = "") -> str:
     return watch.fitness(name)
 
 
+RINGS = (30, 60, 100)  # cells from the base; past the last, the rest of the map
+
+
+def _rings(cells: dict[tuple[int, int], str], center: tuple[int, int], unit: str) -> list[str]:
+    """How many of those cells lie at each distance from the base, and where most of them are in each."""
+    out, inner = [], 0
+    for outer in (*RINGS, None):
+        ring = {c: k for c, k in cells.items() if math.dist(c, center) >= inner and (outer is None or math.dist(c, center) < outer)}
+        name = f"{inner}-{outer} cells away" if outer else f"over {inner} cells away"
+        if ring:
+            spot = sites._densest(set(ring), center, 8, int(outer or 250), 1)
+            kinds = Counter(ring.values())
+            out.append(f"- {name}: {len(ring)} {unit}" + (f" ({', '.join(f'{n} {k}' for k, n in kinds.most_common(4))})"
+                                                          if len(kinds) > 1 or next(iter(kinds)) else "")
+                       + (f", most at {_at(spot[0])}" if spot else ""))
+        else:
+            out.append(f"- {name}: none")
+        inner = outer or 0
+    return out
+
+
 def nearest(what: str) -> str:
     if not _center:
         return "The base was not looked at this turn."
-    if what.lower() in ("trees", "tree", "wood", "woodlog"):
-        found = sites.woods(_center[0])
-        return f"Most trees for the walk: {_at(found[0])}, about {found[1]} trees." if found else "No trees near the base."
-    found = sites.vein(what, _center[0])
-    return f"Best place to mine {what}: {_at(found[0])}, {found[1]} cells of it." if found else f"No {what} a miner can reach."
+    center, w = _center[0], what.strip()
+    if w.lower() in ("trees", "tree", "wood", "woodlog"):
+        cells, unit, label = {c: "" for c in sites.tree_cells()}, "trees", "Trees"
+    elif w.lower() in ("animals", "animal", "hunt", "hunting", "meat", "game"):
+        cells = {a["at"]: a["kind"] for a in taming._around.values()}
+        unit, label = "wild animals", "Wild animals"
+    elif (ore := sites.ore_cells(w)) is not None:
+        cells, unit, label = {c: "" for c in ore}, f"cells of {w} a miner can reach", f"{w} to mine"
+    else:
+        cells = {}
+        for t in engine.game("GET", "/api/v1/map/things?map_id=0", 20) or []:
+            name, at = str(t.get("def_name") or ""), t.get("position") or {}
+            if w.lower() in name.lower():
+                cells[(int(at.get("x", 0)), int(at.get("z", 0)))] = name + (" forbidden" if t.get("is_forbidden") else "")
+        unit, label = "lying on the map", f"{w}"
+    if not cells:
+        return f"No {w} anywhere on the map." if w.lower() not in ("animals", "animal", "hunt", "hunting", "meat", "game") \
+            else "No wild animals on the map now."
+    return f"{label} by distance from the base (x={center[0]},z={center[1]}); walking and hauling take longer the farther:\n" \
+        + "\n".join(_rings(cells, center, unit))
 
 
 SKILLS = ("construction", "plants", "mining", "cooking", "medicine", "social", "animals", "intellectual", "shooting", "melee",
@@ -169,8 +207,10 @@ TOOLS: dict[str, tuple[Callable[..., str], dict[str, Any]]] = {s["function"]["na
     (fit_to_fight, _spec(fit_to_fight, "Whether colonists are in shape to fight: weapon, skill and health, as advice. "
                                        "Ask it before sending somebody against an enemy.",
                          name=("string?", "one colonist's name; leave it out for all"))),
-    (nearest, _spec(nearest, "Where to cut wood or mine an ore near the base, and how much there is.",
-                    what=("string", "trees, or an ore like Steel, Silver, Gold, ComponentIndustrial"))),
+    (nearest, _spec(nearest, "Where something is, by distance from the base: how much lies within 30, 60, 100 cells and "
+                             "beyond, and where most of it is in each ring.",
+                    what=("string", "trees, animals (to hunt), an ore like Steel, Silver, Gold, ComponentIndustrial, or an "
+                                    "item lying around like Chunk, WoodLog, Steel"))),
 )}
 
 ROLES = {  # what each agent is offered; from what each one asked and worked out in past games
