@@ -88,8 +88,10 @@ def write(state: Any, date: str | None) -> None:
         logger.warning("could not write the ledger", exc_info=True)
 
 
-def read(game: str) -> list[dict[str, Any]]:
-    """The game's turns, oldest first."""
+def read(game: str | None) -> list[dict[str, Any]]:
+    """The game's turns, oldest first; none when no game is chosen."""
+    if not game:
+        return []
     p = path(game)
     if not p.exists():
         return []

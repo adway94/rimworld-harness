@@ -586,6 +586,10 @@ def test_the_calendar_says_when_the_growing_season_ends(monkeypatch: pytest.Monk
     ledger.write(None, None)
     assert "Crops do not grow now (-12 C on average); they grow again in 10 days, from Aprimay 1-5." in ledger.calendar()
     assert "CALENDAR" in prompts.extend("resource_manager") and "CALENDAR" not in prompts.extend("defense_commander")
+    monkeypatch.setattr(engine, "_routes", {ledger.THREAT})
+    monkeypatch.setattr(engine, "game", lambda *a, **k: {"threat_points": 35.5, "wealth_total": 13462})
+    ledger.write(None, None)
+    assert ledger.raids().startswith("RAID SIZE: a raid now would have about 36 points")  # no game chosen: no history
 
 
 def test_defense_sees_how_big_a_raid_would_be(monkeypatch: pytest.MonkeyPatch, sandbox: Path) -> None:
