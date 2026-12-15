@@ -224,3 +224,18 @@ def test_what_a_module_remembers_is_registered_so_a_new_run_starts_clean() -> No
     watch._faced.add(1)
     memory.forget()
     assert goals._plan["goal"] == "" and not watch._faced
+
+
+def test_old_letters_that_only_tell_leave_the_screen_and_stay_in_the_history() -> None:
+    def letter(i: int, kind: str, tick: int) -> str:
+        return f'<li Class="{kind}">\n<ID>{i}</ID>\n<def>X</def>\n<label>L{i}</label>\n<arrivalTick>{tick}</arrivalTick>\n</li>\n'
+
+    save = ("<game><ticksGame>200000</ticksGame><archive><archivables>"
+            + letter(1, "StandardLetter", 1000) + letter(2, "ChoiceLetter_AcceptJoiner", 1000) + letter(3, "DeathLetter", 5000)
+            + letter(4, "StandardLetter", 190000) + letter(5, "NewQuestLetter", 2000)
+            + "</archivables></archive><letterStack>\n<letters>\n<li>Letter_1</li>\n<li>Letter_2</li>\n<li>Letter_3</li>\n"
+              "<li>Letter_4</li>\n<li>Letter_5</li>\n</letters>\n<letterQueue />\n</letterStack></game>")
+    tidy = games.tidy_letters(save)
+    assert re.findall(r"<li>(Letter_\d+)</li>", tidy) == ["Letter_2", "Letter_4"]  # a choice waits; a new one is unread
+    assert tidy.count("<arrivalTick>") == 5  # the history keeps them all
+    assert games.tidy_letters(tidy) == tidy

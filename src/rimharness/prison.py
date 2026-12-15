@@ -33,7 +33,9 @@ _cells: dict[str, int] = memory.keep({}, "prison._cells")  # prison rooms: beds
 _coming: list[str] = memory.keep([], "prison._coming")  # prison rooms whose beds are ordered, not built
 _asked: dict[int, str] = memory.keep({}, "prison._asked")  # what to do with each prisoner, not set in the game yet
 _tasks: dict[int, dict[str, Any]] = memory.keep({}, "prison._tasks")  # who goes to capture each fallen one
-_set: set[tuple[str, Cell]] = memory.keep(set(), "prison._set")  # beds already seen with the use of their room
+_set: set[tuple[str, Cell]] = memory.keep(set(), "prison._set")
+_quiet: list[int] = memory.keep([0], "prison._quiet")  # turns since the last passing copy: the letters pile up meanwhile
+TIDY = 10  # turns: then a copy is made only to take the old letters off the screen  # beds already seen with the use of their room
 
 
 # ---------------------------------------------------------------- the saved game
@@ -103,14 +105,16 @@ def _look() -> None:
             marks |= {(use, c) for c in beds}
             if use in JAILS:
                 _cells[r["name"]] = len(beds) // 2
-    if not others and marks <= _set:
+    _quiet[0] += 1
+    if not others and marks <= _set and _quiet[0] < TIDY:
         return
+    _quiet[0] = 0
     text = games.peek()
     if uses and not BED.search(text):
         games.odd("mark the beds of prisons and hospitals")
     if others and not PERSON.search(text):
         games.odd("see who is down or a prisoner, nor set what to do with a prisoner")
-    changed = _people(_beds(text, uses), others)
+    changed = games.tidy_letters(_people(_beds(text, uses), others))
     if changed != text and games.reload(changed):
         control.report("beds_set")
     _set.clear()

@@ -118,7 +118,7 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
   the 12 hours between attempts, so `taming.py` keeps both. `map/animals` gives z as y.
 - The mod cannot set a bed for prisoners or patients, nor what to do with a prisoner, and does not say who is down; the saved
   game has all of it. `prison.py` saves a passing copy between turns, changes it and loads it, only when there is something to
-  set. `games.peek` and `games.reload` leave nothing on disk. Forcing `RecruitAttempt` would skip the game's rules: the
+  set. `games.peek` and `games.reload` leave nothing on disk. The same copy takes old letters off the right side of the screen (`games.tidy_letters`): the mod cannot dismiss them. Forcing `RecruitAttempt` would skip the game's rules: the
   harness sets the prisoner to be recruited and the wardens do the rest.
 - A colony without a name stops the clock every 1000 ticks from the fourth day on, with a window that asks for one. The
   passing copy that `games.load` makes names it after the save, if the player did not.

@@ -286,6 +286,26 @@ def oddities() -> list[str]:
     return told
 
 
+DONE_WITH = ("StandardLetter", "DeathLetter", "NewQuestLetter")  # letters that only tell: the quest stays in its tab
+STACK = re.compile(r"<letterStack>\s*<letters>(.*?)</letters>", re.S)
+
+
+def tidy_letters(text: str, older: int = 60_000) -> str:
+    """Take off the right side of the screen the letters that only tell something and are older than a day, as a player
+    who read them would. They stay in the game's history. Letters that wait for a choice stay."""
+    stack, now = STACK.search(text), re.search(r"<ticksGame>(\d+)<", text)
+    if not stack or not now:
+        return text
+    kinds = {i: (kind, int(t or 0)) for kind, i, t in re.findall(
+        r'<li Class="([A-Za-z_]+)">\s*<ID>(\d+)</ID>(?:(?!<li Class=).)*?<arrivalTick>(\d+)<', text, re.S)}
+    gone = [ref for ref, i in re.findall(r"<li>(Letter_(\d+))</li>", stack[1])
+            if i in kinds and kinds[i][0] in DONE_WITH and int(now[1]) - kinds[i][1] > older]
+    if not gone:
+        return text
+    kept = re.sub(r"\s*<li>(Letter_\d+)</li>", lambda m: "" if m[1] in gone else m[0], stack[1])
+    return text[:stack.start(1)] + kept + text[stack.end(1):]
+
+
 def peek() -> str:
     """The open game as it would be saved now. Nothing is left on disk."""
     copy = _file(f"peek {LOADING}")
