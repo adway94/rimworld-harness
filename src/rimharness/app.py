@@ -25,7 +25,7 @@ from textual.widgets import Footer, Input, RichLog, Static
 
 from rimharness import agents, engine, games, guides, help, history, knowledge, models
 from rimharness.goals import read_goal, write_goal
-from rimharness.screens import Editor, NewGame, Picker, Team, TurnView, game_rows, model_rows, run_rows, turn_rows
+from rimharness.screens import Editor, NewGame, Picker, Reader, Team, TurnView, game_rows, model_rows, run_rows, turn_rows
 
 GOLD = "#e8b15c"
 PURPLE = "#b48eff"
@@ -808,6 +808,31 @@ class HarnessApp(App[None]):
         text = "\n".join(x for x in text.splitlines() if not x.strip().startswith("```")).strip() + "\n"
         self.call_from_thread(self.open_editor, text)
 
+    def show_prompt(self, arg: str) -> None:
+        """Everything an agent was told in a turn of this run, or of the last one."""
+        words = arg.split()
+        turn = int(words.pop()) if words and words[-1].isdigit() else 0
+        wanted = " ".join(words).lower().replace(" ", "_")
+        roster = agents.look(agents.load())
+        role = next((r for r, (name, _) in roster.items() if wanted and (r == wanted or name.lower().startswith(wanted)
+                                                                        or r.startswith(wanted) or wanted in r)), "")
+        if not role:
+            self.say(f"Which agent? /prompt and one of: {', '.join(n for n, _ in roster.values())}", "yellow")
+            return
+        runs = sorted(p for p in engine.RUNS.glob("*") if (p / "prompts").is_dir()) if engine.RUNS.exists() else []
+        folder = self.run_.dir if self.run_ else runs[-1] if runs else None
+        kept = sorted((int(p.parent.name[1:]), p) for p in (folder / "prompts").glob(f"t*/{role}*.txt")) if folder else []
+        chosen = [p for n, p in kept if n == (turn or (kept[-1][0] if kept else 0))]
+        if not chosen:
+            have = sorted({n for n, _ in kept})
+            self.say(f"No prompt of {roster[role][0]} kept" + (f" for turn {turn}; there are turns {', '.join(map(str, have))}." if have else
+                                                             " yet: they are kept from the moment an agent is asked."), "yellow")
+            return
+        number = int(chosen[0].parent.name[1:])
+        text = "\n\n".join(("=== ANSWERING AN ALARM, LATER IN THE TURN ===\n\n" if "-alarm" in p.stem else "")
+                           + p.read_text(encoding="utf-8") for p in sorted(chosen, key=lambda p: "-alarm" in p.stem))
+        self.push_screen(Reader(text, f"{roster[role][0]}, turn {number}: everything it was told. Esc closes."))
+
     # ------------------------------------------------------------ models and questions
 
     def action_model(self) -> None:
@@ -975,6 +1000,8 @@ class HarnessApp(App[None]):
             if 1 <= n <= len(self.queue):
                 self.say(f"- Removed: {self.queue.pop(n - 1)['text']}", PURPLE)
                 self.sync()
+        elif cmd == "/prompt":
+            self.show_prompt(arg)
         elif cmd == "/search":
             told = [f"{p.title}: {p.text}" for p in guides.search(arg, 2)]
             for x in [*knowledge.search(arg, 5), *told] or ["no results"]:

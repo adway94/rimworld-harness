@@ -52,7 +52,8 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
 - **What each turn took.** A clock shows how long the AI has been thinking or how long until the next turn, and every
   agent shows its time and the tokens it wrote. `/turns` lists the turns of this run or an older one, with times, tokens
   read and written, orders and score. Open one to see what mattered, what each agent asked and why the game refused an
-  order, and press G to play on from it.
+  order, and press G to play on from it. `/prompt construction` shows everything an agent was told in the last turn, in one
+  piece, to see what it knew; the last five turns are kept.
 
   ![One turn in detail](docs/turn.png)
 
@@ -111,7 +112,7 @@ Type what you want and press Enter to give an order, in any language, or `?quest
 | --- | --- |
 | Playing | `/play`, `/stop`, `/pause` and `/resume` (Esc), `/interval`, `/quit` (Ctrl+Q) |
 | Giving orders | `/mode` (Shift+Tab), `/queue`, `/steer`, `/interrupt`, `/push` (Ctrl+S), `/edit` (Up), `/remove`, `/goal`, `/clear` |
-| Seeing what happens | `/turns`, `/base`, `/search` |
+| Seeing what happens | `/turns`, `/base`, `/search`, `/prompt` |
 | Games | `/games`, `/game`, `/new`, `/save`, `/open` |
 | The AI and its team | `/model` (Ctrl+O), `/config`, `/language`, `/agents`, `/agent`, `/help` |
 

@@ -212,6 +212,7 @@ def answer(name: str, arguments: str) -> str:
 
 async def complete(role: str, provider: Any, messages: Any, *, temperature: float, max_tokens: int, **extra: Any) -> Any:
     """The model's answer, after the questions it asked its tools."""
+    control.keep(role, messages, role in watch._answering.get("roles", ()))
     tools = [TOOLS[n][1] for n in offered(role)]
     if not tools or not hasattr(provider, "_get_async_client"):
         return await provider.acomplete(messages, temperature=temperature, max_tokens=max_tokens, **extra)

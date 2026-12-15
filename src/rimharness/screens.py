@@ -312,6 +312,25 @@ class Team(ModalScreen[str | None]):
         self.dismiss(self.team[event.option_index].name)
 
 
+class Reader(ModalScreen[None]):
+    """Shows a long text to read and copy."""
+
+    BINDINGS = [Binding("escape", "dismiss(None)", "Close")]
+
+    def __init__(self, text: str, hint: str) -> None:
+        super().__init__()
+        self.text, self.hint = text, hint
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="modal wide"):
+            yield Label(self.hint, classes="hint", markup=False)
+            yield TextArea(self.text, read_only=True)
+        yield Footer()
+
+    def on_mount(self) -> None:
+        self.query_one(TextArea).focus()
+
+
 class Editor(ModalScreen[str | None]):
     """Edits a text. `save` stores it and returns its problems; without any, the editor closes with the text."""
 

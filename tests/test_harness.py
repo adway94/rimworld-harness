@@ -1549,6 +1549,43 @@ def test_help_covers_every_command(sandbox: Path, monkeypatch: pytest.MonkeyPatc
     assert engine.load_config()["interval"] == 45
 
 
+def test_the_whole_prompt_of_an_agent_can_be_read(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness.screens import Reader
+
+    monkeypatch.setattr(engine, "RUNS", sandbox / "runs")
+    run = engine.RUNS / "20261215-010000"
+    run.mkdir(parents=True)
+    monkeypatch.setenv("RIMHARNESS_RUN_DIR", str(run))
+    monkeypatch.setattr(control, "KEEP", 2)
+    for n in (1, 2, 3):
+        control._number[0] = n
+        control.keep("construction_planner", [{"role": "system", "content": "You are the CONSTRUCTION PLANNER"},
+                                              {"role": "user", "content": f"turn {n}: build"}])
+    control.keep("construction_planner", [{"role": "user", "content": "a raid"}], alarm=True)
+    assert sorted(p.name for p in (run / "prompts").iterdir()) == ["t2", "t3"]  # only the last ones stay
+
+    async def go(*typed: str) -> tuple[str, list[str]]:
+        app = HarnessApp()
+        shown: list[str] = []
+        async with app.run_test(size=(140, 50)) as pilot:
+            for s in typed:
+                app.query_one("#prompt").value = s
+                await pilot.press("enter")
+                await pilot.pause(0.1)
+                if isinstance(app.screen, Reader):
+                    shown.append(app.screen.hint + "\n" + app.screen.text)
+                    app.screen.dismiss(None)
+                    await pilot.pause(0.1)
+            return "\n".join(line.text for line in app.query_one("#log", RichLog).lines), shown
+
+    said, shown = asyncio.run(go("/prompt construction", "/prompt Construction 2", "/prompt chief 2", "/prompt dragons", "/prompt construction 9"))
+    assert shown[0].startswith("Construction, turn 3: everything it was told") and "=== SYSTEM ===\nYou are the CONSTRUCTION" in shown[0]
+    assert shown[0].index("turn 3: build") < shown[0].index("ANSWERING AN ALARM") < shown[0].index("a raid")
+    assert "turn 2: build" in shown[1] and "a raid" not in shown[1] and len(shown) == 2
+    assert "No prompt of Chief kept for turn 2" not in said and "No prompt of Chief kept yet" in said
+    assert "Which agent? /prompt and one of: Chief, Map" in said and "kept for turn 9; there are turns 2, 3." in said
+
+
 @pytest.fixture
 def zoo(watched: dict, monkeypatch: pytest.MonkeyPatch) -> dict:
     """A colony with Bob, good with animals, and Vivo, who is not; an alpaca, a hare and a tamed donkey."""

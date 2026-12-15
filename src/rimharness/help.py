@@ -35,6 +35,8 @@ TOPICS: dict[str, tuple[str, str, dict[str, tuple[str, str]]]] = {
         "/turns": ("review turn by turn what was asked, done and spent", "In this run or an older one. Enter opens a turn, and G plays on from it, on a copy."),
         "/base": ("draw the base as the AI sees it, and what it lacks", "Rooms with their names, free lots, and the problems it knows about."),
         "/search": ("look up the game's data and the guides", "/search bed shows what the AI would find about it."),
+        "/prompt": ("read everything an agent was told in a turn", "/prompt construction shows the last turn; /prompt chief 12, turn 12. "
+                    "The last five turns of the run are kept, the answers to alarms too."),
     }),
     "games": ("GAMES", "The AI saves its game every turn and keeps a copy of the last ones.", {
         "/games": ("choose which game the AI plays", "Also the copies of the last turns, named '<save> (AI) t12'."),

@@ -31,6 +31,8 @@ _started: set[str] = set()  # agents whose prompt for this turn is already writt
 _push = 0
 _hurry = False  # a steered order missed some agents: do not wait for the next turn
 _last: dict[str, Any] = {}
+_number = [0]  # the turn being thought or played
+KEEP = 5  # turns whose prompts stay in the run folder, for /prompt
 
 
 def _read() -> dict[str, Any]:
@@ -51,6 +53,23 @@ def report(kind: str, **data: Any) -> None:
     if folder:
         with open(Path(folder) / "harness.jsonl", "a", encoding="utf-8") as f:
             f.write(json.dumps({"ts": time.time(), "kind": kind, **data}, ensure_ascii=False) + "\n")
+
+
+def keep(role: str, messages: Any, alarm: bool = False) -> None:
+    """Write down the whole prompt of an agent, for /prompt. Only the last turns stay."""
+    folder = os.environ.get("RIMHARNESS_RUN_DIR")
+    if not folder or not _number[0]:
+        return
+    prompts = Path(folder) / "prompts"
+    turn = prompts / f"t{_number[0]}"
+    turn.mkdir(parents=True, exist_ok=True)
+    text = "\n\n".join(f"=== {str(m.get('role', '?')).upper()} ===\n{m.get('content') or ''}" for m in messages if isinstance(m, dict))
+    (turn / f"{role}{'-alarm' if alarm else ''}.txt").write_text(text, encoding="utf-8")
+    for old in prompts.glob("t*"):
+        if old.name[1:].isdigit() and int(old.name[1:]) <= _number[0] - KEEP:
+            for f in old.iterdir():
+                f.unlink()
+            old.rmdir()
 
 
 def interval(default: float) -> float:
@@ -111,6 +130,7 @@ async def turn(think: Callable[[], Awaitable[Any]], number: int) -> Any:
     incoming, silent, partial = _new(), 0, 0
     while True:
         _push, _hurry = int(_read().get("push", 0)), False
+        _number[0] = number + 1
         _started.clear()
         _take(incoming)
         report("thinking", turn=number + 1, active=_in_force())
