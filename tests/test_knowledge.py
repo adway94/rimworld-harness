@@ -391,3 +391,25 @@ def test_nearest_answers_by_rings_instead_of_none(monkeypatch: pytest.MonkeyPatc
     said = tools.nearest("chunk")
     assert "- 30-60 cells away: 2 lying on the map (1 ChunkGranite, 1 ChunkSlate forbidden)" in said
     assert tools.nearest("Plasteel") == "No Plasteel anywhere on the map."
+
+
+def test_materials_compare_what_a_building_would_be(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import tools
+    monkeypatch.setattr(knowledge, "facts", lambda defs: {
+        "Wall": ["Wall [Building]; size 1x1; menu Structure; cost 5 of stuff (Metallic/Woody/Stony); impassable; hp 300, "
+                 "work_to_build 135, flammability 1.0"], "Campfire": ["Campfire [Building]; cost WoodLog 20"]}.get(defs[0], []))
+    monkeypatch.setattr(knowledge, "materials", lambda cats: [
+        ("Steel", "Steel [Item]; material Metallic: hp x1, flammability x0.4, beauty x1; value 1.9"),
+        ("WoodLog", "WoodLog [Item]; material Woody: hp x0.65, work_to_build x0.7, flammability x1; hp 150"),
+        ("BlocksGranite", "BlocksGranite [Item]; material Stony: hp x1.7, work_to_build +140 x6.0, flammability x0; hp 200"),
+        ("Gold", "Gold [Item]; material Metallic: hp x0.6, beauty +20 x4")])
+    monkeypatch.setattr(stock, "_have", Counter({"Steel": 400, "WoodLog": 50}))
+    monkeypatch.setattr(stock, "_away", Counter({"ChunkGranite": 6}))
+    said = tools.materials("Wall").splitlines()
+    assert said[0].endswith("Walls keep heat in the same whatever they are made of.")
+    assert said[1:] == ["- Steel: hp 300, work 135, flammability 0.40; have 400 near, 0 farther",
+                        "- WoodLog: hp 195, work 94, flammability 1.00; have 50 near, 0 farther",
+                        "- BlocksGranite: hp 510, work 1650, does not burn; have 0 near, 0 farther, and 6 ChunkGranite to cut into blocks",
+                        "Not in stock: Gold"]
+    assert tools.materials("Campfire") == "Campfire is not made of a material of your choice."
+    assert tools.materials("Throne") == "There is no building named 'Throne'."

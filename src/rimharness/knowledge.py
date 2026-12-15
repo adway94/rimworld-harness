@@ -22,7 +22,7 @@ from pathlib import Path
 from rimharness import DATA
 
 DB = DATA / "knowledge.db"
-VERSION = 9  # of what is stored for each object; an older index is built again
+VERSION = 10  # of what is stored for each object; an older index is built again
 
 DEF_TYPES = {
     "ThingDef", "TerrainDef", "RecipeDef", "ResearchProjectDef", "HediffDef", "TraitDef",
@@ -33,8 +33,9 @@ STATS = {
     "MaxHitPoints": "hp", "WorkToBuild": "work_to_build", "WorkToMake": "work_to_make",
     "Beauty": "beauty", "Comfort": "comfort", "BedRestEffectiveness": "rest", "Nutrition": "nutrition",
     "MarketValue": "value", "DeteriorationRate": "deterioration", "MedicalPotency": "medical_potency",
-    "Cleanliness": "cleanliness", "ResearchSpeedFactor": "research_speed", "ArmorRating_Sharp": "armor_sharp",
+    "Cleanliness": "cleanliness", "ResearchSpeedFactor": "research_speed", "ArmorRating_Sharp": "armor_sharp", "Flammability": "flammability",
 }
+MATERIAL = ("MaxHitPoints", "WorkToBuild", "Flammability", "Beauty", "MarketValue")  # what a material changes in what is made of it
 # Players write in English or Spanish, so both sets of filler words are dropped.
 STOPWORDS = set(
     "the an and are as at be build by can do does for from how i in is it make need of on or should that "
@@ -266,6 +267,19 @@ def kinds(defs: list[str]) -> dict[str, tuple[str, str]]:
         con.close()
 
 
+def materials(categories: list[str]) -> list[tuple[str, str]]:
+    """(def, facts) of every material of those stuff categories."""
+    if not ready():
+        return []
+    con = _connect()
+    try:
+        found = con.execute("SELECT def, facts FROM entry WHERE type = 'ThingDef' AND facts LIKE '%; material %'").fetchall()
+    finally:
+        con.close()
+    return [(d, f) for d, f in found
+            if set(f.split("; material ", 1)[1].split(":", 1)[0].split(";", 1)[0].split("/")) & set(categories)]
+
+
 def describe(def_type: str, n: ET.Element, shots: dict[str, float] | None = None) -> tuple[str, str]:
     """(kind, facts line) for one object. shots: damage of each projectile, by def name, for the guns."""
     kind = _kind(def_type, n)
@@ -329,6 +343,14 @@ def describe(def_type: str, n: ET.Element, shots: dict[str, float] | None = None
             p.append("after " + ", ".join(_items(n, "prerequisites")))
         if n.findtext("requiredResearchBuilding"):
             p.append(f"needs bench {n.findtext('requiredResearchBuilding')}")
+    stuff = n.find("stuffProps")
+    if def_type == "ThingDef" and stuff is not None and _items(stuff, "categories"):
+        changes = []
+        for stat in MATERIAL:
+            f, o = stuff.findtext(f"statFactors/{stat}"), stuff.findtext(f"statOffsets/{stat}")
+            if f or o:
+                changes.append(f"{STATS[stat]} " + " ".join(x for x in (f"+{o}" if o else "", f"x{f}" if f else "") if x))
+        p.append(f"material {'/'.join(_items(stuff, 'categories'))}" + (": " + ", ".join(changes) if changes else ""))
     research = _items(n, "researchPrerequisites") + [
         x for x in (n.findtext("researchPrerequisite"), n.findtext("recipeMaker/researchPrerequisite")) if x
     ]

@@ -112,6 +112,46 @@ def fit_to_fight(name: str = "") -> str:
     return watch.fitness(name)
 
 
+def _stat(facts: str, name: str) -> float | None:
+    found = re.search(rf"(?:^|[;,] ){name} (-?[\d.]+)", facts)
+    return float(found.group(1)) if found else None
+
+
+def materials(thing: str) -> str:
+    """What a building would be like made of each material it takes, with the stock of each: from the game's data."""
+    found = knowledge.facts([thing])
+    if not found or "of stuff (" not in found[0]:
+        return f"{thing} is not made of a material of your choice." if found else f"There is no building named {thing!r}."
+    facts = found[0]
+    count, cats = re.search(r"cost (\d+) of stuff \(([^)]*)\)", facts).groups()  # type: ignore[union-attr]
+    base = {k: _stat(facts, k) for k in ("hp", "work_to_build", "flammability", "beauty")}
+    rows, none = [], []
+    for d, f in knowledge.materials(cats.split("/")):
+        change = f.split("; material ", 1)[1].split(";", 1)[0]
+        made = {}
+        for k, b in base.items():
+            m = re.search(rf"\b{k} (\+(-?[\d.]+) )?(x(-?[\d.]+))?", change)
+            plus, times = (float(m.group(2) or 0), float(m.group(4) or 1)) if m else (0.0, 1.0)
+            made[k] = None if b is None and not plus else ((b or 0) + plus) * times
+        near, far = stock._have.get(d, 0), stock._away.get(d, 0)
+        chunks = sum(n for k, n in (*stock._have.items(), *stock._away.items()) if d.startswith("Blocks") and k == "Chunk" + d[6:])
+        if not (near or far or chunks):
+            none.append(d)
+            continue
+        flame = made["flammability"]
+        rows.append((-(near + far), f"- {d}: " + ", ".join(x for x in (
+            f"hp {made['hp']:.0f}" if made["hp"] is not None else "",
+            f"work {made['work_to_build']:.0f}" if made["work_to_build"] is not None else "",
+            ("does not burn" if not flame else f"flammability {flame:.2f}") if flame is not None else "",
+            f"beauty {made['beauty']:.0f}" if made["beauty"] else "") if x)
+            + f"; have {near} near, {far} farther" + (f", and {chunks} {'Chunk' + d[6:]} to cut into blocks" if chunks else "")))
+    rows.sort()
+    same = " Walls keep heat in the same whatever they are made of." if "menu Structure" in facts else ""
+    return (f"{thing}: {count} of one material ({cats}) each. Made of each, from the game's data:{same}\n"
+            + ("\n".join(r for _, r in rows) or "- none of them in stock")
+            + (f"\nNot in stock: {', '.join(none[:12])}" if none else ""))
+
+
 RINGS = (30, 60, 100)  # cells from the base; past the last, the rest of the map
 
 
@@ -207,6 +247,9 @@ TOOLS: dict[str, tuple[Callable[..., str], dict[str, Any]]] = {s["function"]["na
     (fit_to_fight, _spec(fit_to_fight, "Whether colonists are in shape to fight: weapon, skill and health, as advice. "
                                        "Ask it before sending somebody against an enemy.",
                          name=("string?", "one colonist's name; leave it out for all"))),
+    (materials, _spec(materials, "What a building would be like made of each material it can take: hit points, work, whether it "
+                                 "burns, beauty, and how much of each the colony has, stone chunks to cut included.",
+                      thing=("string", "def name of a building like Wall, Door, Bed, TableButcher"))),
     (nearest, _spec(nearest, "Where something is, by distance from the base: how much lies within 30, 60, 100 cells and "
                              "beyond, and where most of it is in each ring.",
                     what=("string", "trees, animals (to hunt), an ore like Steel, Silver, Gold, ComponentIndustrial, or an "
@@ -214,9 +257,9 @@ TOOLS: dict[str, tuple[Callable[..., str], dict[str, Any]]] = {s["function"]["na
 )}
 
 ROLES = {  # what each agent is offered; from what each one asked and worked out in past games
-    "colony_chief": ("count", "best_at", "can_build", "where", "look_up", "fit_to_fight"),
-    "construction_planner": ("can_build", "buildable", "free_ground", "where", "count"),
-    "resource_manager": ("count", "free_ground", "nearest", "ground_at", "look_up"),
+    "colony_chief": ("count", "best_at", "can_build", "where", "look_up", "fit_to_fight", "materials"),
+    "construction_planner": ("can_build", "buildable", "free_ground", "where", "count", "materials", "nearest"),
+    "resource_manager": ("count", "free_ground", "nearest", "ground_at", "materials", "look_up"),
     "research_director": ("can_build", "buildable", "best_at", "look_up"),
     "defense_commander": ("fit_to_fight", "buildable", "can_build", "count", "where", "best_at"),
     "medical_officer": ("count", "best_at", "look_up"),
