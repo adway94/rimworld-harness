@@ -1795,7 +1795,7 @@ def test_the_tools_answer_with_numbers_and_places(monkeypatch: pytest.MonkeyPatc
     assert "could not use those arguments" in tools.answer("count", "{not json")
     assert "could not use those arguments" in ask("count", what="WoodLog")
     assert tools.answer("teleport", "{}") == "There is no tool named teleport."
-    assert "can_build" in tools.text("construction_planner") and tools.text("colony_chief") == ""
+    assert "can_build" in tools.text("construction_planner") and "best_at" in tools.text("colony_chief") and tools.text("nobody") == ""
 
 
 def test_an_agent_asks_its_tools_before_it_answers(monkeypatch: pytest.MonkeyPatch) -> None:

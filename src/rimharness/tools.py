@@ -145,6 +145,7 @@ TOOLS: dict[str, tuple[Callable[..., str], dict[str, Any]]] = {s["function"]["na
 )}
 
 ROLES = {  # what each agent is offered; from what each one asked and worked out in past games
+    "colony_chief": ("count", "best_at", "can_build", "where", "look_up"),
     "construction_planner": ("can_build", "buildable", "free_ground", "where", "count"),
     "resource_manager": ("count", "free_ground", "nearest", "ground_at", "look_up"),
     "research_director": ("can_build", "buildable", "best_at", "look_up"),

@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import agents, alerts, control, engine, goals, guides, knowledge, layout, places, prison, quests, stock, supply, taming, watch
+from rimharness import agents, alerts, control, engine, goals, guides, knowledge, layout, places, prison, quests, stock, supply, taming, tools, watch
 
 logger = logging.getLogger("rimharness")
 NAME = "colony_chief"
@@ -135,7 +135,8 @@ def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now
     parts[:0] = [x for x in (watch.text(), alerts.text(), watch.happened()) if x]
     if problems := layout.problems():
         parts.append("PROBLEMS OF THE BASE:\n" + "\n".join(f"- {x}" for x in problems))
-    parts += [x for x in (layout.text(False), places.text(False), supply.text(), stock.text(False), taming.text(False), prison.text()) if x]
+    parts += [x for x in (layout.text(False), places.text(False), supply.text(), stock.text(False), taming.text(False), prison.text(),
+                          tools.text("colony_chief")) if x]
     if goal and (known := knowledge.search(goal, 6)):
         parts.append("GAME FACTS (exact def names):\n" + "\n".join(f"- {k}" for k in known))
     if asking := quests.active():
@@ -213,8 +214,9 @@ async def _ask(harness: Any, prompt: str, usage: dict[str, int]) -> tuple[Any, A
     from rle.agents.json_repair import repair_json
 
     agent = harness.agents[0]
-    result = await asyncio.wait_for(agent.provider.acomplete(
-        agent._build_messages(SYSTEM, prompt), temperature=0.2, max_tokens=agent.max_tokens, **agent._provider_kwargs,
+    result = await asyncio.wait_for(tools.complete(
+        "colony_chief", agent.provider, agent._build_messages(SYSTEM, prompt), temperature=0.2, max_tokens=agent.max_tokens,
+        **agent._provider_kwargs,
     ), harness._role_timeout_s)
     for k in ("prompt_tokens", "completion_tokens"):
         usage[k] = usage.get(k, 0) + int(result.usage.get(k) or 0)
