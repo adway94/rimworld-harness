@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from rimharness import agents, alerts, chief, control, engine, goals, guides, knowledge, layout, places, prison, quests, stock, supply, taming, tools, watch
+from rimharness import agents, alerts, chief, control, engine, goals, guides, knowledge, layout, places, prison, quests, requests, stock, supply, taming, tools, watch
 
 logger = logging.getLogger("rimharness")
 MAX_FACTS = 7000  # characters per agent: about 2K tokens
@@ -51,6 +51,8 @@ def _extend(role: str) -> str:
         )
     if led := chief.for_agent(role):
         p.append(led)
+    if role != "map_analyst":
+        p.append("\n".join(x for x in (requests.benches(role), requests.for_agent(role), requests.HOW) if x))
     if answer := alerts.task(role):
         p.append(answer)
     if get := supply.task(role):

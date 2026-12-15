@@ -22,7 +22,7 @@ from pathlib import Path
 from rimharness import DATA
 
 DB = DATA / "knowledge.db"
-VERSION = 8  # of what is stored for each object; an older index is built again
+VERSION = 9  # of what is stored for each object; an older index is built again
 
 DEF_TYPES = {
     "ThingDef", "TerrainDef", "RecipeDef", "ResearchProjectDef", "HediffDef", "TraitDef",
@@ -33,7 +33,7 @@ STATS = {
     "MaxHitPoints": "hp", "WorkToBuild": "work_to_build", "WorkToMake": "work_to_make",
     "Beauty": "beauty", "Comfort": "comfort", "BedRestEffectiveness": "rest", "Nutrition": "nutrition",
     "MarketValue": "value", "DeteriorationRate": "deterioration", "MedicalPotency": "medical_potency",
-    "Cleanliness": "cleanliness", "ResearchSpeedFactor": "research_speed",
+    "Cleanliness": "cleanliness", "ResearchSpeedFactor": "research_speed", "ArmorRating_Sharp": "armor_sharp",
 }
 # Players write in English or Spanish, so both sets of filler words are dropped.
 STOPWORDS = set(
@@ -220,6 +220,52 @@ def _weapon(n: ET.Element, shots: dict[str, float]) -> list[str]:
     return [f"melee: about {max(p / c for p, c in hits):.1f} damage per second"] if hits else []
 
 
+MAKES = 40  # products listed for one workbench
+
+
+def _makes(defs: list[tuple[str, str, ET.Element]]) -> dict[str, list[str]]:
+    """What each workbench makes, by def name: from its recipes, the recipes that name it and the things made at it."""
+    products: dict[str, list[str]] = {}
+    for _, def_type, e in defs:
+        if def_type == "RecipeDef":
+            products[e.findtext("defName", "")] = [li.tag for li in e.findall("products/*")] or [e.findtext("defName", "")]
+    found: dict[str, list[str]] = {}
+    for _, def_type, e in defs:
+        d = e.findtext("defName", "")
+        if def_type == "ThingDef" and _items(e, "recipes"):
+            found.setdefault(d, []).extend(p for r in _items(e, "recipes") for p in products.get(r, []))
+        if def_type == "RecipeDef":
+            for bench in _items(e, "recipeUsers"):
+                found.setdefault(bench, []).extend(products.get(d, []))
+        if def_type == "ThingDef":
+            for bench in _items(e, "recipeMaker/recipeUsers"):
+                found.setdefault(bench, []).append(d)
+    return {b: list(dict.fromkeys(ps)) for b, ps in found.items()}
+
+
+def benches() -> list[tuple[str, str]]:
+    """(def, facts) of every workbench of the game, with what it makes."""
+    if not ready():
+        return []
+    con = _connect()
+    try:
+        return con.execute("SELECT def, facts FROM entry WHERE kind = 'Building' AND facts LIKE '%; makes %'").fetchall()
+    finally:
+        con.close()
+
+
+def kinds(defs: list[str]) -> dict[str, tuple[str, str]]:
+    """(kind, facts) of these objects, by def name."""
+    if not defs or not ready():
+        return {}
+    con = _connect()
+    try:
+        return {d: (k, f) for d, k, f in con.execute(
+            f"SELECT def, kind, facts FROM entry WHERE type = 'ThingDef' AND def IN ({','.join('?' * len(defs))})", defs)}
+    finally:
+        con.close()
+
+
 def describe(def_type: str, n: ET.Element, shots: dict[str, float] | None = None) -> tuple[str, str]:
     """(kind, facts line) for one object. shots: damage of each projectile, by def name, for the guns."""
     kind = _kind(def_type, n)
@@ -353,6 +399,7 @@ def build() -> int:
     count = 0
     defs = load_defs(data)
     shots = {e.findtext("defName", ""): _num(e, "projectile/damageAmountBase") for _, t, e in defs if e.find("projectile") is not None}
+    makes = _makes(defs)
     for pack, def_type, e in defs:
         d = e.findtext("defName", "")
         if (def_type, d) in seen:
@@ -365,6 +412,8 @@ def build() -> int:
         if not (label or text):
             continue
         kind, facts = describe(def_type, e, shots)
+        if kind == "Building" and makes.get(d):
+            facts += "; makes " + ", ".join(makes[d][:MAKES])
         count += 1
         con.execute("INSERT INTO entry VALUES(?,?,?,?,?,?,?,?,?)",
                     (count, d, def_type, kind, pack, label, label_es, facts, text))

@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import agents, alerts, control, engine, goals, guides, knowledge, layout, memory, places, prison, quests, stock, supply, taming, tools, watch
+from rimharness import agents, alerts, control, engine, goals, guides, knowledge, layout, memory, places, prison, quests, requests, stock, supply, taming, tools, watch
 
 logger = logging.getLogger("rimharness")
 NAME = "colony_chief"
@@ -42,7 +42,8 @@ Reply with ONLY one JSON object:
 "work": {"<colonist name>": {"<WorkType>": <1-4>}}, \
 "steps": [{"text": "<concrete outcome>", "owner": "<agent name>", "status": "todo|doing|done|blocked", \
 "check": {...} or null, "evidence": "<what in the data shows its status>"}], "goal_met": true|false, \
-"blocked": true|false, "note": "<one or two sentences for the player: progress, or what blocks it>", "questions": ["<short keywords in English>"]}
+"blocked": true|false, "note": "<one or two sentences for the player: progress, or what blocks it>", "questions": ["<short keywords in English>"], \
+"requests": [{"id": <number>, "status": "done|refused|keep", "answer": "<one sentence for the agent>"}]}
 
 quiet: true when nobody needs a new order: people have work, food and beds, what was ordered is on its way with its \
 materials, and nothing is wrong. Then no agent is asked, the game runs longer, and it stops by itself if somebody is hurt, \
@@ -222,6 +223,8 @@ def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now
         parts.append("YOUR PRIORITIES LAST TURN:\n" + "\n".join(f"- {x}" for x in _turn["priorities"]))
     if _notes:
         parts.append("WHAT THE AGENTS TELL YOU:\n" + "\n".join(f"- {who}: {x}" for who, x in _notes.items()))
+    if asked := requests.text():
+        parts.append(asked)
     if last := goals.last_turn():
         parts.append("LAST TURN:\n" + "\n".join(last))
     parts.append(f"Write priorities, tasks, text, evidence, note and questions in {engine.language()}, whatever language the "
@@ -375,6 +378,7 @@ async def review(harness: Any, state: Any) -> Any:
         return None
     _turn.update(key=key, plan=plan)
     guides.ask(NAME, answer.get("questions"))
+    requests.answer(answer.get("requests"))
     _notes.clear()
     _lead(harness, True)
     names = {c.colonist_id: c.name for c in state.colonists}
@@ -418,3 +422,4 @@ def listen(role: str, plan: dict[str, Any]) -> None:
     """Keep what an agent wants the chief to know, for its next turn."""
     if said := _line(plan.get("to_chief"), 250):
         _notes[role] = said
+    requests.ask(role, plan.get("requests"))

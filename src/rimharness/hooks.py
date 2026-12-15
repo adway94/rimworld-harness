@@ -3,7 +3,7 @@
 import asyncio
 from typing import Any
 
-from rimharness import agents, alerts, chief, control, goals, guides, layout, ledger, letters, places, prison, quests, sites, stock, supply, taming, tools, watch
+from rimharness import agents, alerts, chief, control, goals, guides, layout, ledger, letters, places, prison, quests, requests, sites, stock, supply, taming, tools, watch
 from rimharness.agents import refresh
 from rimharness.chief import quiet, review
 from rimharness.control import turn
@@ -34,6 +34,7 @@ async def survey(state: Any) -> Any:
     control.report("colony", tick=state.colony.tick, date=date, food=state.resources.food,
                    wood=state.resources.wood, people={c.colonist_id: c.name for c in state.colonists})
     await asyncio.to_thread(ledger.write, state, date)
+    await asyncio.to_thread(requests.turn, state.colony.tick)
     return state
 
 

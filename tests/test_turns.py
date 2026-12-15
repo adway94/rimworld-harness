@@ -444,3 +444,47 @@ def test_short_food_shows_who_works_for_it(monkeypatch: pytest.MonkeyPatch) -> N
     stock._have.update({"MealSimple": 20, "RawRice": 50})
     chief._food["days"] = 6.0
     assert chief.food() == ""
+
+
+def test_requests_stay_open_until_the_chief_closes_them(sandbox: Path) -> None:
+    from rimharness import requests
+    (sandbox / "run.json").write_text(json.dumps({"game": "Old", "save": "Old"}), encoding="utf-8")
+    requests.turn(60000)
+    chief.listen("construction_planner", {"requests": [{"what": "a stonecutter's table", "why": "stone walls instead of steel"}]})
+    chief.listen("resource_manager", {"requests": ["A stonecutters table", {"what": "a butcher table"}, {"what": ""}]})
+    said = requests.text()
+    assert "- #1 construction_planner, resource_manager, since day 2: a stonecutter's table (why: stone walls instead of steel)" in said
+    assert "- #2 resource_manager, since day 2: a butcher table" in said and "#3" not in said  # alike asks are one
+    assert "YOUR REQUESTS TO THE CHIEF" in prompts.extend("construction_planner") and '"requests": [{"what"' in prompts.extend("construction_planner")
+    requests.turn(120000)
+    requests.answer([{"id": 1, "status": "keep", "answer": "after the freezer"}, {"id": 2, "status": "refused", "answer": "no meat"}, "x"])
+    said = requests.text()
+    assert "#1" in said and "You said on day 3: after the freezer" in said and "#2" not in said
+    assert "- #2 a butcher table: refused, the chief said: no meat" in requests.for_agent("resource_manager")
+    requests.turn(100000)  # loaded back before the answers: they did not happen
+    assert "#2 resource_manager" in requests.text() and "You said" not in requests.text()
+    requests.turn(60000 + requests.EXPIRE + 1)  # nobody asked again nor answered
+    assert requests.text() == "" and "lapsed" in requests.for_agent("resource_manager")
+    (sandbox / "run.json").write_text(json.dumps({"game": "Old", "save": "Copy"}), encoding="utf-8")
+    assert "lapsed" in requests.for_agent("resource_manager")  # a copy carries on its game's requests
+
+
+def test_each_agent_sees_the_workbenches_its_work_needs(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import requests
+    monkeypatch.setattr(knowledge, "benches", lambda: [
+        ("FueledStove", "FueledStove [Building]; cost Steel 80; makes MealSimple"),
+        ("TableButcher", "TableButcher [Building]; cost WoodLog 20; makes ButcherCorpseFlesh, Kibble"),
+        ("FueledSmithy", "FueledSmithy [Building]; cost Steel 100; requires research Smithing; makes MeleeWeapon_Club, Mech_Lancer"),
+        ("TableStonecutter", "TableStonecutter [Building]; cost Steel 30; requires research Stonecutting; makes BlocksGranite")])
+    monkeypatch.setattr(knowledge, "kinds", lambda defs: {
+        "MealSimple": ("Item", "nutrition 0.9"), "Kibble": ("Item", "nutrition 0.05"), "MeleeWeapon_Club": ("Weapon", ""),
+        "Mech_Lancer": ("Weapon", ""), "BlocksGranite": ("Item", "")})
+    stock._benches[:] = ["- FueledStove: makes MealSimple. Orders now: NONE"]
+    layout._researched[:] = [{"Stonecutting"}]
+    food = requests.benches("resource_manager")
+    assert "- FueledStove: BUILT. makes MealSimple" in food
+    assert "- TableButcher: makes ButcherCorpseFlesh, Kibble; cost WoodLog 20; can be built now" in food
+    assert requests.benches("defense_commander").endswith(
+        "- FueledSmithy: makes MeleeWeapon_Club; cost Steel 100; needs research Smithing first")
+    assert "TableStonecutter: makes BlocksGranite; cost Steel 30; can be built now" in requests.benches("construction_planner")
+    assert requests.benches("medical_officer") == "" and requests.benches("map_analyst") == ""

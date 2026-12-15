@@ -65,6 +65,7 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   sends people to fight; the medical agent sees to the wounded. Then the turn goes on with the time it had left. A
   fight already under way does not stop the game again, and what concerns the whole colony, like a death, starts the
   next turn at once.
+- **Requests to the chief.** An agent that needs what is not its job, such as a workbench for its craft or a doctor for the wounded, asks the chief with its reason. The request stays open from turn to turn, kept with the game, until the chief says it is done or refused; the same thing asked twice is one request, and one forgotten for three days lapses.
 - **Alerts get an answer.** The alerts on the right of the game's screen reach the chief with the game's own explanation
   and who they are about. It leaves each important one to an agent, and the panel shows who has it, for how many turns, and
   which got solved.
