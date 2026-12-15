@@ -417,3 +417,16 @@ def test_materials_compare_what_a_building_would_be(monkeypatch: pytest.MonkeyPa
                         "Not in stock: Gold"]
     assert tools.materials("Campfire") == "Campfire is not made of a material of your choice."
     assert tools.materials("Throne") == "There is no building named 'Throne'."
+
+
+def test_count_finds_the_stone_chunks_the_stock_leaves_out(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import tools
+    things = [{"def_name": "ChunkLimestone", "position": {"x": 10, "z": 10}},
+              {"def_name": "ChunkLimestone", "position": {"x": 12, "z": 9}},
+              {"def_name": "ChunkGranite", "position": {"x": 15, "z": 10}},
+              {"def_name": "ChunkGranite", "position": {"x": 200, "z": 200}},
+              {"def_name": "WoodLog", "position": {"x": 10, "z": 10}}]
+    monkeypatch.setattr(engine, "game", lambda *a, **k: things)
+    tools._center[:] = [(10, 10)]
+    assert tools.count("StoneChunks") == "StoneChunks: 3 near the base (2 ChunkLimestone, 1 ChunkGranite), 1 farther away."
+    assert tools.count("ChunkGranite") == "ChunkGranite: 1 near the base, 1 farther away (colonists walk for those)."

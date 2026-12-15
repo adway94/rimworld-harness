@@ -39,8 +39,24 @@ def look_up(what: str) -> str:
     return "\n".join(found) or f"Nothing about {what!r} in the game's data. Try a def name, like Bed or Steel."
 
 
+def _chunks() -> tuple[Counter, Counter]:
+    """Stone and slag chunks on the map, near the base and farther: the stock leaves rubble out."""
+    near, far = Counter(), Counter()
+    for x in engine.game("GET", "/api/v1/map/things?map_id=0", 20) or []:
+        if str(x.get("def_name") or "").startswith("Chunk"):
+            at = x.get("position") or {}
+            close = not _center or math.dist(_center[0], (at.get("x", 0), at.get("z", 0))) <= stock.REACH
+            (near if close else far)[str(x["def_name"])] += 1
+    return near, far
+
+
 def count(item: str) -> str:
     near, far = stock._have, stock._away
+    if "chunk" in item.lower():
+        near, far = _chunks()
+        if item.lower().replace(" ", "") in ("chunk", "chunks", "stonechunks", "stonechunk"):
+            return (f"{item}: {sum(near.values())} near the base ({', '.join(f'{n} {d}' for d, n in near.most_common()) or 'none'}), "
+                    f"{sum(far.values())} farther away.")
     if item.lower() in ("meals", "medicine"):
         n, m = stock._group(item.lower(), near), stock._group(item.lower(), far)
     else:
@@ -135,14 +151,8 @@ def materials(thing: str) -> str:
     facts = found[0]
     count, cats = re.search(r"cost (\d+) of stuff \(([^)]*)\)", facts).groups()  # type: ignore[union-attr]
     base = {k: _stat(facts, k) for k in ("hp", "work_to_build", "flammability", "beauty")}
-    rows, none, chunks = [], [], Counter()
-    if "Stony" in cats:  # the stock leaves rubble out; for stone it is what blocks are cut from
-        for x in engine.game("GET", "/api/v1/map/things?map_id=0", 20) or []:
-            if str(x.get("def_name") or "").startswith("Chunk"):
-                at = x.get("position") or {}
-                chunks[str(x["def_name"])] += 1 if not _center else 0
-                if _center and math.dist(_center[0], (at.get("x", 0), at.get("z", 0))) <= stock.REACH:
-                    chunks[str(x["def_name"])] += 1
+    rows, none = [], []
+    chunks = _chunks()[0] if "Stony" in cats else Counter()  # the stock leaves rubble out; for stone it is what blocks are cut from
     for d, f in knowledge.materials(cats.split("/")):
         change = f.split("; material ", 1)[1].split(";", 1)[0]
         made = {}
@@ -247,7 +257,7 @@ def _spec(fn: Callable[..., str], doc: str, **params: tuple[str, str]) -> dict[s
 TOOLS: dict[str, tuple[Callable[..., str], dict[str, Any]]] = {s["function"]["name"]: (f, s) for f, s in (
     (look_up, _spec(look_up, "What the game's data and guides say about a thing, a building, a plant, an animal or a topic.",
                     what=("string", "a def name or a few words"))),
-    (count, _spec(count, "How many of an item the colony has, near the base and farther away.",
+    (count, _spec(count, "How many of an item the colony has, near the base and farther away; \"StoneChunks\" counts the chunks lying around to cut into blocks.",
                   item=("string", "def name like WoodLog, Steel, RawRice, or the groups meals and medicine"))),
     (can_build, _spec(can_build, "What a building costs, what the base has of that, and what is still missing: research, power, skill.",
                       thing=("string", "def name like Bed, Wall, FueledStove"))),
