@@ -135,7 +135,14 @@ def materials(thing: str) -> str:
     facts = found[0]
     count, cats = re.search(r"cost (\d+) of stuff \(([^)]*)\)", facts).groups()  # type: ignore[union-attr]
     base = {k: _stat(facts, k) for k in ("hp", "work_to_build", "flammability", "beauty")}
-    rows, none = [], []
+    rows, none, chunks = [], [], Counter()
+    if "Stony" in cats:  # the stock leaves rubble out; for stone it is what blocks are cut from
+        for x in engine.game("GET", "/api/v1/map/things?map_id=0", 20) or []:
+            if str(x.get("def_name") or "").startswith("Chunk"):
+                at = x.get("position") or {}
+                chunks[str(x["def_name"])] += 1 if not _center else 0
+                if _center and math.dist(_center[0], (at.get("x", 0), at.get("z", 0))) <= stock.REACH:
+                    chunks[str(x["def_name"])] += 1
     for d, f in knowledge.materials(cats.split("/")):
         change = f.split("; material ", 1)[1].split(";", 1)[0]
         made = {}
@@ -144,8 +151,8 @@ def materials(thing: str) -> str:
             plus, times = (float(m.group(2) or 0), float(m.group(4) or 1)) if m else (0.0, 1.0)
             made[k] = None if b is None and not plus else ((b or 0) + plus) * times
         near, far = stock._have.get(d, 0), stock._away.get(d, 0)
-        chunks = sum(n for k, n in (*stock._have.items(), *stock._away.items()) if d.startswith("Blocks") and k == "Chunk" + d[6:])
-        if not (near or far or chunks):
+        rubble = chunks.get("Chunk" + d[6:], 0) if d.startswith("Blocks") else 0
+        if not (near or far or rubble):
             none.append(d)
             continue
         flame = made["flammability"]
@@ -154,7 +161,8 @@ def materials(thing: str) -> str:
             f"work {made['work_to_build']:.0f}" if made["work_to_build"] is not None else "",
             ("does not burn" if not flame else f"flammability {flame:.2f}") if flame is not None else "",
             f"beauty {made['beauty']:.0f}" if made["beauty"] else "") if x)
-            + f"; have {near} near, {far} farther" + (f", and {chunks} {'Chunk' + d[6:]} to cut into blocks" if chunks else "")))
+            + f"; have {near} near, {far} farther" + (f", and {rubble} {'Chunk' + d[6:]} near the base to cut into blocks at a "
+                                                  "TableStonecutter" if rubble else "")))
     rows.sort()
     same = " Walls keep heat in the same whatever they are made of." if "menu Structure" in facts else ""
     return (f"{thing}: {count} of one material ({cats}) each. Made of each, from the game's data:{same}\n"

@@ -404,12 +404,16 @@ def test_materials_compare_what_a_building_would_be(monkeypatch: pytest.MonkeyPa
         ("BlocksGranite", "BlocksGranite [Item]; material Stony: hp x1.7, work_to_build +140 x6.0, flammability x0; hp 200"),
         ("Gold", "Gold [Item]; material Metallic: hp x0.6, beauty +20 x4")])
     monkeypatch.setattr(stock, "_have", Counter({"Steel": 400, "WoodLog": 50}))
-    monkeypatch.setattr(stock, "_away", Counter({"ChunkGranite": 6}))
+    monkeypatch.setattr(stock, "_away", Counter())
+    monkeypatch.setattr(tools, "_center", [(100, 100)])
+    monkeypatch.setattr(engine, "game", lambda *a, **k: [{"def_name": "ChunkGranite", "position": {"x": 100 + i, "z": 100}}
+                                                          for i in range(6)] + [{"def_name": "ChunkGranite", "position": {"x": 900, "z": 100}}])
     said = tools.materials("Wall").splitlines()
     assert said[0].endswith("Walls keep heat in the same whatever they are made of.")
     assert said[1:] == ["- Steel: hp 300, work 135, flammability 0.40; have 400 near, 0 farther",
                         "- WoodLog: hp 195, work 94, flammability 1.00; have 50 near, 0 farther",
-                        "- BlocksGranite: hp 510, work 1650, does not burn; have 0 near, 0 farther, and 6 ChunkGranite to cut into blocks",
+                        "- BlocksGranite: hp 510, work 1650, does not burn; have 0 near, 0 farther, and 6 ChunkGranite near the base to cut "
+                        "into blocks at a TableStonecutter",
                         "Not in stock: Gold"]
     assert tools.materials("Campfire") == "Campfire is not made of a material of your choice."
     assert tools.materials("Throne") == "There is no building named 'Throne'."
