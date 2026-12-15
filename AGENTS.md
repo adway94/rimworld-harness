@@ -51,7 +51,7 @@ pauses it and asks only the agents it concerns (`hooks.alarm`, RLE's `answer_ala
 | `layout_review.py`, `layout_orders.py` | Parts of `layout.py`: the review of each room and the drawing; the `room`, `demolish` and `floor` actions. They reach its memory as `layout.X` |
 | `history.py` | Reads the files of a run into turns: times, tokens, orders. The live screen and `/turns` share it |
 | `supply.py` | What the ordered buildings still need, and the agent who gets it |
-| `stock.py` | What the colony really has, suggested reserves, and the `craft` action |
+| `stock.py` | What the colony really has, suggested reserves, what lies forbidden or dead around the map, and the `craft` and `unforbid` actions |
 | `places.py`, `rooms.json` | The kinds of room and their furniture, and the `furnish` action that makes a room whole |
 | `prison.py` | Prison and hospital beds, the fallen, the prisoners, and the `capture` and `prisoner` actions |
 | `letters.py` | The letters on screen that are done with (ended quest, raid over, old news), dismissed each turn when the mod can |

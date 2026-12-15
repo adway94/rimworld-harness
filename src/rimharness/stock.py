@@ -2,6 +2,8 @@
 
 RLE counts only what lies in a stockpile and reports the colony's wealth as silver, so the AI played believing
 it was poor. Colonists use anything near the base that is not forbidden, and that is what is counted here.
+What they leave alone is listed apart: forbidden things (a raid's loot comes so) and the dead, with the
+`unforbid` action to let colonists take them.
 """
 
 from __future__ import annotations
@@ -14,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import engine, memory
+from rimharness import engine, memory, watch
 from rimharness.sites import REACH
 
 logger = logging.getLogger("rimharness")
@@ -22,11 +24,16 @@ JUNK = ("Plant_", "Filth", "Chunk", "Corpse_", "Mineable")
 TABLES = 12  # workbenches described to the agents
 RESERVES = {"meals": "meals ready to eat", "medicine": "medicine"}  # groups; anything else is a def name
 RAW = ("Raw", "Meat_", "Egg", "Milk")  # food to cook, or to eat raw when there is nothing else
+FORBID = "/api/v1/things/set-forbidden"
+LYING = 12  # kinds of things lying around described to the agents
+USE = {"CorpsesAnimal": "meat and leather once butchered", "CorpsesHumanlike": "what they wore"}
 
 _stock: list[str] = memory.keep([], "stock._stock")
 _benches: list[str] = memory.keep([], "stock._benches")
 _have: Counter[str] = memory.keep(Counter(), "stock._have")
 _away: Counter[str] = memory.keep(Counter(), "stock._away")
+_lying: list[dict[str, Any]] = memory.keep([], "stock._lying")  # forbidden things and the dead, closest first
+_around: list[str] = memory.keep([], "stock._around")  # the same, as the prompt says it
 
 
 def _ask(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
@@ -44,17 +51,72 @@ def _ask(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
 
 # ---------------------------------------------------------------- counting
 
-def count(center: tuple[int, int] | None = None) -> tuple[Counter[str], Counter[str]]:
+def count(center: tuple[int, int] | None = None, things: list[dict[str, Any]] | None = None) -> tuple[Counter[str], Counter[str]]:
     """(near, far): items colonists may use, by def name. Forbidden ones are left out."""
     near: Counter[str] = Counter()
     far: Counter[str] = Counter()
-    for t in _ask("GET", "/api/v1/map/things?map_id=0") or []:
+    for t in _ask("GET", "/api/v1/map/things?map_id=0") or [] if things is None else things:
         name = str(t.get("def_name") or "")
         if name and not t.get("is_forbidden") and not name.startswith(JUNK):
             p = t.get("position") or {}
             close = center is None or math.dist(center, (p.get("x", 0), p.get("z", 0))) <= REACH
             (near if close else far)[name] += int(t.get("stack_count") or 1)
     return near, far
+
+
+def _gather(things: list[dict[str, Any]], center: tuple[int, int] | None) -> None:
+    """What colonists leave alone: forbidden things, and the dead, by kind and whether they are forbidden."""
+    kinds: dict[tuple[str, bool], dict[str, Any]] = {}
+    for t in things:
+        name, banned = str(t.get("def_name") or ""), bool(t.get("is_forbidden"))
+        dead = name.startswith("Corpse_")
+        if not name or "position" not in t or "thing_id" not in t or not (dead or banned and not name.startswith(JUNK)):
+            continue
+        k = kinds.setdefault((name, banned), {"def": name, "label": watch._plain(t.get("label")), "forbidden": banned, "ids": [],
+                                              "n": 0, "at": [], "use": next((USE[c] for c in t.get("categories") or [] if c in USE), "")})
+        if k["label"] != watch._plain(t.get("label")):  # people: each has a name, so the kind speaks for them all
+            k["label"] = name.removeprefix("Corpse_").lower() + " (dead)"
+        k["ids"].append(int(t["thing_id"]))
+        k["n"] += int(t.get("stack_count") or 1)
+        k["at"].append(watch._at(t))
+    far = (lambda at: math.dist(center, at)) if center else (lambda at: 0.0)
+    for k in kinds.values():
+        k["at"].sort(key=far)
+    _lying[:] = sorted(kinds.values(), key=lambda k: far(k["at"][0]))
+
+
+def _lying_lines(center: tuple[int, int] | None) -> list[str]:
+    if not _lying:
+        return []
+    lines = ["LYING AROUND (colonists leave forbidden things alone: unforbid lets them take them, and they store "
+             "only what a stockpile accepts; butchering is a craft order at a butcher spot or table):"]
+    danger = [(a["name"], a["at"]) for _, a in watch._standing() if "at" in a]
+    for k in _lying[:LYING]:
+        at = k["at"][0]
+        where = f"at {at[0]},{at[1]}" + (f", {math.dist(center, at):.0f} cells from the base" if center else "")
+        near = sorted({n for n, a in danger if math.dist(a, at) <= 20})
+        lines.append(f"- {k['label']}" + (f" x{k['n']}" if k["n"] > 1 else "") + (", forbidden" if k["forbidden"] else "")
+                     + f", {where}" + (f" ({len(k['at']) - 1} more elsewhere)" if len(k["at"]) > 1 else "")
+                     + (f": {k['use']}" if k["use"] else "") + (f". Attackers nearby: {', '.join(near)}" if near else ""))
+    if len(_lying) > LYING:
+        lines.append(f"- and {len(_lying) - LYING} more kinds")
+    return lines
+
+
+def unforbid(params: dict[str, Any]) -> None:
+    """Let colonists take what lies forbidden: one kind ("item", a def name or its label) or everything ("all")."""
+    want = str(params.get("item") or params.get("target") or "").strip().lower()
+    if not want:
+        raise ValueError('unforbid needs "item": a kind listed LYING AROUND, or "all"')
+    kinds = [k for k in _lying if k["forbidden"] and (want == "all" or want in (k["def"].lower(), k["label"].lower()))]
+    if not kinds:
+        listed = sorted({k["label"] for k in _lying if k["forbidden"]})
+        raise ValueError(f"nothing forbidden called {want!r} lies on the map"
+                         + (f"; forbidden now: {', '.join(listed)}" if listed else "; nothing is forbidden now"))
+    ids = [i for k in kinds for i in k["ids"]]
+    _ask("POST", FORBID, {"map_id": 0, "thing_ids": ids, "forbidden": False})
+    for k in kinds:
+        k["forbidden"] = False
 
 
 def available(item: str) -> int:
@@ -186,11 +248,14 @@ async def craft(params: dict[str, Any]) -> None:
 # ---------------------------------------------------------------- every turn
 
 def _look(center: tuple[int, int] | None, people: int) -> Counter[str]:
-    near, far = count(center)
+    things = _ask("GET", "/api/v1/map/things?map_id=0") or []
+    near, far = count(center, things)
     for kept, counted in ((_have, near), (_away, far)):
         kept.clear()
         kept.update(counted)
+    _gather(things, center)
     _stock[:] = _reserve_lines(near, far, people)
+    _around[:] = _lying_lines(center)
     _benches[:] = _bench_lines()
     return near
 
@@ -199,6 +264,8 @@ async def survey(state: Any) -> Any:
     """Count before the agents think. Returns the state with the real amounts, or as it was if the game fails."""
     _stock.clear()
     _benches.clear()
+    _lying.clear()
+    _around.clear()
     terrain = state.map.terrain
     try:
         near = await asyncio.to_thread(
@@ -222,9 +289,11 @@ def everything() -> Counter[str]:
     return _have + _away
 
 
-def text(crafts: bool) -> str:
-    """What the prompt of an agent says about stock and, if it can order crafting, about workbenches."""
+def text(crafts: bool, unforbids: bool = False) -> str:
+    """What the prompt of an agent says about stock, and about workbenches and what lies around if it can use them."""
     parts = ["\n".join(_stock)] if _stock else []
+    if unforbids and _around:
+        parts.append("\n".join(_around))
     if crafts:
         parts.append("WORKBENCHES (order them with craft; nothing is cooked or made without an order, and a colonist "
                      "needs the matching work type enabled):\n" + ("\n".join(_benches) or "- none built yet"))

@@ -501,3 +501,40 @@ def test_a_room_gets_the_furniture_of_its_kind_where_it_fits(monkeypatch: pytest
     layout._look((60, 60))
     with pytest.raises(ValueError, match="A2 got nothing new as DiningRoom: it has all its furniture"):
         places.furnish({"room": "A2", "as": "DiningRoom"})
+
+
+def test_what_lies_around_and_unforbid(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import stock, watch
+
+    def thing(i: int, name: str, label: str, x: int, **more: object) -> dict:
+        return {"thing_id": i, "def_name": name, "label": label, "stack_count": 1, "position": {"x": x, "z": 50}, **more}
+
+    things = [thing(1, "Steel", "steel", 50), thing(2, "WoodLog", "wood", 70, is_forbidden=True, stack_count=40),
+              thing(3, "Corpse_Hare", "hare (dead)", 60, is_forbidden=True, categories=["CorpsesAnimal"]),
+              thing(4, "Corpse_Hare", "hare (dead)", 90, is_forbidden=True, categories=["CorpsesAnimal"]),
+              thing(5, "Corpse_Human", "Kopp (dead)", 52, categories=["CorpsesHumanlike"]),
+              thing(7, "Corpse_Human", "Buorg (dead)", 53, categories=["CorpsesHumanlike"]),
+              thing(6, "Filth_Blood", "blood", 50, is_forbidden=True)]
+    posts: list[tuple[str, object]] = []
+
+    def ask(method: str, path: str, body: object = None) -> object:
+        if method == "POST":
+            posts.append((path, body))
+        return things if "things" in path else []
+
+    monkeypatch.setattr(stock, "_ask", ask)
+    watch._attackers[9] = {"name": "wolf", "at": (62, 50), "down": False}
+    stock._look((50, 50), 3)
+    assert "LYING" not in stock.text(False)
+    said = stock.text(False, unforbids=True).split("LYING AROUND", 1)[1]
+    assert "- human (dead) x2, at 52,50, 2 cells from the base (1 more elsewhere): what they wore" in said
+    assert "- hare (dead) x2, forbidden, at 60,50, 10 cells from the base (1 more elsewhere): meat and leather once " \
+           "butchered. Attackers nearby: wolf" in said
+    assert "- wood x40, forbidden, at 70,50" in said and "blood" not in said and "steel" not in said
+
+    stock.unforbid({"item": "Corpse_Hare"})
+    assert posts == [(stock.FORBID, {"map_id": 0, "thing_ids": [3, 4], "forbidden": False})]
+    with pytest.raises(ValueError, match="forbidden now: wood"):
+        stock.unforbid({"item": "hare (dead)"})
+    stock.unforbid({"item": "all"})
+    assert posts[-1][1]["thing_ids"] == [2]

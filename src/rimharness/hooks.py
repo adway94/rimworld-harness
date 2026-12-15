@@ -13,7 +13,7 @@ from rimharness.prompts import extend, receive
 from rimharness.sites import place
 from rimharness.stock import craft
 
-__all__ = ["alarm", "answered", "attack", "building", "capture", "complete", "craft", "demolish", "equip", "extend", "floor", "furnish", "give", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "wait"]
+__all__ = ["alarm", "answered", "attack", "building", "capture", "complete", "craft", "demolish", "equip", "extend", "floor", "furnish", "give", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "unforbid", "wait"]
 
 QUIET = 2  # times longer that the game runs in a quiet turn
 
@@ -107,6 +107,10 @@ async def equip(params: dict[str, Any]) -> None:
 
 async def give(params: dict[str, Any]) -> None:
     await asyncio.to_thread(quests.give, params)
+
+
+async def unforbid(params: dict[str, Any]) -> None:
+    await asyncio.to_thread(stock.unforbid, params)
 
 
 async def tame(params: dict[str, Any]) -> None:

@@ -70,6 +70,9 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   which got solved.
 - **Not everything is for hunting.** Agents can tame the animals that are worth keeping, and win over the wild people who
   wander in. A colonist follows the animal and tries with the game's own odds, for as many turns as it takes.
+- **Nothing useful left lying.** The resources agent sees what colonists leave alone: a raid's forbidden loot, the dead
+  animals that are meat once butchered, the fallen with what they wore, and any attacker close to them. It can let the
+  colonists take them, and they store whatever a stockpile accepts.
 - **A room for each thing.** The agents can turn a free lot or a room into a kitchen, a dining room, a hospital, a workshop
   or any other kind of room the game knows, with the furniture placed where it fits and can be used. Each turn they see what
   every room is and what the base lacks.

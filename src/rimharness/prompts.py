@@ -73,7 +73,7 @@ def _extend(role: str) -> str:
             p.append(animals)
         if can & {"capture", "prisoner"} and (jail := prison.text()):
             p.append(jail)
-        if have := stock.text("craft" in can):
+        if have := stock.text("craft" in can, "unforbid" in can):
             p.append(have)
         if can & {"room", "blueprint", "stockpile_zone"} and (base := layout.text(bool(can & {"room", "blueprint"}))):
             p.append(base)
