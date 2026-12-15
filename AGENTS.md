@@ -123,7 +123,8 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
 - A colony without a name stops the clock every 1000 ticks from the fourth day on, with a window that asks for one. The
   passing copy that `games.load` makes names it after the save, if the player did not.
 - Loading saves many times in a row may bring the game down. Real checks load once or twice.
-- `give` creates the item in the receiver's hands; the stock does not go down. The mod has no real delivery.
+- The mod has no real delivery: its inventory edit creates the item in the receiver's hands and the stock does not go
+  down. The `give` action that used it is gone; weapons go through `equip`, where the colonist walks to the gun.
 - Reasoning models spend tokens thinking: too low a `max_tokens` gives empty answers. Some servers close the thinking
   early to leave room for the answer, with a sentence of their own: at 10000 the chief's thinking was cut every turn,
   mid-sum. Look for it in the thinking before blaming the model.

@@ -11,9 +11,9 @@ from rimharness.goals import remember
 from rimharness.layout import building, marked, room
 from rimharness.prompts import extend, receive
 from rimharness.sites import place
-from rimharness.stock import available, craft
+from rimharness.stock import craft
 
-__all__ = ["alarm", "answered", "attack", "available", "building", "capture", "complete", "craft", "demolish", "equip", "extend", "floor", "furnish", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "wait"]
+__all__ = ["alarm", "answered", "attack", "building", "capture", "complete", "craft", "demolish", "equip", "extend", "floor", "furnish", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "wait"]
 
 QUIET = 2  # times longer that the game runs in a quiet turn
 

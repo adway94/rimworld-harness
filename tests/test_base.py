@@ -134,25 +134,6 @@ def test_stock_counts_what_colonists_can_use(monkeypatch: pytest.MonkeyPatch) ->
     assert asyncio.run(stock.survey(state)) is state and stock.text(False) == ""
 
 
-def test_give_looks_at_the_real_stock(monkeypatch: pytest.MonkeyPatch) -> None:
-    """It used to look at a list that RLE leaves empty, and refused everything."""
-    from rle.orchestration import game_loop
-    from rle.orchestration.action_executor import ActionExecutor
-
-    sent: list[dict] = []
-
-    class Client:
-        async def call(self, method: str, path: str, json: dict | None = None) -> None:
-            sent.append(json or {})
-
-    monkeypatch.setattr(game_loop, "_rimharness", lambda: SimpleNamespace(available=lambda item: 30))
-    order = {"target_pawn_id": "5", "def_name": "MedicineIndustrial"}
-    asyncio.run(ActionExecutor(Client())._h_give("", {**order, "count": 2}))
-    with pytest.raises(ValueError, match="has 30 MedicineIndustrial, not 31"):
-        asyncio.run(ActionExecutor(Client())._h_give("", {**order, "count": 31}))
-    assert len(sent) == 1
-
-
 def test_lots_share_walls_and_keep_their_doors(monkeypatch: pytest.MonkeyPatch) -> None:
     world = Ground(monkeypatch)
     layout._look((60, 60))

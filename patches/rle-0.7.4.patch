@@ -24,7 +24,7 @@ index 95ecc80..457eb72 100644
              f"\nReconciling billed cost for {len(generation_ids)} generations "
              "against OpenRouter...",
 diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
-index eea9783..4fd75ec 100644
+index eea9783..1f8c073 100644
 --- a/src/rle/harness/felix/agents/base_role.py
 +++ b/src/rle/harness/felix/agents/base_role.py
 @@ -5,6 +5,8 @@ from __future__ import annotations
@@ -45,7 +45,7 @@ index eea9783..4fd75ec 100644
      '"summary": "<brief>", "confidence": <0.0-1.0>}'
  )
  
-@@ -55,24 +57,50 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -55,24 +57,48 @@ _SHARED_SYSTEM_PREFIX = (
      "Hauling, Cleaning, Research. Use EXACTLY these names.\n"
      "- blueprint: Place a building. params: {\"def_name\": \"Wall\", \"x\": int, "
      "\"z\": int, \"stuff_def\": \"WoodLog\", \"rotation\": 0}.\n"
@@ -59,8 +59,6 @@ index eea9783..4fd75ec 100644
 +    "\"as\": \"Kitchen\"}. On a free lot it builds the walls and the door too. Better than ordering the pieces one by one.\n"
 +    "- floor: Lay a floor in a whole room. params: {\"room\": \"A1\", \"def_name\": \"WoodPlankFloor\"} "
 +    "(3 WoodLog per cell) or Concrete (1 Steel per cell).\n"
-+    "- give: Hand items to the pawn a quest names, colonist, visitor or animal. params: "
-+    "{\"target\": \"pawn name as the quest writes it\", \"def_name\": \"MedicineIndustrial\", \"count\": 2}.\n"
 +    "- craft: Order a workbench to make something, meals included. params: {\"item\": \"MealSimple\", "
 +    "\"count\": 4} makes that many once; {\"item\": \"MealSimple\", \"keep\": 10} makes more whenever "
 +    "there are fewer (0 stops it). Optional \"material\": \"Cloth\".\n"
@@ -103,7 +101,7 @@ index eea9783..4fd75ec 100644
      "- tend: Have a living doctor tend a living patient. "
      "params: {\"doctor_pawn_id\": int}. target_colonist_id = patient. "
      "Both must be distinct living colonists.\n"
-@@ -81,11 +109,9 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -81,11 +107,9 @@ _SHARED_SYSTEM_PREFIX = (
      "- no_action: Do nothing (use when colonists are already productive).\n\n"
      "RULES:\n"
      "- MAP SUMMARY: The game state includes MAP_SUMMARY with verified terrain "
@@ -118,7 +116,7 @@ index eea9783..4fd75ec 100644
      "- target_colonist_id MUST be a valid colonist_id from the state.\n"
      "- CRITICAL: Propose work_priority actions for EVERY colonist, not just one. "
      "Each colonist needs their own work_priority action with their colonist_id. "
-@@ -100,6 +126,31 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -100,6 +124,31 @@ _SHARED_SYSTEM_PREFIX = (
      "- Respond ONLY with valid JSON.\n\n"
  )
  
@@ -150,7 +148,7 @@ index eea9783..4fd75ec 100644
  # Trailing reminder appended to every user prompt. Frontier models served
  # through chat harnesses (Claude Code persona via claude -p) drift into
  # markdown reports when the schema demand sits ~8KB back in the system
-@@ -112,34 +163,46 @@ _RESPONSE_FORMAT_REMINDER = (
+@@ -112,34 +161,46 @@ _RESPONSE_FORMAT_REMINDER = (
  # Tick-specific bootstrap playbook injected when day < 3.
  # Uses MAP_SUMMARY coordinates — agents must copy them exactly.
  _BOOTSTRAP_PLAYBOOK = (
@@ -205,7 +203,7 @@ index eea9783..4fd75ec 100644
  class RimWorldRoleAgent(LLMAgent):
      """Base class for RLE role agents.
  
-@@ -173,7 +236,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -173,7 +234,8 @@ class RimWorldRoleAgent(LLMAgent):
              velocity=velocity,
              agent_type=self.ROLE_NAME,
              temperature_range=temperature_range or self.TEMPERATURE_RANGE,
@@ -215,7 +213,7 @@ index eea9783..4fd75ec 100644
              token_budget=token_budget,
          )
          self._last_action_plan: ActionPlan | None = None
-@@ -367,6 +431,10 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -367,6 +429,10 @@ class RimWorldRoleAgent(LLMAgent):
          messages = self._build_messages(system_prompt, user_prompt)
  
          async def _do_complete() -> CompletionResult:
@@ -226,7 +224,7 @@ index eea9783..4fd75ec 100644
              return await self.provider.acomplete(
                  messages,
                  temperature=temperature,
-@@ -412,7 +480,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -412,7 +478,8 @@ class RimWorldRoleAgent(LLMAgent):
      @staticmethod
      def _build_map_summary(state: GameState) -> str | None:
          """Compact map summary shared by every agent (core builder, see rle.harness.brief)."""
@@ -236,7 +234,7 @@ index eea9783..4fd75ec 100644
  
      def build_task(
          self,
-@@ -492,6 +561,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -492,6 +559,9 @@ class RimWorldRoleAgent(LLMAgent):
          early_game = _BOOTSTRAP_PLAYBOOK if day < 3 else ""
  
          system_prompt = _SHARED_SYSTEM_PREFIX + early_game + phase_block + role_block
@@ -246,7 +244,7 @@ index eea9783..4fd75ec 100644
  
          parts = []
          # Disable thinking for local models (e.g. Qwen3.5 thinking mode)
-@@ -510,6 +582,7 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -510,6 +580,7 @@ class RimWorldRoleAgent(LLMAgent):
          allowed = ", ".join(sorted(self.ALLOWED_ACTIONS))
          user_prompt = (
              "\n".join(parts)
@@ -254,7 +252,7 @@ index eea9783..4fd75ec 100644
              + _RESPONSE_FORMAT_REMINDER
              + f" Valid action_type values for this role: {allowed}."
          )
-@@ -550,6 +623,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -550,6 +621,9 @@ class RimWorldRoleAgent(LLMAgent):
                  f'"actions" must be a list, got {type(data["actions"]).__name__}',
              )
  
@@ -504,7 +502,7 @@ index ff51497..4fbf648 100644
          kwargs["base_url"] = base_url
      return cls(**kwargs)  # type: ignore[arg-type]  # subclasses accept kwargs
 diff --git a/src/rle/orchestration/action_executor.py b/src/rle/orchestration/action_executor.py
-index 2649a3f..ae0a91f 100644
+index 2649a3f..4628490 100644
 --- a/src/rle/orchestration/action_executor.py
 +++ b/src/rle/orchestration/action_executor.py
 @@ -2,6 +2,7 @@
@@ -673,37 +671,10 @@ index 2649a3f..ae0a91f 100644
  
      async def _h_toggle_power(self, cid: str, params: dict[str, Any]) -> None:
          building_id = params.get("building_id")
-@@ -407,6 +421,42 @@ class ActionExecutor:
-             x1=x1, z1=z1, x2=x2, z2=z2,
+@@ -408,6 +422,16 @@ class ActionExecutor:
          )
  
-+    async def _h_give(self, cid: str, params: dict[str, Any]) -> None:
-+        """Hand items to the pawn a quest names, by id or by name (RimWorld local change)."""
-+        pawn_id = str(params.get("target_pawn_id") or cid or "").strip()
-+        name = str(params.get("target") or "").strip()
-+        if not pawn_id and name:
-+            pawn_id = await self._pawn_id_named(name)
-+        if not pawn_id:
-+            raise ValueError(f"give: no pawn on the map named {name!r}")
-+        item, count = str(params.get("def_name") or ""), int(params.get("count") or 1)
-+        if (own := _own()) and (have := await asyncio.to_thread(own.available, item)) < count:
-+            raise ValueError(f"give: the colony has {have} {item}, not {count}")
-+        await self._client.call("POST", "/api/v1/pawn/edit/inventory", json={
-+            "pawn_id": int(pawn_id), "add_items": [{"def_name": item, "count": count}],
-+        })
-+
-+    async def _pawn_id_named(self, name: str) -> str:
-+        """The id of the pawn called name, colonist, visitor or animal."""
-+        try:
-+            pawns = await self._client._get("/api/v1/map/pawns?map_id=0")
-+        except (RimAPIResponseError, RimAPIConnectionError, TypeError, AttributeError):
-+            return ""
-+        for p in pawns if isinstance(pawns, list) else []:
-+            if str(p.get("name") or "").lower() == name.lower():
-+                return str(p.get("id") or "")
-+        return ""
-+
-+
+ 
 +def _by_harness(name: str) -> Any:
 +    """Local change: an action that rimharness.hooks carries out."""
 +    async def handler(self: ActionExecutor, cid: str, params: dict[str, Any]) -> None:
@@ -713,10 +684,11 @@ index 2649a3f..ae0a91f 100644
 +
 +    return handler
 +
- 
++
  # String-keyed handler map (matches WRITE_CATALOG keys).
  _SPECIALIZED_HANDLERS: dict[str, Any] = {
-@@ -418,13 +468,23 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+     "work_priority": ActionExecutor._h_work_priority,
+@@ -418,13 +442,22 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "bed_rest": ActionExecutor._h_bed_rest,
      "tend": ActionExecutor._h_tend,
      "blueprint": ActionExecutor._h_blueprint,
@@ -731,7 +703,6 @@ index 2649a3f..ae0a91f 100644
 +    "equip": _by_harness("equip"),
      "repair_rect": ActionExecutor._h_repair_rect,
      "destroy_rect": ActionExecutor._h_destroy_rect,
-+    "give": ActionExecutor._h_give,
 +    "craft": _by_harness("craft"),
 +    "demolish": _by_harness("demolish"),
 +    "floor": _by_harness("floor"),
