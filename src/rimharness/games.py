@@ -21,6 +21,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from xml.sax.saxutils import escape
 
 import httpx
 
@@ -248,22 +249,70 @@ def _unforbid() -> None:
         engine.game("POST", "/api/v1/things/set-forbidden", 20, {"thing_ids": ids, "map_id": 0, "forbidden": False})
 
 
-@contextmanager
-def _with_priorities(name: str) -> Iterator[str]:
-    """The save to load: the same one, or a passing copy of it with manual work priorities on.
+def _named(data: bytes, title: str) -> bytes:
+    """The save with a name for the colony, if the player gave none."""
+    found = re.search(rb"<def>Player\w+</def>(\s*)(<name>)?.{0,300}?<loadID>(\d+)</loadID>", data, re.S)
+    if not found or found[2]:
+        return data
+    name = b"<name>" + escape(title.removesuffix(" (AI)")).encode("utf-8") + b"</name>"
+    data = data[:found.end(1)] + name + found[1] + data[found.end(1):]
 
-    With them off, as in any new game, RimWorld ignores the numbers 1 to 4 and reports every job as 3, so the AI could
-    not decide what each colonist does first. The mod has no switch for it.
+    def town(home: re.Match[bytes]) -> bytes:
+        return home[0] if b"<faction>Faction_" + found[3] + b"</faction>" not in home[0] or b"<namedByPlayer>" in home[0] else (
+            home[0].replace(b"</nameInt>", b"</nameInt><namedByPlayer>True</namedByPlayer>", 1))
+
+    return re.sub(rb'<li Class="Settlement">.*?</nameInt>', town, data, flags=re.S)
+
+
+def peek() -> str:
+    """The open game as it would be saved now. Nothing is left on disk."""
+    copy = _file(f"peek {LOADING}")
+    try:
+        engine.game("POST", "/api/v1/game/save", 90, {"file_name": copy.stem, "wait_for_write": True})
+        return copy.read_bytes().decode("utf-8")
+    finally:
+        copy.unlink(missing_ok=True)
+
+
+def reload(text: str) -> None:
+    """Go on from a changed copy of the open game, paused. Nothing is left on disk."""
+    copy = _file(f"peek {LOADING}")
+    try:
+        copy.write_bytes(text.encode("utf-8"))
+        _post("/api/v1/game/load", {"file_name": copy.stem, "check_version": False, "skip_mod_mismatch": True,
+                                    "wait_for_completion": True}, threading.Event(), "load the colony again")
+        _settled(threading.Event())
+        for _ in range(20):  # it refuses orders for a moment after loading
+            try:
+                engine.game("POST", "/api/v1/game/speed?speed=0", 3)
+                break
+            except httpx.HTTPError:
+                time.sleep(0.5)
+    finally:
+        copy.unlink(missing_ok=True)
+
+
+@contextmanager
+def _prepared(name: str, title: str) -> Iterator[str]:
+    """The save to load: the same one, or a passing copy of it with what the AI needs and the mod has no switch for.
+
+    Manual work priorities: with them off, as in any new game, RimWorld ignores the numbers 1 to 4 and reports every job as
+    3, so the AI could not decide what each colonist does first. And a name for the colony: without one, from the fourth day
+    on, a window asks for it every 1000 ticks and stops the clock in the middle of the turns.
     """
     for left in SAVES.glob(f"*{LOADING}.rws"):  # the app was killed while loading
         left.unlink(missing_ok=True)
     data = _file(name).read_bytes()
     on, off = b"<useWorkPriorities>True</useWorkPriorities>", b"<useWorkPriorities>False</useWorkPriorities>"
-    if on in data or b"<playSettings>" not in data:
+    original = data
+    if on not in data:
+        data = data.replace(off, on, 1) if off in data else data.replace(b"<playSettings>", b"<playSettings>" + on, 1)
+    data = _named(data, title)
+    if data == original:
         yield name
         return
     copy = _file(f"{name} {LOADING}")
-    copy.write_bytes(data.replace(off, on, 1) if off in data else data.replace(b"<playSettings>", b"<playSettings>" + on, 1))
+    copy.write_bytes(data)
     try:
         yield copy.stem
     finally:
@@ -289,7 +338,7 @@ def load(name: str, say: Say, stop: threading.Event) -> Loaded:
             SAVES.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, _file(TEST))
         say("Loading the test colony...")
-    with _with_priorities(name or TEST) as file:
+    with _prepared(name or TEST, name or TEST_TITLE) as file:
         _post("/api/v1/game/load", {"file_name": file, "check_version": False, "skip_mod_mismatch": True,
                                     "wait_for_completion": True}, stop, f"load '{name or TEST_TITLE}'")
         population, day = _settled(stop)

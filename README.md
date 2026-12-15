@@ -67,6 +67,11 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   which got solved.
 - **Not everything is for hunting.** Agents can tame the animals that are worth keeping, and win over the wild people who
   wander in. A colonist follows the animal and tries with the game's own odds, for as many turns as it takes.
+- **A room for each thing.** The agents can turn a free lot or a room into a kitchen, a dining room, a hospital, a workshop
+  or any other kind of room the game knows, with the furniture placed where it fits and can be used. Each turn they see what
+  every room is and what the base lacks.
+- **Prisoners who join.** An enemy who falls can be captured and taken to a cell, where a warden feeds them and invites them
+  to join, with the game's own times and odds. Beds for prisoners and patients are set by the harness, since the mod can't.
 - **Quiet turns.** When everybody has work and nothing is wrong, the chief may order nothing: the team is not asked and the
   game runs four times longer, unless something happens.
 - **Crafting and reserves.** Agents order workbenches to make things, meals included: a fixed amount, or "keep 10 in

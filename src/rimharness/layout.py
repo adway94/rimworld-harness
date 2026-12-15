@@ -61,6 +61,7 @@ _stuff: dict[Cell, str] = {}  # what the AI asked each plan to be made of
 _rock: set[Cell] = set()
 _floors: set[Cell] = set()
 _laying: dict[Cell, str] = {}  # floors ordered, not laid yet
+_uses: dict[Cell, str] = {}  # what the room around a cell is meant for
 _scanned: list[bool] = []  # whether this run looked for plans of its own already
 _people: dict[str, Cell] = {}
 _blocks: list[tuple[int, int, int]] = []  # x, z, columns: two rows of lots with a hall between
@@ -219,6 +220,8 @@ def _read(center: Cell) -> None:
 
     saved = next((m for m in _kept() if _same(m["map"])), {})
     _blocks[:] = [tuple(b) for b in saved.get("blocks", [])]
+    _uses.clear()
+    _uses.update({(x, z): what for x, z, what in saved.get("uses", [])})
     _stuff.clear()
     _stuff.update({(x, z): stuff[0] for x, z, _, *stuff in saved.get("plans", []) if stuff})
     waiting = {(x, z): d for x, z, d, *_ in saved.get("plans", []) if _built.get((x, z)) != d and (x, z) not in frames}
@@ -271,7 +274,25 @@ def _kept() -> list[dict[str, Any]]:
 def _save() -> None:
     others = [m for m in _kept() if not _same(m["map"])][-19:]
     engine.write_json(FILE, [*others, {"map": _map(), "blocks": _blocks, "plans": [[*c, d, material(c)] for c, d in _plans.items()],
-                                 "floors": [[*c, d] for c, d in _laying.items()], "leaving": sorted(_leaving), "unwanted": sorted(_unwanted)}])
+                                 "floors": [[*c, d] for c, d in _laying.items()], "leaving": sorted(_leaving), "unwanted": sorted(_unwanted),
+                                 "uses": [[*c, what] for c, what in _uses.items()]}])
+
+
+def meant(cells: set[Cell], what: str) -> None:
+    """Remember what a room is for."""
+    for c in cells & _uses.keys():
+        del _uses[c]
+    _uses[min(cells)] = what
+    _save()
+
+
+def ordered(name: str, cells: Iterable[Cell], stuff: str) -> None:
+    """Remember a plan that was placed without `building`."""
+    for c in cells:
+        _plans[c], _stuff[c] = name, stuff
+        _leaving.discard(c)
+        _unwanted.discard(c)
+    _save()
 
 
 def plans() -> list[tuple[Cell, str]]:
@@ -372,7 +393,9 @@ def _where(room: dict[str, Any]) -> str:
 
 def _state_of(room: dict[str, Any]) -> str:
     """One room against the minimum: closed, with a door, lit and with something in it."""
-    things = ", ".join(f"{d} x{n}" if n > 1 else d for d, n in sorted(room["things"].items()))
+    waiting = {d for c, d in _plans.items() if c in room["cells"]} - {d for c, d in _built.items() if c in room["cells"]}
+    things = ", ".join((f"{d} x{n}" if n > 1 else d) + (" (ordered, not built)" if d in waiting else "")
+                       for d, n in sorted(room["things"].items()))
     lacks = []
     if room["missing"]:
         lacks.append(f"walls or doors still to build: {len(room['missing'])}")
@@ -478,7 +501,7 @@ def room(params: dict[str, Any]) -> dict[str, Any]:
         new |= {best} - doors
     add = {c: "Door" if c in new else "Wall" for c in edge if c in new or (c not in there and c not in _rock)}
     if not add:
-        raise ValueError(f"{lot or 'that room'} stands or is ordered, nothing to add: furnish it")
+        raise ValueError(f"{lot or 'that room'} stands or is ordered, nothing to add: furnish makes it a kitchen, a bedroom or any other")
     stuff = str(params.get("stuff_def") or "WoodLog")
     _plans.update(add)
     _stuff.update(dict.fromkeys(add, stuff))

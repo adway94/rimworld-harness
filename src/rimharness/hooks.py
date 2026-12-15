@@ -3,7 +3,7 @@
 import asyncio
 from typing import Any
 
-from rimharness import alerts, control, goals, guides, layout, sites, stock, supply, taming, watch
+from rimharness import alerts, control, goals, guides, layout, places, prison, sites, stock, supply, taming, watch
 from rimharness.agents import refresh
 from rimharness.chief import quiet, review
 from rimharness.control import turn
@@ -13,7 +13,7 @@ from rimharness.prompts import extend, receive
 from rimharness.sites import place
 from rimharness.stock import available, craft
 
-__all__ = ["attack", "available", "building", "craft", "demolish", "equip", "extend", "floor", "marked", "place", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "wait"]
+__all__ = ["attack", "available", "building", "capture", "craft", "demolish", "equip", "extend", "floor", "furnish", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "wait"]
 
 QUIET = 4  # times longer that the game runs in a quiet turn
 
@@ -26,6 +26,7 @@ async def survey(state: Any) -> Any:
     await supply.survey(state)
     alerts.survey(state)
     await taming.survey(state.colony.tick)
+    await prison.survey()
     await asyncio.to_thread(guides.look_up, state.colony.tick)
     control.report("colony", tick=state.colony.tick, date=await asyncio.to_thread(goals.date), food=state.resources.food,
                    wood=state.resources.wood, people={c.colonist_id: c.name for c in state.colonists})
@@ -40,6 +41,7 @@ async def wait(seconds: float, pause_game: Any) -> None:
 
 def _meanwhile() -> str:
     taming.step()
+    prison.step()
     return watch.trouble()
 
 
@@ -57,6 +59,18 @@ async def equip(params: dict[str, Any]) -> None:
 
 async def tame(params: dict[str, Any]) -> None:
     await asyncio.to_thread(taming.tame, params)
+
+
+async def capture(params: dict[str, Any]) -> None:
+    await asyncio.to_thread(prison.capture, params)
+
+
+async def prisoner(params: dict[str, Any]) -> None:
+    await asyncio.to_thread(prison.prisoner, params)
+
+
+async def furnish(params: dict[str, Any]) -> None:
+    await asyncio.to_thread(places.furnish, params)
 
 
 async def floor(params: dict[str, Any]) -> None:

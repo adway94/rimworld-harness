@@ -264,6 +264,10 @@ class HarnessApp(App[None]):
             self.say(f"⚠ {e['reason']}: the next turn starts now", "bold yellow")
         elif kind == "tamed":
             self.say(f"♥ {e['who']} won over {e['what']} after {e['tries']} attempts", "green")
+        elif kind == "captured":
+            self.say(f"♥ {e['who']} took {e['what']} prisoner; they will be invited to join", "green")
+        elif kind == "beds_set":
+            self.say("· The game was loaded again to set beds or prisoners, which the mod can't do", "grey62")
         elif kind == "supply":
             self.on_supply(e["needs"])
         elif kind == "alerts":

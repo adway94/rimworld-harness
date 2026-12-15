@@ -1027,10 +1027,19 @@ def test_without_a_chief_everyone_sets_work_again(sandbox: Path, monkeypatch: py
 def test_manual_priorities_are_on_without_touching_the_save(sandbox: Path, text: str, expected: str | None) -> None:
     games.SAVES.mkdir()
     (games.SAVES / "Mine.rws").write_bytes(text.encode())
-    with games._with_priorities("Mine") as name:
+    with games._prepared("Mine", "Mine") as name:
         assert (name != "Mine") == bool(expected)
         assert (games.SAVES / f"{name}.rws").read_bytes().decode() == (expected or text)
     assert [(p.name, p.read_bytes().decode()) for p in games.SAVES.iterdir()] == [("Mine.rws", text)]
+
+
+def test_a_colony_without_a_name_gets_one_and_the_clock_does_not_stop() -> None:
+    save = (b'<li><def>PlayerColony</def>\n\t<loadID>11</loadID></li><li Class="Settlement"><faction>Faction_0</faction>'
+            b'<nameInt>Palmston</nameInt></li><li Class="Settlement"><faction>Faction_11</faction><nameInt>Colony</nameInt></li>')
+    named = games._named(save, "Fish & chips (AI)")
+    assert b"<def>PlayerColony</def>\n\t<name>Fish &amp; chips</name>\n\t<loadID>11</loadID>" in named
+    assert named.count(b"<namedByPlayer>True</namedByPlayer>") == 1 and b"Colony</nameInt><namedByPlayer>" in named
+    assert games._named(named, "Other") == named  # the player's own name stays
 
 
 @pytest.mark.parametrize(("job", "params", "sent"), [
@@ -1581,3 +1590,149 @@ def test_a_wild_person_is_told_from_a_visitor(zoo: dict) -> None:
     assert "- Wild person Fizz: target 80, 188 cells away, wildness 75%, asks for Animals 7; joins as one more colonist" in taming.text()
     assert sum(a["kind"] == taming.WILD for a in taming._around.values()) == 1
     assert "target" not in taming.text(False) and "resource_manager orders it" in taming.text(False)
+
+
+def _person(i: int, down: bool = False, guest: str = "") -> str:
+    """One person as a saved game keeps them, five tabs deep like the things of a map."""
+    t = "\t" * 5
+    state = f"{t}\t\t<healthState>Down</healthState>\n" if down else ""
+    held = f"{t}\t<guest>\n{t}\t\t<guestStatus>Prisoner</guestStatus>{guest}\n{t}\t</guest>\n" if guest else ""
+    return (f'{t}<thing Class="Pawn">\n{t}\t<def>Human</def>\n{t}\t<id>Human{i}</id>\n{t}\t<healthTracker>\n{state}'
+            f"{t}\t</healthTracker>\n{held}{t}</thing>\n")
+
+
+def _bed(i: int, x: int, z: int) -> str:
+    t = "\t" * 5
+    return f'{t}<thing Class="Building_Bed">\n{t}\t<def>Bed</def>\n{t}\t<id>Bed{i}</id>\n{t}\t<pos>({x}, 0, {z})</pos>\n{t}</thing>\n'
+
+
+@pytest.fixture
+def jail(watched: dict, monkeypatch: pytest.MonkeyPatch) -> dict:
+    """A base whose lot A1 is a closed room with two beds, Vivo and Bob, and the saved game as text."""
+    from rimharness import prison
+
+    for name, value in (("_fallen", {}), ("_held", {}), ("_cells", {}), ("_asked", {}), ("_tasks", {}), ("_set", set())):
+        monkeypatch.setattr(prison, name, value)
+    world = Ground(monkeypatch)
+    layout._look((60, 60))
+    world.order(lot="A1")
+    world.build()
+    room = {n: r for n, r, _ in layout._lots()}["A1"]
+    bed = (room[0] + 2, room[1] + 2)
+    world.stands += [("Bed", *bed), ("Bed", bed[0], bed[1] + 1), ("Bed", bed[0] + 2, bed[1]), ("Bed", bed[0] + 2, bed[1] + 1)]
+    layout._look((60, 60))
+    watch._people[:] = [{"id": 1, "name": "Vivo", "at": (10, 10), "skills": {"social": 9}},
+                        {"id": 2, "name": "Bob", "at": (12, 10), "skills": {"social": 3}}]
+    loyal = "<interactionMode>MaintainOnly</interactionMode><resistance>9.5</resistance><recruitable>False</recruitable>"
+    state = {"save": _bed(7, *bed) + _person(1) + _person(2) + _person(40, down=True) + _person(41) + _person(50, guest=loyal),
+             "loads": [], "posts": [], "at": {1: (10, 10), 2: (12, 10), 40: (30, 10), 41: (31, 10), 50: (33, 10), 60: (5, 5)}}
+    monkeypatch.setattr(games, "peek", lambda: state["save"])
+    monkeypatch.setattr(games, "reload", lambda text: (state["loads"].append(text), state.update(save=text)))
+    plain = engine.game
+
+    def game(method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
+        if method == "POST" and "pawn/" in path:
+            state["posts"].append((path.rsplit("/", 1)[1], body))
+            return None
+        place = lambda i: {"x": state["at"][i][0], "y": 0, "z": state["at"][i][1]}  # noqa: E731
+        if "map/animals" in path:
+            return [{"id": 60, "def": "Hare", "position": place(60)}]
+        if "map/pawns" in path or path.endswith("/colonists"):
+            names = {1: "Vivo", 2: "Bob", 40: "Kopp", 41: "Yang", 50: "Roach", 60: "Hare"}
+            return [{"id": i, "name": names[i], "position": place(i)} for i in state["at"] if not path.endswith("/colonists") or i < 10]
+        return plain(method, path, timeout, body)
+
+    monkeypatch.setattr(engine, "game", game)
+    state["cells"] = next(r["cells"] for r in layout._seen["rooms"] if r["name"] == "A1")
+    return state
+
+
+def test_prison_beds_are_set_once_and_the_fallen_are_captured(jail: dict, sandbox: Path) -> None:
+    from rimharness import prison
+
+    prison._look()
+    assert jail["loads"] == [] and prison._fallen.keys() == {40} and prison._held[50]["loyal"]  # nothing to set yet
+    said = prison.text()
+    assert "- Kopp (target 40) at x=30,z=10" in said and "no free prison bed: furnish" in said
+    assert "- Roach (target 50), health 100%, only held: loyal to their own people, will never join" in said
+    assert "Best Social: Vivo 9, Bob 3." in said
+    with pytest.raises(ValueError, match="no free prison bed: furnish"):
+        prison.capture({"colonist_id": 1, "target": 40})
+
+    layout.meant(jail["cells"], "PrisonCell")
+    prison._look()
+    assert len(jail["loads"]) == 1 and "\t" * 6 + "<forOwnerType>Prisoner</forOwnerType>\n" + "\t" * 5 + "</thing>" in jail["save"]
+    prison._look()
+    assert len(jail["loads"]) == 1  # the same beds are not set again
+    with pytest.raises(ValueError, match="41 is not somebody down who can be captured. There are: Kopp 40"):
+        prison.capture({"colonist_id": 1, "target": 41})
+    with pytest.raises(ValueError, match="never join: release or keep"):
+        prison.prisoner({"target": "roach", "do": "recruit"})
+
+    prison.capture({"colonist_id": 1, "target": "Kopp"})
+    prison.step()
+    assert jail["posts"][0][1]["job_def"] == "Goto" and "GOING TO CAPTURE: Vivo after Kopp." in prison.text()
+    prison.step()
+    assert len(jail["posts"]) == 2  # not closer: the order again
+    jail["at"][1] = (29, 10)
+    prison.step()
+    assert jail["posts"][2] == ("faction", {"pawn_id": 40, "make_prisoner": True}) and not prison._tasks
+    assert engine.Tail(sandbox / "harness.jsonl").read()[-1]["kind"] == "captured"
+
+    taken = "<interactionMode>MaintainOnly</interactionMode><resistance>12</resistance><recruitable>True</recruitable>"
+    jail["save"] = jail["save"].replace(_person(40, down=True), _person(40, guest=taken))
+    prison.prisoner({"target": 50, "do": "release"})
+    prison._look()
+    assert jail["save"].count("<interactionMode>AttemptRecruit<") == 1 and "<interactionMode>Release<" in jail["save"]
+    assert "- Kopp (target 40), health 100%, being invited to join: resistance 12.0" in prison.text()
+
+    layout.meant(jail["cells"], "Bedroom")  # the room has another use now
+    prison._look()
+    assert "forOwnerType" not in jail["save"]
+
+
+def test_a_room_gets_the_furniture_of_its_kind_where_it_fits(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import places
+
+    world = Ground(monkeypatch)
+    sizes = {"FueledStove": "3x1", "ElectricStove": "3x1", "Shelf": "2x1", "Table2x2c": "2x2", "Table1x2c": "1x2"}
+    extra = {"ElectricStove": "; power uses 350W", "DiningChair": "; needs Construction 4"}
+    monkeypatch.setattr(knowledge, "facts", lambda names: [
+        f"{names[0]} [Building]; size {sizes.get(names[0], '1x1')}; cost 20 of stuff (Woody){extra.get(names[0], '')}"])
+    watch._people[:] = [{"id": 1, "name": "Vivo", "at": (10, 10), "skills": {"construction": 3}}]
+    sent = []
+    plain = world.game
+
+    def game(method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
+        if method == "POST" and "blueprint" in path and body["blueprint"]["buildings"]:
+            sent.append(body)
+            world.plans |= {(body["position"]["x"] + b["rel_x"], body["position"]["z"] + b["rel_z"]): b["def_name"]
+                            for b in body["blueprint"]["buildings"]}
+            return {}
+        return plain(method, path, timeout, body)
+
+    monkeypatch.setattr(engine, "game", game)
+    layout._look((60, 60))
+    with pytest.raises(ValueError, match="no kind of room 'Spa'. Kinds: Bedroom"):
+        places.furnish({"room": "A1", "as": "Spa"})
+    places.furnish({"room": "a1", "as": "kitchen"})
+    walls, pieces = sent[0]["blueprint"]["buildings"], sent[1]["blueprint"]["buildings"]
+    assert len(walls) == 24 and [p["def_name"] for p in pieces] == ["FueledStove", "Shelf", "TorchLamp"]  # no power: not electric
+    stove = pieces[0]
+    rect = {n: r for n, r, _ in layout._lots()}["A1"]
+    front = places._front((stove["rel_x"], stove["rel_z"]), stove["rotation"])
+    assert rect[0] < front[0] < rect[2] and rect[1] < front[1] < rect[3]  # somebody can stand at it
+    taken = [c for p in pieces for c in layout.footprint(p["rel_x"], p["rel_z"], layout._size(p["def_name"]), p["rotation"])]
+    assert len(taken) == len(set(taken)) == 6 and front not in taken
+    layout._look((60, 60))
+    assert "FueledStove (ordered, not built), Shelf (ordered, not built)" in layout.text(True)
+    assert "WHAT THE ROOMS ARE: Kitchen A1." in places.text(False) and "DiningRoom, eating at a table" in places.text(False)
+
+    places.furnish({"room": "A2", "as": "dining room"})
+    table, *seats = sent[-1]["blueprint"]["buildings"][:-1]
+    assert table["def_name"] == "Table2x2c" and [s["def_name"] for s in seats] == ["Stool"] * 4  # chairs ask for Construction 4
+    around = {n for c in layout.footprint(table["rel_x"], table["rel_z"], (2, 2), table["rotation"]) for n in layout._sides(c)}
+    assert all((s["rel_x"], s["rel_z"]) in around for s in seats)
+    layout._look((60, 60))
+    with pytest.raises(ValueError, match="A2 got nothing new as DiningRoom: it has all its furniture"):
+        places.furnish({"room": "A2", "as": "DiningRoom"})

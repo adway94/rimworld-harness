@@ -49,6 +49,8 @@ parallel → merge their actions → send them → run the game for `interval` s
 | `history.py` | Reads the files of a run into turns: times, tokens, orders. The live screen and `/turns` share it |
 | `supply.py` | What the ordered buildings still need, and the agent who gets it |
 | `stock.py` | What the colony really has, suggested reserves, and the `craft` action |
+| `places.py`, `rooms.json` | The kinds of room and their furniture, and the `furnish` action that makes a room whole |
+| `prison.py` | Prison and hospital beds, the fallen, the prisoners, and the `capture` and `prisoner` actions |
 | `taming.py` | Which animals and wild people can be won over, and the `tame` action that goes on while the game runs |
 | `help.py` | Every command by topic, for `/help` and for completing: a new command goes here and in the README |
 | `alerts.py` | The game's alerts: what each means, which agent answers it and which got solved |
@@ -100,14 +102,19 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
 - RLE took priority 1 as the most urgent and never told the model, which wrote 10 on emergencies: in every conflict the
   least important order won. Now 10 is the most urgent, and the prompt says so.
 - A new game has manual work priorities off: the game then ignores the numbers 1 to 4 and reports 3 for everything. So
-  no order about who does what first had any effect. `games._with_priorities` turns them on when loading.
+  no order about who does what first had any effect. `games._prepared` turns them on when loading.
 - The mod counts only human enemies and its creatures have no name, and RLE reads every past incident as a threat with 0
   enemies: a mad squirrel nearly killed a colony while the defense agent said all was calm. `watch.survey` replaces the
   threats with the attackers that wounds and letters give away. Drafting somebody unarmed does not fight; `AttackMelee` does.
 - The game drops a direct `Tame` job: it wants the animal marked, and the mod cannot mark it. Following it with the job `Follow`
   and forcing the interaction `TameAttempt` up close works, with the real odds. Forcing it skips the skill the game asks for and
-  the 12 hours between attempts, so `taming.py` keeps both. `map/animals` gives z as y. A prison bed cannot be set through the
-  mod, so a prisoner walks away: capturing is still missing.
+  the 12 hours between attempts, so `taming.py` keeps both. `map/animals` gives z as y.
+- The mod cannot set a bed for prisoners or patients, nor what to do with a prisoner, and does not say who is down; the saved
+  game has all of it. `prison.py` saves a passing copy between turns, changes it and loads it, only when there is something to
+  set. `games.peek` and `games.reload` leave nothing on disk. Forcing `RecruitAttempt` would skip the game's rules: the
+  harness sets the prisoner to be recruited and the wardens do the rest.
+- A colony without a name stops the clock every 1000 ticks from the fourth day on, with a window that asks for one. The
+  passing copy that `games.load` makes names it after the save, if the player did not.
 - Loading saves many times in a row may bring the game down. Real checks load once or twice.
 - `give` creates the item in the receiver's hands; the stock does not go down. The mod has no real delivery.
 - Reasoning models spend tokens thinking: too low a `max_tokens` gives empty answers.

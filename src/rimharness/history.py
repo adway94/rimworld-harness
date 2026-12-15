@@ -18,7 +18,7 @@ ACTIONS = {
     "work_priority": "work priorities", "blueprint": "build", "room": "build room", "growing_zone": "growing zone",
     "stockpile_zone": "stockpile", "designate_area": "designate", "research_target": "research",
     "time_assignment": "schedule", "bed_rest": "bed rest", "job_assign": "assign job", "give": "give item",
-    "demolish": "demolish room", "attack": "attack", "equip": "take weapon", "tame": "tame", "floor": "lay floor in",
+    "demolish": "demolish room", "attack": "attack", "equip": "take weapon", "tame": "tame", "floor": "lay floor in", "furnish": "furnish", "capture": "capture", "prisoner": "prisoner",
 }
 
 
@@ -27,6 +27,10 @@ def describe(kind: str, params: dict[str, Any], who: str = "") -> str:
     what = next((params[k] for k in ("def_name", "item", "lot", "room", "project", "plant_def", "type") if params.get(k)), "")
     if kind == "floor" and params.get("room") and params.get("def_name"):
         what = f"{params['room']}: {params['def_name']}"
+    if kind == "prisoner":
+        what = f"{params.get('target')}: {params.get('do') or 'recruit'}"
+    if kind == "furnish":
+        what = f"{params.get('room') or params.get('lot')} as {params.get('as')}"
     if kind == "craft":
         what = f"{what}, keep {params['keep']}" if params.get("keep") is not None else f"{what} x{params.get('count') or 1}"
     return f"{ACTIONS.get(kind, kind)} {what}".strip() + (f" → {who}" if who else "")

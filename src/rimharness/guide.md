@@ -71,10 +71,6 @@ Draft only during the fight and undraft right after: drafted people neither eat 
 mad animal attack manhunter squirrel rat bite fight
 A mad animal chases people until it dies. Small ones, such as squirrels and rats, are easy: send one or two healthy people to attack it at once, with any blade at hand, and treat their wounds later. Leaving it alone is what kills colonies, since it bites one person after another, the wounded in bed too. Against big ones or a whole pack keep everyone inside with the doors closed, and shoot from behind them.
 
-## Prisoners and new people
-prisoner prison jail recruit warden colonist capture population
-A prison is a closed room with a bed set for prisoners, away from weapons. Feed and heal them, and a warden with good social skill recruits them in time. More people is more work done, but every one needs a bed and 25 more cells of crops before arriving.
-
 ## Work that gets done
 work priority priorities job idle skill passion assign hauling
 Each colonist needs two or three jobs at 1 or 2 and the rest lower, not everything at 1. Match jobs to skill and to passion, which makes them learn faster. Somebody must haul and clean, or the base drowns in its own things. Leave a plan alone for a few days: changing it every few hours finishes nothing. Idle people mean there are no orders to fulfil, not that the numbers are wrong.
@@ -134,3 +130,31 @@ Dirt brings food poisoning in the kitchen and infection in the hospital, and low
 ## Bad events
 eclipse solar flare fallout toxic blight cold snap event emergency
 Solar flare: everything electric stops for a day or so; keep food that does not spoil. Toxic fallout: everybody under a roof, work indoors. Blight: cut the sick plants at once, it spreads. Cold snap or heat wave: look after crops and people first.
+
+## What each room is for
+room role furnish kitchen hospital bedroom mood dining
+A closed, roofed room takes its role from what stands in it, and some of those roles give mood. Two uses in one room leave the strongest only, so one use per room works best. First worth having: a place to sleep, a storeroom, a kitchen, a dining room, then a hospital, a recreation room, a laboratory, a workshop. The order furnish, as {"room": "A1", "as": "Kitchen"}, puts the furniture a room lacks where it fits, and builds the walls too if A1 is a free lot.
+
+## A hospital
+hospital medical bed clean surgery infection medicine
+Beds must be marked medical for the room to count as a hospital; furnish as Hospital marks them by itself later, once they are built. Two medical beds are enough for five people; an ordinary bed works, the hospital bed needs research, steel and components. Cleanliness lowers infection and raises surgery success; a floor of any kind is cleaner than soil, and light matters to the doctor. Keep it near the medicine, and keep animals out.
+
+## A prison and recruiting
+prison cell capture warden recruit prisoner food
+Order furnish as PrisonCell before an attack: capturing needs a cell with a free bed, and the beds mark themselves for prisoners later. Capture the fallen with the order capture; they bleed, so treat them quickly. A warden feeds them and talks: talks lower resistance, and at zero the next talk brings them into the colony. Each prisoner eats as much as a colonist. Keep a door on the cell and no weapons inside. Capture only enemies: taking a visitor angers their people.
+
+## Kitchen and storeroom
+kitchen stove storeroom shelf dirt poison cold
+Dirt in the room of the stove makes food poisoning more likely, so keep it clean and put the butcher table in another room: it gets dirty. Keep the store of ingredients near the stove, then the cook walks less. Shelves do not stop food from rotting, only cold does. A roof stops things from wearing out in the rain, and a shelf holds more than the same cells of floor.
+
+## Laboratory and workshop
+laboratory workshop research bench light dirt cabinet
+Research speed goes up in a clean room, so put no dirty work there: no butchering or stone cutting. The simple research bench needs no power. Workbenches need light, since people work slower in the dark, and a tool cabinet near a workbench makes the work faster. The stonecutter's table and the smithy make dirt, so keep their material in a stockpile beside them.
+
+## Barn and tomb
+barn animal tomb corpse grave sarcophagus bury
+Animal beds are for the animals of the colony. Animals make dirt, so keep them out of kitchens, hospitals and bedrooms; a barn is worth it with three animals or more, or where winters are cold. Corpses upset people who see them, so bury them soon. A grave outdoors is enough in the first season; a sarcophagus in a closed room is better, and can wait until somebody builds well at Construction 5.
+
+## Rooms of the expansions
+throne altar nursery classroom containment expansion
+Build these only when the colony has somebody who needs them. Royalty wants a throne room for a colonist with a title. Ideology wants an altar room for the rituals. Biotech wants a nursery for babies and a classroom for children. Anomaly wants a containment cell for entities, far from the bedrooms. If nobody in the colony has a title, a baby or an entity, spend no material on them.
