@@ -127,6 +127,30 @@ def game(method: str, path: str, timeout: float = 4, body: dict[str, Any] | None
     return r.json().get("data")
 
 
+def game_full(method: str, path: str, timeout: float = 4, body: dict[str, Any] | None = None) -> Any:
+    """The whole answer, with the game's warnings."""
+    r = httpx.request(method, GAME + path, timeout=timeout, trust_env=False, json=body)
+    r.raise_for_status()
+    return r.json()
+
+
+_routes: set[str] = set()  # what the installed RIMAPI serves, once it answered
+
+
+def offers(path: str) -> bool:
+    """Whether the installed RIMAPI serves this route. Newer versions hand items over, set beds and prisoners and dismiss
+    letters; with an older one the harness keeps its slower ways."""
+    if not _routes:
+        try:
+            listed = (game("GET", "/api/v1/dev/endpoints", 10) or {}).get("endpoints") or []
+            _routes.update({str(e.get("path")) for e in listed if isinstance(e, dict)} or {"-"})
+        except httpx.HTTPStatusError:
+            _routes.add("-")  # it answered without a list: an old version
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return False  # not up yet: ask again later
+    return path in _routes
+
+
 def pause_game() -> None:
     try:
         game("POST", "/api/v1/game/speed?speed=0", 3)

@@ -74,7 +74,8 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
   or any other kind of room the game knows, with the furniture placed where it fits and can be used. Each turn they see what
   every room is and what the base lacks.
 - **Prisoners who join.** An enemy who falls can be captured and taken to a cell, where a warden feeds them and invites them
-  to join, with the game's own times and odds. Beds for prisoners and patients are set by the harness, since the mod can't.
+  to join, with the game's own times and odds. Beds for prisoners and patients are set like the bed's own buttons; with an
+  older RIMAPI the harness sets them in a passing copy of the game.
 - **Tools to ask while thinking.** An agent may ask what a building costs and what it still lacks, what a build menu
   offers now, how much of an item there is, where a free rectangle fits, what the ground of an area is, where a lot, room
   or colonist is, who is best at a skill, and where to cut wood or mine. Code answers with numbers: the agents write less
@@ -123,6 +124,16 @@ The AI writes in the language RimWorld is set to, so that names match the screen
 
 - Windows and RimWorld with the Harmony and [RIMAPI](https://github.com/IlyaChichkov/RIMAPI) mods enabled.
   Turn on "run in background" in the game options.
+- The harness works with RIMAPI 2.0. A newer RIMAPI with endpoints for agents (not released yet) lets the AI do more,
+  and the harness finds out by itself which version is installed:
+
+  | With a newer RIMAPI | With RIMAPI 2.0 |
+  | --- | --- |
+  | Hands over what a quest's beggars ask for (`give`) | Says in its summary what to hand over, for the player |
+  | Sets prison and hospital beds and what to do with a prisoner, each turn | Sets them in a passing copy of the game, loaded again |
+  | Captures with the game's own job | Walks to the fallen and makes them a prisoner |
+  | Marks animals to tame; the game's handlers do it | Follows the animal and forces each attempt, keeping the game's limits |
+  | Dismisses the letters done with, each turn | Dismisses them now and then, in the passing copy |
 - Python 3.14 or newer.
 - A model server with at least 32K tokens of context per request. More parallel slots mean faster turns.
 

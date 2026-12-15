@@ -355,6 +355,93 @@ def test_prison_beds_are_set_once_and_the_fallen_are_captured(jail: dict, sandbo
     assert "forOwnerType" not in jail["save"]
 
 
+def test_a_recent_mod_sets_beds_and_prisoners_and_captures_with_the_game_s_own_job(jail: dict, sandbox: Path,
+                                                                                   monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import prison
+
+    posts: list = []
+    kind = {1: {"is_colonist": True}, 2: {"is_colonist": True}, 40: {"is_downed": True}, 41: {}, 60: {"is_animal": True},
+            50: {"prisoner": {"resistance": 9.5, "recruitable": False, "interaction_mode": "MaintainOnly"}}}
+    names = {1: "Vivo", 2: "Bob", 40: "Kopp", 41: "Yang", 50: "Roach", 60: "Hare"}
+    before = engine.game
+
+    def game(method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
+        if method == "POST":
+            posts.append((path.rsplit("/", 1)[1], body))
+            return None
+        if "detailed?id=" in path:
+            return {"colonist_work_info": {"current_job": "Ingest"}}  # the game dropped the capture
+        if "map/pawns" in path:
+            return [{"id": i, "name": names[i], "health": 1, "position": {"x": x, "y": 0, "z": z}, **kind[i]}
+                    for i, (x, z) in jail["at"].items()]
+        if "map/buildings" in path:
+            return [{**b, "id": 900 + n} for n, b in enumerate(before(method, path, timeout, body))]
+        return before(method, path, timeout, body)
+
+    monkeypatch.setattr(engine, "game", game)
+    monkeypatch.setattr(engine, "_routes", {prison.BEDS, prison.MODE, prison.CAPTURE})
+    prison._look()
+    assert prison._fallen.keys() == {40} and prison._held[50]["loyal"] and not posts and not jail["loads"]  # no passing copy
+
+    layout.meant(jail["cells"], "PrisonCell")
+    prison._look()
+    beds = [b for what, b in posts if what == "bed"]
+    assert beds and all(b["owner_type"] == "Prisoner" and not b["medical"] for b in beds) and not jail["loads"]
+    prison._look()
+    assert len(posts) == len(beds)  # the same beds are not set again
+
+    prison.capture({"colonist_id": 1, "target": "Kopp"})
+    assert posts[-1] == ("capture", {"pawn_id": 1, "target_pawn_id": 40})
+    for _ in range(prison.TRIES):  # the game keeps dropping it: asked again, then given up with its reason
+        prison.step()
+    assert [p for p in posts if p[0] == "capture"] == [("capture", {"pawn_id": 1, "target_pawn_id": 40})] * prison.TRIES
+    assert not prison._tasks and "the game dropped the order 3 times" in " ".join(games.oddities())
+    prison.capture({"colonist_id": 1, "target": "Kopp"})
+    kind[40] = {"prisoner": {"resistance": 12, "recruitable": True, "interaction_mode": "MaintainOnly"}}
+    prison.step()
+    assert not prison._tasks and engine.Tail(sandbox / "harness.jsonl").read()[-1]["kind"] == "captured"
+
+    prison.prisoner({"target": 50, "do": "release"})
+    prison._look()
+    assert ("interaction", {"pawn_id": 40, "mode": "AttemptRecruit"}) in posts and ("interaction", {"pawn_id": 50, "mode": "Release"}) in posts
+
+    layout.meant(jail["cells"], "Bedroom")  # the room has another use now
+    del posts[:]
+    prison._look()
+    assert len(posts) == len(beds) and all(b == ("bed", {**b[1], "owner_type": "Colonist", "medical": False}) for b in posts)
+
+
+def test_a_recent_mod_marks_the_animal_and_the_game_s_handlers_tame_it(zoo: dict, sandbox: Path,
+                                                                        monkeypatch: pytest.MonkeyPatch) -> None:
+    marked: list = []
+
+    def full(method: str, path: str, timeout: float = 4, body: dict | None = None) -> dict:
+        marked.append(body)
+        return {"success": True, "warnings": ["No animal in the area could be marked to tame"] if body["point_a"]["x"] == 20 else []}
+
+    monkeypatch.setattr(engine, "game_full", full)
+    monkeypatch.setattr(engine, "_routes", {"/api/v1/pawn/give-items"})
+    older = engine.game
+
+    def recent(method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
+        said = older(method, path, timeout, body)
+        if "animals" in path:  # a recent mod gives y 0 and z, an older one z as y
+            for a in said:
+                a["position"] = {"x": a["position"]["x"], "y": 0, "z": a["position"]["y"]}
+        return said
+
+    monkeypatch.setattr(engine, "game", recent)
+    taming._look(zoo["tick"])
+    assert taming._around[50]["at"] == (40, 10) and "give Handling to a good handler" in taming.text()
+    taming.tame({"colonist_id": 1, "target": 50})
+    assert marked == [{"map_id": 0, "type": "tame", "point_a": {"x": 40, "y": 0, "z": 10}, "point_b": {"x": 40, "y": 0, "z": 10}}]
+    taming.step()
+    assert not zoo["posts"]  # nobody is sent after it: the game does it
+    zoo["faction"] = "PlayerColony"
+    taming.step()
+    assert not taming._tasks and engine.Tail(sandbox / "harness.jsonl").read()[-1]["kind"] == "tamed"
+
+
 def test_weapons_are_a_reserve_with_the_best_gun_for_the_best_shooter(watched: dict, monkeypatch: pytest.MonkeyPatch) -> None:
     from rimharness import layout
 

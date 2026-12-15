@@ -114,9 +114,17 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
 - The mod counts only human enemies and its creatures have no name, and RLE reads every past incident as a threat with 0
   enemies: a mad squirrel nearly killed a colony while the defense agent said all was calm. `watch.survey` replaces the
   threats with the attackers that wounds and letters give away. Drafting somebody unarmed does not fight; `AttackMelee` does.
-- The game drops a direct `Tame` job: it wants the animal marked, and the mod cannot mark it. Following it with the job `Follow`
-  and forcing the interaction `TameAttempt` up close works, with the real odds. Forcing it skips the skill the game asks for and
-  the 12 hours between attempts, so `taming.py` keeps both. `map/animals` gives z as y.
+- The game drops a direct `Tame` job: it wants the animal marked, and RIMAPI 2.0 cannot mark it. Following it with the job
+  `Follow` and forcing the interaction `TameAttempt` up close works, with the real odds. Forcing it skips the skill the game asks
+  for and the 12 hours between attempts, so `taming.py` keeps both. RIMAPI 2.0's `map/animals` gives z as y, and its
+  `designate/area` answers success to a type it does not know: a newer mod is told by its other routes (`engine.offers`).
+- A newer RIMAPI (endpoints we wrote for it, not released yet) hands items over, sets beds and prisoners, says who is down, a prisoner or hostile, marks
+  animals to tame and dismisses letters. `engine.offers` reads which routes the installed mod serves; every module that uses
+  them keeps the RIMAPI 2.0 way too, and the tests run both (`engine._routes` is an older mod unless a test says otherwise).
+- A prison bed only counts inside a prison cell: a closed room whose beds are all for prisoners, which the room works out
+  when told. A Capture job with a bed the game does not accept is taken, then dropped at the pick-up without a word, and
+  asking again in a loop let the fallen bleed out. `pawn/capture` lets the game choose the bed and says why not; the
+  harness asks at most `prison.TRIES` times and passes the reason on.
 - The mod cannot set a bed for prisoners or patients, nor what to do with a prisoner, and does not say who is down; the saved
   game has all of it. `prison.py` saves a passing copy between turns, changes it and loads it, only when there is something to
   set. `games.peek` and `games.reload` leave nothing on disk. The same copy takes old letters and those of ended quests off the right side of the screen (`games.tidy_letters`) when the mod cannot; a mod with `/api/v1/letters` lets `letters.py` do it each turn. Forcing `RecruitAttempt` would skip the game's rules: the
@@ -124,8 +132,9 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
 - A colony without a name stops the clock every 1000 ticks from the fourth day on, with a window that asks for one. The
   passing copy that `games.load` makes names it after the save, if the player did not.
 - Loading saves many times in a row may bring the game down. Real checks load once or twice.
-- The mod has no real delivery: its inventory edit creates the item in the receiver's hands and the stock does not go
-  down. The `give` action that used it is gone; weapons go through `equip`, where the colonist walks to the gun.
+- RIMAPI 2.0 has no real delivery: its inventory edit creates the item in the receiver's hands and the stock does not go
+  down. `give` uses the newer mod's `pawn/give-items`, the game's own job; with RIMAPI 2.0 it says it cannot. Weapons go
+  through `equip`, where the colonist walks to the gun.
 - Reasoning models spend tokens thinking: too low a `max_tokens` gives empty answers. Some servers close the thinking
   early to leave room for the answer, with a sentence of their own: at 10000 the chief's thinking was cut every turn,
   mid-sum. Look for it in the thinking before blaming the model.

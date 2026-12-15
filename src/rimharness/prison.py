@@ -1,9 +1,10 @@
 """Prison and hospital beds, capturing the fallen and bringing prisoners into the colony.
 
-The mod cannot set a bed for prisoners or patients, nor choose what to do with a prisoner, and does not tell who is down. The
-saved game has it all. So between turns, with the game paused, the harness saves a passing copy, reads it, writes there what a
-player would click and loads it, which takes a few seconds and only happens when there is something to set. The rest is the
-game's own work: wardens carry, feed and recruit, with its odds and its times.
+A recent RIMAPI says who is down and who is a prisoner, sets beds and prisoners as the player's buttons do, and gives the
+game's own Capture job. An older one cannot: the saved game has it all, so between turns, with the game paused, the harness
+saves a passing copy, reads it, writes there what a player would click and loads it, which takes a few seconds and only
+happens when there is something to set. The rest is the game's own work: wardens carry, feed and recruit, with its odds and
+its times.
 """
 
 from __future__ import annotations
@@ -36,6 +37,9 @@ _tasks: dict[int, dict[str, Any]] = memory.keep({}, "prison._tasks")  # who goes
 _set: set[tuple[str, Cell]] = memory.keep(set(), "prison._set")
 _quiet: list[int] = memory.keep([0], "prison._quiet")  # turns since the last passing copy: the letters pile up meanwhile
 TIDY = 10  # turns: then a copy is made only to take the old letters off the screen  # beds already seen with the use of their room
+BEDS, MODE, CAPTURE = "/api/v1/things/bed", "/api/v1/pawn/prisoner/interaction", "/api/v1/pawn/capture"  # a recent RIMAPI
+TRIES = 3  # capture orders the game cancels before the harness stops asking and says why
+_beds_set: dict[int, list[Any]] = memory.keep({}, "prison._beds_set")  # bed: [owner type, medical] set through the mod
 
 
 # ---------------------------------------------------------------- the saved game
@@ -84,6 +88,43 @@ def _people(text: str, names: dict[int, dict[str, Any]]) -> str:
     return PERSON.sub(one, text)
 
 
+def live() -> bool:
+    """Whether the mod does it all, without passing copies."""
+    return engine.offers(BEDS) and engine.offers(MODE) and engine.offers(CAPTURE)
+
+
+def _look_live(uses: dict[Cell, str]) -> None:
+    for p in engine.game("GET", "/api/v1/map/pawns?map_id=0", 20) or []:
+        if p.get("is_colonist") or p.get("is_animal") or watch._at(p)[0] < 0:
+            continue  # off the map: in a pod still falling, a casket or a caravan
+        i, who = int(p["id"]), {"name": str(p.get("name")), "at": watch._at(p), "health": float(p.get("health", 1))}
+        if held := p.get("prisoner"):
+            mode, loyal = str(held.get("interaction_mode") or ""), held.get("recruitable") is False
+            wanted = MODES.get(_asked.pop(i, ""), mode)
+            if loyal and wanted == MODES["recruit"]:
+                wanted = mode
+            if wanted != mode:
+                engine.game("POST", MODE, 10, {"pawn_id": i, "mode": wanted})
+            _held[i] = {**who, "resistance": float(held.get("resistance") or 0), "loyal": loyal, "mode": wanted}
+        elif p.get("is_downed"):
+            _fallen[i] = who
+    for b in engine.game("GET", "/api/v1/map/buildings?map_id=0", 20) or []:
+        kind = str(b.get("def_name") or b.get("def") or "")
+        if not places.BED.search(kind) or "position" not in b:
+            continue
+        at = watch._at(b)
+        use = uses.get(at, "")
+        want = ["Prisoner", False] if use in JAILS else ["Colonist", use == "Hospital"]
+        if want != _beds_set.get(int(b["id"]), ["Colonist", False]):
+            try:
+                # the game sets a whole room at once, as its button does: a cell only counts if all its beds are for prisoners
+                engine.game("POST", BEDS, 10, {"building_id": int(b["id"]), "owner_type": want[0], "medical": want[1]})
+                _beds_set[int(b["id"])] = want
+                control.report("beds_set")
+            except httpx.HTTPStatusError as e:
+                games.odd(f"set the bed at {at}: {engine.reason(e)}")
+
+
 def _look() -> None:
     ours = {int(c["id"]) for c in engine.game("GET", "/api/v1/colonists", 10) or []}
     animals = {int(a["id"]) for a in engine.game("GET", "/api/v1/map/animals?map_id=0", 20) or []}
@@ -105,6 +146,11 @@ def _look() -> None:
             marks |= {(use, c) for c in beds}
             if use in JAILS:
                 _cells[r["name"]] = len(beds) // 2
+    if live():
+        _look_live(uses)
+        for i in _held:  # no longer an enemy to fight
+            watch._attackers.pop(i, None)
+        return
     _quiet[0] += 1
     if not others and marks <= _set and (_quiet[0] < TIDY or letters.live()):
         return
@@ -180,8 +226,21 @@ def capture(params: dict[str, Any]) -> None:
     if sum(_cells.values()) <= len(_held) + len(_tasks.keys() - {i}):
         raise ValueError(_no_bed())
     who = int(params["colonist_id"])
-    _tasks[i] = {"who": who, "target": _fallen[i]["name"], "at": _fallen[i]["at"],
-                 "name": next((p["name"] for p in watch._people if p["id"] == who), str(who))}
+    task = {"who": who, "target": _fallen[i]["name"], "at": _fallen[i]["at"],
+            "name": next((p["name"] for p in watch._people if p["id"] == who), str(who))}
+    if live():
+        _carry(i, task)
+    _tasks[i] = task
+
+
+def _carry(i: int, t: dict[str, Any]) -> None:
+    """The player's capture order: the game checks it, chooses the prison bed and the colonist carries them there."""
+    t["tries"] = t.get("tries", 0) + 1
+    try:
+        said = engine.game("POST", CAPTURE, 10, {"pawn_id": t["who"], "target_pawn_id": i}) or {}
+    except httpx.HTTPStatusError as e:
+        raise ValueError(engine.reason(e)) from e
+    t["bed"] = said.get("bed_id")
 
 
 def prisoner(params: dict[str, Any]) -> None:
@@ -204,8 +263,12 @@ def step() -> None:
 
 
 def _step() -> None:
-    there = {int(p["id"]): watch._at(p) for p in engine.game("GET", "/api/v1/map/pawns?map_id=0", 20) or []}
+    pawns = {int(p["id"]): p for p in engine.game("GET", "/api/v1/map/pawns?map_id=0", 20) or []}
+    there = {i: watch._at(p) for i, p in pawns.items()}
     for i, t in list(_tasks.items()):
+        if live():
+            _follow(i, t, pawns, there)
+            continue
         if t["who"] not in there or math.dist(there.get(i, (-999, -999)), t["at"]) > 1:
             del _tasks[i]  # they died, got up or somebody carries them
             continue
@@ -219,3 +282,31 @@ def _step() -> None:
         elif far >= t.get("far", 0):  # not getting closer: they have not started or were called away
             watch._job(t["who"], "Goto", at=t["at"])
         t["far"] = far
+
+
+def _follow(i: int, t: dict[str, Any], pawns: dict[int, dict[str, Any]], there: dict[int, tuple[int, int]]) -> None:
+    """Watch the game's Capture job until they lie in a prison bed."""
+    if (pawns.get(i) or {}).get("prisoner"):
+        _held[i] = {"name": t["target"], "at": there[i], "health": float(pawns[i].get("health", 1)), "resistance": 0.0,
+                    "loyal": False, "mode": MODES["recruit"]}
+        _asked[i] = "recruit"
+        watch._attackers.pop(i, None)
+        del _tasks[i]
+        control.report("captured", who=t["name"], what=t["target"])
+        return
+    if t["who"] not in there or not (pawns.get(i) or {}).get("is_downed"):
+        del _tasks[i]  # they died or got up
+        return
+    if _doing(t["who"]) != "Capture" and math.dist(there[i], t["at"]) <= 1:
+        try:  # still where they fell and nobody on it: called away, or the game dropped the job
+            if t.get("tries", 0) >= TRIES:
+                raise ValueError(f"the game dropped the order {TRIES} times")
+            _carry(i, t)
+        except ValueError as e:
+            del _tasks[i]
+            games.odd(f"capture {t['target']}: {e}")
+
+
+def _doing(who: int) -> str:
+    return str(((engine.game("GET", f"/api/v1/colonist/detailed?id={who}", 10) or {}).get("colonist_work_info") or {})
+               .get("current_job") or "")

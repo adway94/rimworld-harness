@@ -44,6 +44,7 @@ def sandbox(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
     monkeypatch.setattr(engine, "PREFS", tmp_path / "Prefs.xml")
     monkeypatch.delenv("RIMHARNESS_LANGUAGE", raising=False)
     monkeypatch.setattr(engine, "GAME", "http://127.0.0.1:9")
+    monkeypatch.setattr(engine, "_routes", {"-"})  # an older mod, unless a test says otherwise
     monkeypatch.setattr(control, "_push", 0)
     monkeypatch.setattr(control, "_hurry", False)
     monkeypatch.setattr(guides, "FOLDER", tmp_path / "guides")

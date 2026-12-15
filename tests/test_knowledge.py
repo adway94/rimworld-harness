@@ -80,7 +80,7 @@ def test_the_quest_reader_cleans_the_game_markup(monkeypatch: pytest.MonkeyPatch
 
 def test_the_quest_agent_ships_with_the_team_and_sees_the_quests(monkeypatch: pytest.MonkeyPatch) -> None:
     team = {a.name: a for a in agents.load()}
-    assert {"move", "draft"} <= team["quest_runner"].actions and "give" not in team["quest_runner"].actions
+    assert {"move", "draft", "give"} <= team["quest_runner"].actions
     assert agents.look(list(team.values()))["quest_runner"][0] == "Quests"
     monkeypatch.setattr(quests, "active", lambda: [
         {"name": "Young Vagabonds Desire Aid", "type": "Beggars", "state": "Ongoing",
@@ -88,6 +88,34 @@ def test_the_quest_agent_ships_with_the_team_and_sees_the_quests(monkeypatch: py
     p = prompts.extend("quest_runner")
     assert "ACTIVE QUESTS" in p and "Young Vagabonds Desire Aid" in p
     assert "ACTIVE QUESTS" not in prompts.extend("medical_officer")
+    assert "PEOPLE OF OTHER FACTIONS" not in p  # an older mod cannot say who they are
+
+
+def test_a_recent_mod_hands_over_what_a_quest_asks_and_an_older_one_says_it_cannot(monkeypatch: pytest.MonkeyPatch) -> None:
+    with pytest.raises(ValueError, match="cannot hand items over: say in your summary"):
+        quests.give({"colonist_id": "3", "target": 40})
+    posts: list = []
+
+    def game(method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
+        if method == "POST":
+            posts.append((path, body))
+            if body["receiver_pawn_id"] == 41:
+                raise httpx.HTTPStatusError("no", request=httpx.Request("POST", "http://x"), response=httpx.Response(
+                    400, json={"errors": ["Yang is not the one asking: give to Pothier (40)"]}))
+            return {"count_waiting": 1, "thing_def": "MedicineIndustrial"}
+        return [{"id": 3, "name": "Vivo", "is_colonist": True, "faction": "PlayerColony"},
+                {"id": 40, "name": "Pothier", "faction": "OutlanderCivil"}, {"id": 41, "name": "Yang", "faction": "OutlanderCivil"},
+                {"id": 50, "name": "Raider", "faction": "Pirate", "is_hostile": True}, {"id": 60, "name": "Hare", "is_animal": True}]
+
+    monkeypatch.setattr(engine, "game", game)
+    monkeypatch.setattr(engine, "_routes", {quests.GIVE})
+    quests.give({"colonist_id": "3", "target": "40"})
+    assert posts == [(quests.GIVE, {"pawn_id": 3, "receiver_pawn_id": 40})]
+    with pytest.raises(ValueError, match="give to Pothier"):
+        quests.give({"colonist_id": "3", "target": 41, "item": 7})
+    assert posts[-1][1]["thing_id"] == 7
+    assert quests.visitors() == ("PEOPLE OF OTHER FACTIONS ON THE MAP: Pothier (target 40, OutlanderCivil), "
+                                 "Yang (target 41, OutlanderCivil).")
 
 
 def test_a_met_goal_is_consumed() -> None:

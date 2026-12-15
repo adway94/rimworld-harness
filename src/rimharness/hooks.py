@@ -3,7 +3,7 @@
 import asyncio
 from typing import Any
 
-from rimharness import agents, alerts, chief, control, goals, guides, layout, letters, places, prison, sites, stock, supply, taming, tools, watch
+from rimharness import agents, alerts, chief, control, goals, guides, layout, letters, places, prison, quests, sites, stock, supply, taming, tools, watch
 from rimharness.agents import refresh
 from rimharness.chief import quiet, review
 from rimharness.control import turn
@@ -13,7 +13,7 @@ from rimharness.prompts import extend, receive
 from rimharness.sites import place
 from rimharness.stock import craft
 
-__all__ = ["alarm", "answered", "attack", "building", "capture", "complete", "craft", "demolish", "equip", "extend", "floor", "furnish", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "wait"]
+__all__ = ["alarm", "answered", "attack", "building", "capture", "complete", "craft", "demolish", "equip", "extend", "floor", "furnish", "give", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "wait"]
 
 QUIET = 2  # times longer that the game runs in a quiet turn
 
@@ -103,6 +103,10 @@ async def attack(params: dict[str, Any]) -> None:
 
 async def equip(params: dict[str, Any]) -> None:
     await asyncio.to_thread(watch.equip, params)
+
+
+async def give(params: dict[str, Any]) -> None:
+    await asyncio.to_thread(quests.give, params)
 
 
 async def tame(params: dict[str, Any]) -> None:

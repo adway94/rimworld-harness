@@ -1,9 +1,11 @@
 """Winning over animals and wild people, with the odds of the game.
 
-The mod cannot mark an animal to be tamed, and without that mark the game drops the job. So the harness does what a handler
-does: while the game runs, it sends the colonist after the animal and makes one attempt once they are close. The game rolls the
-dice with their skill and the wildness of the animal. The two limits that the game puts on its own job are kept here: the
-skill each animal asks for, and one attempt every 12 hours. Only the food the handler would offer is not spent.
+A recent RIMAPI marks an animal to be tamed as the player's tool does, and the game does the rest: whoever has the work
+Handling and the skill goes, offers food and tries every 12 hours. An older one cannot mark it, and without the mark the game
+drops the job. Then the harness does what a handler does: while the game runs, it sends the colonist after the animal and
+makes one attempt once they are close. The game rolls the dice with their skill and the wildness of the animal. The two limits
+that the game puts on its own job are kept here: the skill each animal asks for, and one attempt every 12 hours. Only the food
+the handler would offer is not spent.
 """
 
 from __future__ import annotations
@@ -62,8 +64,9 @@ def _look(tick: int) -> None:
     for a in animals:
         if a.get("faction"):
             _ours[a["def"]] = _ours.get(a["def"], 0) + (a["faction"] == "PlayerColony")
-        else:  # this list gives z as y
-            _around[int(a["id"])] = {"kind": str(a["def"]), "at": (int(a["position"]["x"]), int(a["position"]["y"]))}
+        else:  # older versions of the mod give z as y
+            at = a["position"]
+            _around[int(a["id"])] = {"kind": str(a["def"]), "at": (int(at["x"]), int(at.get("z") or at.get("y") or 0))}
     _handlers[:] = sorted(({"id": p["id"], "name": p["name"], "at": p["at"], "skill": int(p["skills"].get("animals") or 0)}
                            for p in watch._people), key=lambda p: -p["skill"])
     if watch.strangers:
@@ -110,7 +113,9 @@ def text(full: bool = True) -> str:
         parts.append("COULD BE TAMED instead of hunted:\n" + "\n".join(lines))
         parts.append("WHO CAN: " + ", ".join(f"{h['name']} (id {h['id']}) Animals {h['skill']}" for h in _handlers) + "."
                      + (" The wilder it is and the less skill they have, the more attempts it takes; the game allows one every 12 "
-                        "hours for each animal. Order tame once: it goes on by itself until it works." if full else
+                        "hours for each animal. Order tame once: it goes on by itself until it works."
+                        + (" The animal is marked as the game's tool does: whoever has the work Handling and the skill goes, so "
+                           "give Handling to a good handler." if marks() else "") if full else
                         " resource_manager orders it with tame."))
     if going := [f"{t['name']} after {t['kind']} {i}, {t['tries']} attempts so far" for i, t in _tasks.items()]:
         parts.append("BEING TAMED: " + "; ".join(going) + ".")
@@ -134,7 +139,30 @@ def tame(params: dict[str, Any]) -> None:
         raise ValueError(f"{kind} asks for Animals {_needs(kind)} and {who['name']} has {who['skill']}; the best is "
                          f"{_handlers[0]['name']} with {_handlers[0]['skill']}")
     old = _tasks.get(i, {})
-    _tasks[i] = {"who": who["id"], "name": who["name"], "kind": kind, "tries": old.get("tries", 0), "next": old.get("next", 0), "since": 0}
+    marked = kind != WILD and _mark(i)
+    _tasks[i] = {"who": who["id"], "name": who["name"], "kind": kind, "tries": old.get("tries", 0), "next": old.get("next", 0), "since": 0,
+                 "marked": marked}
+
+
+def marks() -> bool:
+    """Whether the mod marks animals to tame. Older versions answer yes to a type they do not know and mark nothing, so the
+    version is told by the other routes that came with it."""
+    return engine.offers("/api/v1/pawn/give-items")
+
+
+def _mark(i: int) -> bool:
+    """Mark the animal as the player's tame tool does. False when this version of the mod cannot."""
+    if not marks():
+        return False
+    x, z = _around[i]["at"]
+    try:
+        said = engine.game_full("POST", "/api/v1/order/designate/area", 10, {
+            "map_id": 0, "type": "tame", "point_a": {"x": x, "y": 0, "z": z}, "point_b": {"x": x, "y": 0, "z": z}})
+    except httpx.HTTPStatusError as e:
+        raise ValueError(engine.reason(e)) from e
+    if warnings := said.get("warnings"):
+        raise ValueError("; ".join(map(str, warnings)))
+    return True
 
 
 def step() -> None:
@@ -159,6 +187,8 @@ def _step() -> None:
             control.report("tamed", who=t["name"], what=t["kind"], tries=t["tries"])
         elif i not in places or who not in people:
             _end(i, t, places)
+        elif t.get("marked"):
+            continue  # the game's own handlers do it
         elif watch._standing():  # a fight comes first
             t["since"] = 0
         elif who not in busy and tick >= t["next"]:

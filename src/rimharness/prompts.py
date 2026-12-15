@@ -61,6 +61,8 @@ def _extend(role: str) -> str:
             + (f", reward {q['reward']}" if q["reward"] else "")
             + (f", expires in {q['hours_left']:.0f} h" if isinstance(q["hours_left"], (int, float)) else "")
             + f"\n  {q['description']}" for q in asking))
+        if "give" in can and (them := quests.visitors()):
+            p.append(them)
     if hint := tools.text(role):
         p.append(hint)
     if role != "map_analyst" and layout._researched:  # they asked themselves "is it researched?" over a thousand times a night
