@@ -17,7 +17,7 @@ from collections import Counter
 from collections.abc import Callable
 from typing import Any
 
-from rimharness import control, engine, guides, knowledge, layout, memory, places, sites, stock, supply, taming, watch
+from rimharness import control, engine, guides, knowledge, layout, ledger, memory, places, sites, stock, supply, taming, watch
 
 logger = logging.getLogger("rimharness")
 ROUNDS = 3  # rounds of questions before the plan is due
@@ -115,6 +115,10 @@ def fit_to_fight(name: str = "") -> str:
 def _stat(facts: str, name: str) -> float | None:
     found = re.search(rf"(?:^|[;,] ){name} (-?[\d.]+)", facts)
     return float(found.group(1)) if found else None
+
+
+def trend(what: str, days: float = ledger.DAYS) -> str:
+    return ledger.trend(what, float(days))
 
 
 def materials(thing: str) -> str:
@@ -250,6 +254,10 @@ TOOLS: dict[str, tuple[Callable[..., str], dict[str, Any]]] = {s["function"]["na
     (materials, _spec(materials, "What a building would be like made of each material it can take: hit points, work, whether it "
                                  "burns, beauty, and how much of each the colony has, stone chunks to cut included.",
                       thing=("string", "def name of a building like Wall, Door, Bed, TableButcher"))),
+    (trend, _spec(trend, "How a number went over the last days of this game, its change a day and, if falling, in how many days "
+                         "it runs out. From the colony's own history, turn by turn.",
+                  what=("string", "food_days, wealth, mood, population, meals, raw food, medicine, or an item's def name like Steel"),
+                  days=("number?", "how many days back, 3 if not said"))),
     (nearest, _spec(nearest, "Where something is, by distance from the base: how much lies within 30, 60, 100 cells and "
                              "beyond, and where most of it is in each ring.",
                     what=("string", "trees, animals (to hunt), an ore like Steel, Silver, Gold, ComponentIndustrial, or an "
@@ -257,12 +265,12 @@ TOOLS: dict[str, tuple[Callable[..., str], dict[str, Any]]] = {s["function"]["na
 )}
 
 ROLES = {  # what each agent is offered; from what each one asked and worked out in past games
-    "colony_chief": ("count", "best_at", "can_build", "where", "look_up", "fit_to_fight", "materials"),
+    "colony_chief": ("count", "trend", "best_at", "can_build", "where", "look_up", "fit_to_fight", "materials"),
     "construction_planner": ("can_build", "buildable", "free_ground", "where", "count", "materials", "nearest"),
-    "resource_manager": ("count", "free_ground", "nearest", "ground_at", "materials", "look_up"),
+    "resource_manager": ("count", "trend", "free_ground", "nearest", "ground_at", "materials", "look_up"),
     "research_director": ("can_build", "buildable", "best_at", "look_up"),
-    "defense_commander": ("fit_to_fight", "buildable", "can_build", "count", "where", "best_at"),
-    "medical_officer": ("count", "best_at", "look_up"),
+    "defense_commander": ("fit_to_fight", "buildable", "can_build", "count", "trend", "where", "best_at"),
+    "medical_officer": ("count", "trend", "best_at", "look_up"),
     "social_overseer": ("buildable", "can_build", "look_up"),
     "quest_runner": ("best_at", "count", "look_up"),
     "map_analyst": ("ground_at", "free_ground", "nearest", "where"),

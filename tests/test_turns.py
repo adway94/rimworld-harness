@@ -488,3 +488,24 @@ def test_each_agent_sees_the_workbenches_its_work_needs(monkeypatch: pytest.Monk
         "- FueledSmithy: makes MeleeWeapon_Club; cost Steel 100; needs research Smithing first")
     assert "TableStonecutter: makes BlocksGranite; cost Steel 30; can be built now" in requests.benches("construction_planner")
     assert requests.benches("medical_officer") == "" and requests.benches("map_analyst") == ""
+
+
+def test_trends_come_from_the_games_own_history(sandbox: Path) -> None:
+    from rimharness import ledger
+    (sandbox / "run.json").write_text(json.dumps({"game": "Old", "save": "Old"}), encoding="utf-8")
+    assert ledger.trend("meals") == "No turns of this game are kept yet." and ledger.trends() == ""
+    p = ledger.path("Old")
+    p.parent.mkdir(parents=True)
+    turns = [{"tick": 60000 * d, "date": f"{d}th of Aprimay, 5500, 9h", "colony": {"food_days": 6 - 2 * d, "wealth": 1000},
+              "stock": {"near": {"MealSimple": 30 - 10 * d, "RawRice": 5, "Steel": 100}, "far": {"Steel": 50}}} for d in range(3)]
+    p.write_text("".join(json.dumps(x) + "\n" for x in turns), encoding="utf-8")
+    assert ledger.trend("meals") == ("meals over the last 2.0 days: Aprimay 0, 9h: 30, Aprimay 1, 9h: 20, Aprimay 2, 9h: 10. "
+                                     "Change: -10.0 a day; at that pace it runs out in about 1.0 days.")
+    assert ledger.trend("steel") == "steel: steady at 150 over the last 2.0 days."
+    assert ledger.trend("food_days").endswith("Change: -2.0 a day.")  # days of food are not counted down twice
+    assert ledger.trend("Plasteel").startswith("Nothing called 'Plasteel'")
+    said = ledger.trends()
+    assert said.startswith("TRENDS") and "- raw food: steady at 5" in said
+    assert "TRENDS" in prompts.extend("resource_manager") and "TRENDS" not in prompts.extend("defense_commander")
+    from rimharness import tools
+    assert "trend" in tools.text("resource_manager")

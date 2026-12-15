@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from rimharness import agents, alerts, chief, control, engine, goals, guides, knowledge, layout, places, prison, quests, requests, stock, supply, taming, tools, watch
+from rimharness import agents, alerts, chief, control, engine, goals, guides, knowledge, layout, ledger, places, prison, quests, requests, stock, supply, taming, tools, watch
 
 logger = logging.getLogger("rimharness")
 MAX_FACTS = 7000  # characters per agent: about 2K tokens
@@ -70,6 +70,8 @@ def _extend(role: str) -> str:
     if role != "map_analyst" and layout._researched:  # they asked themselves "is it researched?" over a thousand times a night
         done = sorted(layout._researched[0])
         p.append(f"RESEARCH DONE ({len(done)}): " + (", ".join(done) or "nothing yet") + ". Anything else is not researched.")
+    if role == "resource_manager" and (seen := ledger.trends()):
+        p.append(seen + "\nIf a number heads for trouble within days, tell the chief with to_chief: the risk, when, and what to do.")
     if "growing_zone" in can and (short := chief.food()):
         p.append(short + "\nOnly the chief sets work: if somebody must hunt, grow or cook, tell it with to_chief, and why.")
     if "tend" in can and (wounds := chief.care()):

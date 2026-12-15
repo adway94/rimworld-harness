@@ -81,3 +81,70 @@ def read(game: str) -> list[dict[str, Any]]:
     if not p.exists():
         return []
     return [json.loads(x) for x in p.read_text(encoding="utf-8").splitlines() if x.strip()]
+
+
+# ---------------------------------------------------------------- trends
+
+TICKS_A_DAY = 60000
+COLONY = {"food_days": "food_days", "wealth": "wealth", "mood": "mood_average", "population": "population"}
+GROUPS = {"meals": ("Meal",), "raw food": stock.RAW, "medicine": ("Medicine",)}
+WATCHED = ("food_days", "meals", "raw food", "medicine", "WoodLog", "Steel", "ComponentIndustrial")  # in the resources prompt
+DAYS = 3  # the stretch a trend is measured over
+
+
+def value(line: dict[str, Any], what: str) -> float | None:
+    """One number of a turn: a colony figure, a group of items or one item by def name, near and far together."""
+    w = what.strip()
+    if w.lower() in COLONY:
+        v = (line.get("colony") or {}).get(COLONY[w.lower()])
+        return None if v is None else float(v)
+    have = dict((line.get("stock") or {}).get("near") or {})
+    for k, n in ((line.get("stock") or {}).get("far") or {}).items():
+        have[k] = have.get(k, 0) + n
+    if (prefix := GROUPS.get(w.lower())) is not None:
+        return float(sum(n for k, n in have.items() if k.startswith(prefix)))
+    name = next((k for k in have if k.lower() == w.lower()), None)
+    return float(have[name]) if name else 0.0 if have else None
+
+
+def _when(line: dict[str, Any]) -> str:
+    """The game's own date, short: "Aprimay 14, 9h"."""
+    date = re.match(r"(\d+)\w* of (\w+), \d+, (\d+)h", str(line.get("date") or ""))
+    return f"{date.group(2)} {date.group(1)}, {date.group(3)}h" if date else f"tick {line.get('tick')}"
+
+
+def trend(what: str, days: float = DAYS) -> str:
+    """How a number went over the last days of this game, its change a day and, if falling, when it runs out."""
+    lines = read(_games()[1])
+    if not lines:
+        return "No turns of this game are kept yet."
+    now = lines[-1]["tick"]
+    points = [(x["tick"], v) for x in lines if x["tick"] >= now - days * TICKS_A_DAY and (v := value(x, what)) is not None]
+    known = what.strip().lower() in COLONY or what.strip().lower() in GROUPS or any(
+        what.strip().lower() in (k.lower() for part in ("near", "far") for k in (x.get("stock") or {}).get(part) or {}) for x in lines)
+    if not points or not known:
+        return f"Nothing called {what!r} in the turns kept. Try food_days, wealth, mood, population, meals, raw food, medicine or a def name."
+    when = {x["tick"]: _when(x) for x in lines}
+    shown = points if len(points) <= 8 else [points[round(i * (len(points) - 1) / 7)] for i in range(8)]
+    said = ", ".join(f"{when[t]}: {v:g}" for t, v in shown)
+    span = (points[-1][0] - points[0][0]) / TICKS_A_DAY
+    if len({v for _, v in points}) == 1:
+        return f"{what}: steady at {points[0][1]:g} over the last {span:.1f} days."
+    if len(points) < 2 or span < 0.25:
+        return f"{what}: {said}. Too short a stretch for a trend."
+    n = len(points)
+    mt, mv = sum(t for t, _ in points) / n, sum(v for _, v in points) / n
+    slope = sum((t - mt) * (v - mv) for t, v in points) / (sum((t - mt) ** 2 for t, _ in points) or 1) * TICKS_A_DAY
+    last = points[-1][1]
+    end = (f"; at that pace it runs out in about {last / -slope:.1f} days" if slope < 0 and last > 0 and what.lower() != "food_days"
+           else "")
+    return f"{what} over the last {span:.1f} days: {said}. Change: {slope:+.1f} a day{end}."
+
+
+def trends() -> str:
+    """The numbers resources watch, one line each, when there are days enough to see where they go."""
+    lines = read(_games()[1])
+    if len(lines) < 2 or (lines[-1]["tick"] - lines[0]["tick"]) < TICKS_A_DAY / 4:
+        return ""
+    return "TRENDS (from this game's own history; tools: trend for any other number):\n" + "\n".join(
+        "- " + trend(w) for w in WATCHED)
