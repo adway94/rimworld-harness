@@ -189,6 +189,44 @@ def food(now: dict[str, dict[str, int]] | None = None) -> str:
     return "\n".join(lines)
 
 
+SKILL_OF = {"Doctor": "Medicine", "Cooking": "Cooking", "Hunting": "Shooting", "Fishing": "Animals", "Construction": "Construction",
+            "Growing": "Plants", "PlantCutting": "Plants", "Mining": "Mining", "Smithing": "Crafting", "Tailoring": "Crafting",
+            "Crafting": "Crafting", "Art": "Artistic", "Research": "Intellectual", "Warden": "Social", "Handling": "Animals"}  # the game's
+
+
+def work_check() -> str:
+    """The work grid set against what the colony needs now and what the agents asked: who is on each work, who could be."""
+    now, up = _last_work, [c for c in _care if not c["down"]]
+    if not now or not up:
+        return "The work grid was not read this turn."
+    need = {"Doctor": care(now).split(". ", 1)[0] if care(now) else "",
+            "Hauling": f"{len(stock._lying)} kinds of things lying around" if stock._lying else "",
+            "Warden": f"{len(prison._held)} prisoners" if prison._held else "",
+            "Construction": f"materials short for {sum(n['have'] < n['need'] for n in supply._needs)} items ordered"
+            if any(n["have"] < n["need"] for n in supply._needs) else ""}
+    if short := food(now):
+        need.update({w: short.split(":", 1)[0] for w in ("Cooking", "Hunting", "Growing", "Fishing")})
+    asked = requests._rows("SELECT * FROM requests WHERE status='open'")
+    lines = ["WORK CHECK (off work is done by nobody; skill levels from the game):"]
+    for work in WORK:
+        if work in ("Patient", "PatientBedRest", "Firefighter", "BasicWorker") or not any(work in now.get(c["id"], {}) for c in up):
+            continue
+        skill = SKILL_OF.get(work)
+        level = lambda c: _skills.get(c["id"], {}).get(skill, 0) if skill else 0  # noqa: E731
+        on = sorted((c for c in up if now.get(c["id"], {}).get(work, 0) > 0), key=lambda c: now[c["id"]][work])
+        off = sorted((c for c in up if now.get(c["id"], {}).get(work) == 0), key=lambda c: -level(c))
+        def who(c: dict[str, Any]) -> str:
+            return f"{c['name']} (" + (f"{skill} {level(c)}, " if skill else "") + f"priority {now[c['id']][work]})"
+
+        said = f"on for {', '.join(who(c) for c in on)}" if on else "on for NOBODY"
+        if off:
+            said += f"; best off: {off[0]['name']}" + (f" ({skill} {level(off[0])})" if skill else "")
+        wants = [f"#{r['id']} {r['who']}" for r in asked if work.lower() in r["what"].lower()]
+        lines.append(f"- {work}: {said}" + (f". NEED: {need[work]}" if need.get(work) else "")
+                     + (f". Asked in {', '.join(wants)}" if wants else "") + ".")
+    return "\n".join(lines)
+
+
 def _prompt(goal: str, orders: list[str], state: Any, facts: dict[str, Any], now: dict[str, dict[str, int]]) -> str:
     team = "\n".join(f"- {a.name}: {a.description} Actions: {', '.join(sorted(a.actions - {'work_priority', 'no_action'}))}"
                      for a in agents.load() if a.enabled and a.name != "map_analyst")

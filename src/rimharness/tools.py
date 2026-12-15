@@ -117,6 +117,12 @@ def _stat(facts: str, name: str) -> float | None:
     return float(found.group(1)) if found else None
 
 
+def work_check() -> str:
+    from rimharness import chief  # the chief reads this module
+
+    return chief.work_check()
+
+
 def trend(what: str, days: float = ledger.DAYS) -> str:
     return ledger.trend(what, float(days))
 
@@ -254,6 +260,9 @@ TOOLS: dict[str, tuple[Callable[..., str], dict[str, Any]]] = {s["function"]["na
     (materials, _spec(materials, "What a building would be like made of each material it can take: hit points, work, whether it "
                                  "burns, beauty, and how much of each the colony has, stone chunks to cut included.",
                       thing=("string", "def name of a building like Wall, Door, Bed, TableButcher"))),
+    (work_check, _spec(work_check, "Each work set against what the colony needs now and what the agents asked: who has it on, "
+                                   "with skill and priority, the best one who has it off, and the need, like untended wounds or "
+                                   "short food.")),
     (trend, _spec(trend, "How a number went over the last days of this game, its change a day and, if falling, in how many days "
                          "it runs out. From the colony's own history, turn by turn.",
                   what=("string", "food_days, wealth, mood, population, meals, raw food, medicine, or an item's def name like Steel"),
@@ -265,7 +274,7 @@ TOOLS: dict[str, tuple[Callable[..., str], dict[str, Any]]] = {s["function"]["na
 )}
 
 ROLES = {  # what each agent is offered; from what each one asked and worked out in past games
-    "colony_chief": ("count", "trend", "best_at", "can_build", "where", "look_up", "fit_to_fight", "materials"),
+    "colony_chief": ("work_check", "count", "trend", "best_at", "can_build", "where", "look_up", "fit_to_fight", "materials"),
     "construction_planner": ("can_build", "buildable", "free_ground", "where", "count", "materials", "nearest"),
     "resource_manager": ("count", "trend", "free_ground", "nearest", "ground_at", "materials", "look_up"),
     "research_director": ("can_build", "buildable", "best_at", "look_up"),

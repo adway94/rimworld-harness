@@ -509,3 +509,27 @@ def test_trends_come_from_the_games_own_history(sandbox: Path) -> None:
     assert "TRENDS" in prompts.extend("resource_manager") and "TRENDS" not in prompts.extend("defense_commander")
     from rimharness import tools
     assert "trend" in tools.text("resource_manager")
+
+
+def test_the_work_check_sets_the_grid_against_the_needs(monkeypatch: pytest.MonkeyPatch, sandbox: Path) -> None:
+    from rimharness import requests, tools
+    detailed = [
+        {"colonist": {"id": 7, "name": "Bob"}, "colonist_work_info": {"work_priorities": [
+            {"work_type": "Doctor", "priority": 0}, {"work_type": "Cooking", "priority": 2}, {"work_type": "Hauling", "priority": 3}]},
+         "colonist_medical_info": {"hediffs": []}},
+        {"colonist": {"id": 8, "name": "Ana"}, "colonist_work_info": {"work_priorities": [
+            {"work_type": "Doctor", "priority": 0}, {"work_type": "Cooking", "priority": 0}]},
+         "colonist_medical_info": {"hediffs": [{"tendable_now": True, "is_tended": False}]}}]
+    monkeypatch.setattr(engine, "game", lambda *a, **k: detailed)
+    chief._last_work.update(chief._work_now())
+    chief._skills.update({"7": {"Medicine": 2, "Cooking": 5}, "8": {"Medicine": 9, "Cooking": 1}})
+    chief._food["days"] = 10.0
+    stock._have.update({"MealSimple": 30})
+    (sandbox / "run.json").write_text(json.dumps({"game": "Old", "save": "Old"}), encoding="utf-8")
+    chief.listen("medical_officer", {"requests": [{"what": "Doctor on for Ana", "why": "she has Medicine 9"}]})
+    said = tools.answer("work_check", "{}").splitlines()
+    assert said[1] == ("- Doctor: on for NOBODY; best off: Ana (Medicine 9). NEED: WOUNDS NOBODY TENDED: Ana 1. "
+                       "Asked in #1 medical_officer.")
+    assert said[2] == "- Cooking: on for Bob (Cooking 5, priority 2); best off: Ana (Cooking 1)."
+    assert said[3] == "- Hauling: on for Bob (priority 3)."
+    assert "work_check" in tools.text("colony_chief")
