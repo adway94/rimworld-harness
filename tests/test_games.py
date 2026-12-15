@@ -14,6 +14,7 @@ import time
 from collections import Counter
 from pathlib import Path
 from types import SimpleNamespace
+from typing import Any
 
 import httpx
 import pytest
@@ -21,8 +22,8 @@ from rich.text import Text
 from textual.widgets import RichLog, Static
 
 from rimharness import (
-    agents, alerts, chief, control, engine, games, goals, guides, help, history, knowledge, layout, memory, models, prompts, quests,
-    screens, stock, supply, taming, watch, wiki,
+    agents, alerts, chief, control, engine, games, goals, guides, help, history, knowledge, layout, letters, memory, models, prompts,
+    quests, screens, stock, supply, taming, watch, wiki,
 )
 from rimharness.app import MODES, HarnessApp, Picker, model_rows
 from helpers import a_run, kinds
@@ -239,3 +240,48 @@ def test_old_letters_that_only_tell_leave_the_screen_and_stay_in_the_history() -
     assert re.findall(r"<li>(Letter_\d+)</li>", tidy) == ["Letter_2", "Letter_4"]  # a choice waits; a new one is unread
     assert tidy.count("<arrivalTick>") == 5  # the history keeps them all
     assert games.tidy_letters(tidy) == tidy
+
+
+def test_the_letter_of_an_ended_quest_leaves_the_screen_at_once() -> None:
+    def letter(i: int, quest: int) -> str:
+        return (f'<li Class="NewQuestLetter">\n<ID>{i}</ID>\n<def>NewQuest</def>\n<lookTargets IsNull="True" />\n'
+                f"<arrivalTick>190000</arrivalTick>\n<quest>Quest_{quest}</quest>\n</li>\n")
+
+    def quest(i: int, ended: bool) -> str:
+        return f"<li>\n<id>{i}</id>\n<parts><li Class=\"QuestPart_X\" /></parts>\n<ended>{ended}</ended>\n</li>\n"
+
+    save = ("<game><ticksGame>200000</ticksGame><archive><archivables>" + letter(1, 7) + letter(2, 8)
+            + "</archivables></archive><letterStack>\n<letters>\n<li>Letter_1</li>\n<li>Letter_2</li>\n</letters>\n</letterStack>"
+            + "<questManager><quests>" + quest(7, True) + quest(8, False) + "</quests></questManager></game>")
+    assert re.findall(r"<li>(Letter_\d+)</li>", games.tidy_letters(save)) == ["Letter_2"]  # the other quest goes on
+
+
+def test_the_mod_dismisses_the_letters_done_with_each_turn(monkeypatch: pytest.MonkeyPatch) -> None:
+    on_screen = [
+        {"id": 1, "def_name": "NewQuest", "arrival_tick": 99000, "can_dismiss": True, "quest_id": 1, "quest_state": "EndedSuccess"},
+        {"id": 2, "def_name": "NewQuest", "arrival_tick": 99000, "can_dismiss": True, "quest_id": 2, "quest_state": "Ongoing"},
+        {"id": 3, "def_name": "ThreatBig", "arrival_tick": 80000, "can_dismiss": True},  # the raid is over
+        {"id": 4, "def_name": "ThreatBig", "arrival_tick": 99000, "can_dismiss": True},  # it has just come
+        {"id": 5, "def_name": "PositiveEvent", "arrival_tick": 30000, "can_dismiss": True},
+        {"id": 6, "def_name": "AcceptJoiner", "arrival_tick": 30000, "can_dismiss": True},  # a choice
+        {"id": 7, "def_name": "Death", "arrival_tick": 30000, "can_dismiss": False},
+    ]
+    asked: list[Any] = []
+
+    def game(method: str, path: str, timeout: float = 4, body: Any = None) -> Any:
+        asked.append(body)
+        return on_screen if method == "GET" else None
+
+    monkeypatch.setattr(engine, "game", game)
+    assert letters.tidy(100000) == 3 and asked[-1] == {"letter_ids": [1, 3, 5]} and letters.live()
+    watch._attackers[9] = {"down": False}  # somebody is still fighting
+    assert not letters.done(on_screen[2], 100000, not watch._standing())
+
+
+def test_an_older_mod_leaves_the_letters_to_the_passing_copy(monkeypatch: pytest.MonkeyPatch) -> None:
+    def game(method: str, path: str, timeout: float = 4, body: Any = None) -> Any:
+        raise httpx.HTTPStatusError("no", request=httpx.Request("GET", "http://127.0.0.1"),
+                                    response=httpx.Response(404, request=httpx.Request("GET", "http://127.0.0.1")))
+
+    monkeypatch.setattr(engine, "game", game)
+    assert letters.tidy(100000) == 0 and not letters.live()

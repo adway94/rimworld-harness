@@ -16,7 +16,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import control, engine, games, layout, memory, places, watch
+from rimharness import control, engine, games, layout, letters, memory, places, watch
 from rimharness.layout import Cell
 
 logger = logging.getLogger("rimharness")
@@ -106,7 +106,7 @@ def _look() -> None:
             if use in JAILS:
                 _cells[r["name"]] = len(beds) // 2
     _quiet[0] += 1
-    if not others and marks <= _set and _quiet[0] < TIDY:
+    if not others and marks <= _set and (_quiet[0] < TIDY or letters.live()):
         return
     _quiet[0] = 0
     text = games.peek()

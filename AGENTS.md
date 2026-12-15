@@ -54,6 +54,7 @@ pauses it and asks only the agents it concerns (`hooks.alarm`, RLE's `answer_ala
 | `stock.py` | What the colony really has, suggested reserves, and the `craft` action |
 | `places.py`, `rooms.json` | The kinds of room and their furniture, and the `furnish` action that makes a room whole |
 | `prison.py` | Prison and hospital beds, the fallen, the prisoners, and the `capture` and `prisoner` actions |
+| `letters.py` | The letters on screen that are done with (ended quest, raid over, old news), dismissed each turn when the mod can |
 | `taming.py` | Which animals and wild people can be won over, and the `tame` action that goes on while the game runs |
 | `help.py` | Every command by topic, for `/help` and for completing: a new command goes here and in the README |
 | `alerts.py` | The game's alerts: what each means, which agent answers it and which got solved |
@@ -118,7 +119,7 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
   the 12 hours between attempts, so `taming.py` keeps both. `map/animals` gives z as y.
 - The mod cannot set a bed for prisoners or patients, nor what to do with a prisoner, and does not say who is down; the saved
   game has all of it. `prison.py` saves a passing copy between turns, changes it and loads it, only when there is something to
-  set. `games.peek` and `games.reload` leave nothing on disk. The same copy takes old letters off the right side of the screen (`games.tidy_letters`): the mod cannot dismiss them. Forcing `RecruitAttempt` would skip the game's rules: the
+  set. `games.peek` and `games.reload` leave nothing on disk. The same copy takes old letters and those of ended quests off the right side of the screen (`games.tidy_letters`) when the mod cannot; a mod with `/api/v1/letters` lets `letters.py` do it each turn. Forcing `RecruitAttempt` would skip the game's rules: the
   harness sets the prisoner to be recruited and the wardens do the rest.
 - A colony without a name stops the clock every 1000 ticks from the fourth day on, with a window that asks for one. The
   passing copy that `games.load` makes names it after the save, if the player did not.

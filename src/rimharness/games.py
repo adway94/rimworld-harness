@@ -287,19 +287,25 @@ def oddities() -> list[str]:
 
 
 DONE_WITH = ("StandardLetter", "DeathLetter", "NewQuestLetter")  # letters that only tell: the quest stays in its tab
+QUEST = re.compile(r"<li>\s*<id>(\d+)</id>((?:(?!<li>\s*<id>).)*)", re.S)  # a quest in the quest manager, up to the next
 STACK = re.compile(r"<letterStack>\s*<letters>(.*?)</letters>", re.S)
 
 
 def tidy_letters(text: str, older: int = 60_000) -> str:
-    """Take off the right side of the screen the letters that only tell something and are older than a day, as a player
-    who read them would. They stay in the game's history. Letters that wait for a choice stay."""
+    """Take off the right side of the screen the letters that only tell something and are older than a day, and those of a
+    quest that ended, as a player who read them would. They stay in the game's history. Letters that wait for a choice
+    stay. `letters.tidy` does the same through the mod, when the mod can."""
     stack, now = STACK.search(text), re.search(r"<ticksGame>(\d+)<", text)
     if not stack or not now:
         return text
     kinds = {i: (kind, int(t or 0)) for kind, i, t in re.findall(
         r'<li Class="([A-Za-z_]+)">\s*<ID>(\d+)</ID>(?:(?!<li Class=).)*?<arrivalTick>(\d+)<', text, re.S)}
+    manager = text.find("<questManager>")
+    quests = QUEST.findall(text, manager, text.find("</questManager>", manager)) if manager >= 0 else []
+    ended = {q for q, body in quests if "<ended>True</ended>" in body}
+    about = dict(re.findall(r'<li Class="[A-Za-z_]+">\s*<ID>(\d+)</ID>(?:(?!<li Class=|<ID>).)*?<quest>Quest_(\d+)</quest>', text, re.S))
     gone = [ref for ref, i in re.findall(r"<li>(Letter_(\d+))</li>", stack[1])
-            if i in kinds and kinds[i][0] in DONE_WITH and int(now[1]) - kinds[i][1] > older]
+            if i in kinds and (kinds[i][0] in DONE_WITH and int(now[1]) - kinds[i][1] > older or about.get(i) in ended)]
     if not gone:
         return text
     kept = re.sub(r"\s*<li>(Letter_\d+)</li>", lambda m: "" if m[1] in gone else m[0], stack[1])
