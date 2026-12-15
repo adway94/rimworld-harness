@@ -81,6 +81,12 @@ def publish() -> None:
     control.report("alerts", now=[{k: a[k] for k in keep} for a in _now], solved=[{k: a[k] for k in keep} for a in _solved])
 
 
+def owner(label: str) -> str:
+    """The agent the chief left this alert to, if any."""
+    key = _key(label)
+    return next((a["agent"] for a in _now if key and _key(a["label"]) == key and a["agent"]), "")
+
+
 def task(role: str) -> str:
     """The alerts that the chief left to an agent this turn."""
     mine = [a for a in _now if a["agent"] == role]

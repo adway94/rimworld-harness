@@ -12,8 +12,9 @@ TOPICS: dict[str, tuple[str, str, dict[str, tuple[str, str]]]] = {
         "/stop": ("stop the AI, save and leave the game paused", "Go on later with /play."),
         "/pause": ("hold the AI when this turn ends (or Esc)", "The game stays paused and the AI waits. Esc or /resume carries on."),
         "/resume": ("carry on after a pause (or Esc)", ""),
-        "/interval": ("seconds the game runs between turns", "/interval 300 lets the colony work five minutes before the AI thinks again, also in the game that is running. A turn ends earlier "
-                      "if something happens: an attack, somebody hurt or starving, a critical alert."),
+        "/interval": ("seconds the game runs between turns", "/interval 300 lets the colony work five minutes before the AI thinks again, also in the game that is running. "
+                      "If something happens meanwhile (an attack, somebody hurt or starving, a critical alert) the game waits while the agents it "
+                      "concerns answer it, and then goes on; a death starts the next turn at once."),
         "/quit": ("stop everything and close (or Ctrl+Q)", "Closing the window does the same: nothing keeps running."),
     }),
     "orders": ("GIVING ORDERS", "Type what you want, in any language, and press Enter. Shift+Tab chooses when the AI gets it.", {

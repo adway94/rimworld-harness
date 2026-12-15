@@ -261,7 +261,13 @@ class HarnessApp(App[None]):
             self.say(f"  ? {self.roster.get(e['agent'], (e['agent'], ''))[0]} looked up \"{e['question']}\" in the wiki: "
                      f"{e['found'][:160]}…", "yellow")
         elif kind == "alarm":
-            self.say(f"⚠ {e['reason']}: the next turn starts now", "bold yellow")
+            self.say(f"⚠ {e['reason']}", "bold yellow")
+        elif kind == "subturn":
+            roles = e.get("roles")
+            names = ", ".join(self.roster.get(r, (r.replace("_", " "), ""))[0] for r in roles or [])
+            self.say("  It concerns the whole colony: the next turn starts now" if roles is None
+                     else "  Already in hand: the game goes on" if not roles
+                     else f"  The game waits while {names} answer{'s' if len(roles) == 1 else ''} it; then the turn goes on", "yellow")
         elif kind == "tamed":
             self.say(f"♥ {e['who']} won over {e['what']} after {e['tries']} attempts", "green")
         elif kind == "captured":

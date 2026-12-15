@@ -160,8 +160,11 @@ async def _hold(number: int, who: dict[str, Any]) -> None:
     report("resumed")
 
 
-async def wait(seconds: float, pause_game: Callable[[], Awaitable[Any]], alarm: Callable[[], str] | None = None) -> None:
-    """The game runs between turns. Anything but a queued order cuts the wait, and so does an alarm; a pause holds it."""
+async def wait(seconds: float, pause_game: Callable[[], Awaitable[Any]], alarm: Callable[[], str] | None = None,
+               answer: Callable[[str], Awaitable[bool]] | None = None) -> None:
+    """The game runs between turns. Anything but a queued order cuts the wait; a pause holds it.
+
+    An alarm is answered by `answer` with the game paused, and the turn goes on with its time; one it cannot answer ends it."""
     report("running", seconds=0 if _hurry else seconds)
     end = time.monotonic() + (0 if _hurry else seconds)
     look = time.monotonic() + ALARM_S
@@ -171,7 +174,10 @@ async def wait(seconds: float, pause_game: Callable[[], Awaitable[Any]], alarm: 
         if alarm and time.monotonic() >= look:
             if reason := await asyncio.to_thread(alarm):
                 report("alarm", reason=reason)
-                break
+                began = time.monotonic()
+                if not (answer and await answer(reason)):
+                    break
+                end += time.monotonic() - began  # the game stood still meanwhile: it still gets its time
             look = time.monotonic() + ALARM_S
     if _read().get("paused"):
         await pause_game()

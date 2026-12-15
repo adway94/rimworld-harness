@@ -59,9 +59,11 @@ and farm and where the trees are, as suggestions, and when the game refuses an o
 - **Materials.** Everything ordered is priced with the game's own costs. What is missing becomes a task for the agent
   able to get it, with the place to cut, mine or make it, until the game shows the amount. The panel shows how it goes.
 - **It reacts to what happens.** While the game runs, the harness listens to its letters and messages and watches
-  everybody's health. A raid, a mad animal, a wound or a serious alert stops the game and starts the next turn at once.
-  The chief and the defense agent then read who attacks and where, who can fight and which weapons lie around, and send
-  people to fight.
+  everybody's health. A raid, a mad animal, a wound, hunger or a serious alert pauses the game, and only the agents it
+  concerns answer it: the defense agent reads who attacks and where, who can fight and which weapons lie around, and
+  sends people to fight; the medical agent sees to the wounded. Then the turn goes on with the time it had left. A
+  fight already under way does not stop the game again, and what concerns the whole colony, like a death, starts the
+  next turn at once.
 - **Alerts get an answer.** The alerts on the right of the game's screen reach the chief with the game's own explanation
   and who they are about. It leaves each important one to an agent, and the panel shows who has it, for how many turns, and
   which got solved.

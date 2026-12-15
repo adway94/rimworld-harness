@@ -36,6 +36,8 @@ def extend(role: str) -> str:
 def _extend(role: str) -> str:
     can = next((a.actions for a in agents.load() if a.name == role), frozenset())
     p = [x for x in (watch.text(), watch.happened()) if x] if can & {"attack", "draft", "tend"} else []
+    if now := watch.alarm_text(role):
+        p.insert(0, now)
     if "equip" in can and (arms := watch.armory()):
         p.append(arms)
     goal, orders = goals.read_goal(), control.orders(role)

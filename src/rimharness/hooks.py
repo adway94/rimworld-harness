@@ -3,7 +3,7 @@
 import asyncio
 from typing import Any
 
-from rimharness import alerts, control, goals, guides, layout, places, prison, sites, stock, supply, taming, tools, watch
+from rimharness import agents, alerts, control, goals, guides, layout, places, prison, sites, stock, supply, taming, tools, watch
 from rimharness.agents import refresh
 from rimharness.chief import quiet, review
 from rimharness.control import turn
@@ -13,7 +13,7 @@ from rimharness.prompts import extend, receive
 from rimharness.sites import place
 from rimharness.stock import available, craft
 
-__all__ = ["attack", "available", "building", "capture", "complete", "craft", "demolish", "equip", "extend", "floor", "furnish", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "wait"]
+__all__ = ["alarm", "answered", "attack", "available", "building", "capture", "complete", "craft", "demolish", "equip", "extend", "floor", "furnish", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "review", "room", "survey", "tame", "turn", "wait"]
 
 QUIET = 2  # times longer that the game runs in a quiet turn
 
@@ -34,10 +34,30 @@ async def survey(state: Any) -> Any:
     return state
 
 
-async def wait(seconds: float, pause_game: Any) -> None:
-    """Let the game run until the next turn, or until something goes wrong. With everything in order it runs longer."""
+async def wait(seconds: float, pause_game: Any, answer: Any = None) -> None:
+    """Let the game run until the next turn. With everything in order it runs longer.
+
+    An alarm is answered by `answer` (RLE pauses the game, asks the agents of `alarm` and plays what they order) and the
+    turn goes on; without it, or when the alarm concerns everybody, the turn ends."""
     await asyncio.to_thread(watch.start)
-    await control.wait(control.interval(seconds) * (QUIET if quiet() else 1), pause_game, _meanwhile)
+    await control.wait(control.interval(seconds) * (QUIET if quiet() else 1), pause_game, _meanwhile, answer)
+
+
+async def alarm(state: Any, reason: str) -> tuple[Any, list[str] | None]:
+    """Before an alarm is answered while the turn goes on: a fresh look at danger and stock, and who answers it.
+
+    None: nobody alone, the turn ends. An empty list: it is already in hand, the game goes on."""
+    state = await stock.survey(await watch.survey(state))
+    roles = watch.answers(agents.load(), alerts.owner)
+    if roles is not None:
+        watch.answering(reason, roles)
+    control.report("subturn", reason=reason, roles=roles)
+    return state, roles
+
+
+def answered() -> None:
+    watch.answered()
+    control.report("answered")
 
 
 _map: str | None = None  # what the map agent read last time

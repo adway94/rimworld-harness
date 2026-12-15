@@ -352,14 +352,14 @@ def test_quiet_turns_ask_only_the_chief_and_an_alarm_ends_them(world: World) -> 
     assert [len(world.prompts(w)) for w in ("chief", "map_analyst", "construction_planner")] == [3, 1, 1]
     assert "· The map has not changed: the map reading of the last turn is used again" in said
     assert [t.quiet for t in app.history.turns] == [True, True, False]
-    assert said.count("☾ Quiet turn") == 2 and "⚠ Raid: the next turn starts now" in said
+    assert said.count("☾ Quiet turn") == 2 and "⚠ Raid\n  It concerns the whole colony: the next turn starts now" in said
     assert app.history.turns[0].ran >= 4 > app.history.turns[1].ran and time.monotonic() - began < 120
     assert [len(t.orders) for t in app.history.turns][:2] == [0, 0]
 
 
-def test_a_mad_animal_ends_the_turn_and_gets_an_answer(world: World) -> None:
+def test_a_mad_animal_is_answered_by_defense_alone_and_the_turn_goes_on(world: World) -> None:
     (games.SAVES / "Home.rws").write_text("x", encoding="utf-8")
-    engine.write_json(engine.CONFIG, {**engine.load_config(), "interval": 40})
+    engine.write_json(engine.CONFIG, {**engine.load_config(), "interval": 8})
     squirrel = {"id": 900, "name": "Unknown", "health": 1.0, "position": {"x": 44, "y": 0, "z": 40}}
     world.orders["defense_commander"] = [{"action_type": "attack", "target_colonist_id": "11", "priority": 10,
                                           "reason": "it bites", "parameters": {"target": 900}}]
@@ -376,13 +376,17 @@ def test_a_mad_animal_ends_the_turn_and_gets_an_answer(world: World) -> None:
                 "primaryLabel": "Squirrel", "primaryDefName": "Squirrel", "primaryPos": "(43, 0, 40)"}}))
 
     app, said, events = play(turns=2, each=game)
-    assert "⚠ Mad animal (Squirrel) at x=43,z=40: the next turn starts now" in said and not world.stray, said
-    assert app.history.turns[0].ran < 30
-    before, after = world.prompts("defense_commander")
+    assert "⚠ Mad animal (Squirrel) at x=43,z=40\n  The game waits while Defense answers it; then the turn goes on" in said, said
+    assert "with error" not in said and not world.stray
+    assert app.history.turns[0].ran >= 8  # the turn kept its time
+    before, during, after = world.prompts("defense_commander")  # the first turn, the alarm, the second turn
     assert "DANGER NOW. " not in before and "no_action" in before
-    assert "squirrel (target 900) at x=44,z=40" in after and "Melee 6" in after and "Mad animal (Squirrel)" in after
+    assert "THE GAME WAS PAUSED IN THE MIDDLE OF THE TURN: Mad animal (Squirrel) at x=43,z=40. Only you were called" in during
+    assert "squirrel (target 900) at x=44,z=40" in during and "Melee 6" in during
+    assert "MIDDLE OF THE TURN" not in after and [len(world.prompts(w)) for w in ("chief", "research_director")] == [2, 2]
     assert "DANGER NOW. " in world.prompts("chief")[1] and "DANGER NOW. " not in world.prompts("research_director")[1]
     jobs = [b for path, b in world.posts if path == "/api/v1/pawn/job"]
-    assert jobs[-1] == {"pawn_id": 11, "job_def": "AttackMelee", "queue": False, "target_thing_id": 900}
-    refused = [e["data"] for e in events if e["event_type"] == "action_exec" and e["tick"] == 0 and not e["data"]["success"]]
-    assert any("attack needs a target" in str(r.get("error")) for r in refused)  # nobody to fight in the first turn
+    assert {"pawn_id": 11, "job_def": "AttackMelee", "queue": False, "target_thing_id": 900} in jobs
+    done = [e["data"] for e in events if e["event_type"] == "action_exec" and e["tick"] == 0 and e["data"]["action_type"] == "attack"]
+    assert any("attack needs a target" in str(r.get("error")) for r in done)  # nobody to fight at the start of the turn
+    assert any(r["success"] for r in done)  # and the answer to the alarm, in the same turn

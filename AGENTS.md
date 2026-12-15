@@ -30,7 +30,8 @@ app.py ── starts ──> RLE process (run_scenario.py, harness "felix", patc
 ```
 
 Pause the game → read the colony → `survey` the base, free sites and stock → map analyst and colony chief → the other agents in
-parallel → merge their actions → send them → run the game for `interval` seconds → repeat.
+parallel → merge their actions → send them → run the game for `interval` seconds → repeat. An alarm while the game runs
+pauses it and asks only the agents it concerns (`hooks.alarm`, RLE's `answer_alarm`); the turn then goes on with its time.
 
 | File | Role |
 | --- | --- |
@@ -40,7 +41,7 @@ parallel → merge their actions → send them → run the game for `interval` s
 | `games.py` | Choosing, creating, loading, saving; turn snapshots; why the game does not answer |
 | `agents.py` | The team: built-in agents, the ones in `data/agents/*.md`, reloading them between turns |
 | `chief.py` | The colony chief: priorities, one task per agent, and the only one that sets work priorities |
-| `watch.py` | Listens to the game and ends a turn when something goes wrong; who attacks, and the `attack` action |
+| `watch.py` | Listens to the game while it runs; who answers an alarm in a sub-turn, who attacks, and the `attack` action |
 | `goals.py` | The goal as steps, and the checks that measure them on the real game |
 | `control.py` | RLE side of orders, interruptions and pauses; never plays a failed turn |
 | `prompts.py` | What is added to every agent prompt: goal, orders, refused orders, game facts |

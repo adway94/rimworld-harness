@@ -300,7 +300,7 @@ index cba891b..228cf10 100644
              "work_priority Construction=1."
          )
 diff --git a/src/rle/harness/felix/harness.py b/src/rle/harness/felix/harness.py
-index 8b494f1..23c4d77 100644
+index 8b494f1..0b56380 100644
 --- a/src/rle/harness/felix/harness.py
 +++ b/src/rle/harness/felix/harness.py
 @@ -10,7 +10,9 @@ feedback, helix visualisation, generation-id / token accounting.
@@ -413,7 +413,39 @@ index 8b494f1..23c4d77 100644
              results = await self._deliberate_parallel(state, macro_time, tick)
          else:
              results = await self._deliberate_sequential(state, macro_time, tick)
-@@ -216,6 +271,8 @@ class FelixHarness(BaseHarness):
+@@ -212,10 +267,40 @@ class FelixHarness(BaseHarness):
+             },
+         )
+ 
++    async def answer_alarm(
++        self, state: GameState, reason: str, tick: int, macro_time: float,
++    ) -> ActionPlan | None:
++        """Local change: only the agents an alarm concerns think, while the turn goes on.
++
++        None when it concerns everybody (the turn ends); an empty plan when it is already in hand."""
++        own = _rimharness()
++        if own is None or not hasattr(own, "alarm"):
++            return None
++        state, roles = await own.alarm(state, reason)
++        if roles is None:
++            return None
++        try:
++            called = [a for a in self._role_agents if a.ROLE_NAME in roles]
++            results = await asyncio.gather(*[
++                self._deliberate_agent_with_timeout(a, state, macro_time, tick) for a in called
++            ])
++        finally:
++            own.answered()
++        plans = []
++        for agent, plan in results:
++            if plan is not None:
++                plans.append(plan)
++                self._send_task_complete(agent, plan)
++        self._drain_generation_ids()
++        resolved, _ = self._resolver.resolve(plans, state)
++        return resolved
++
+     async def on_tick_end(
          self, tick: int, state: GameState, step: StepResult,
          execution: ExecutionResult, score: ScoreSnapshot | None,
      ) -> None:
@@ -422,7 +454,7 @@ index 8b494f1..23c4d77 100644
          # Surface per-action errors back to agents so they can avoid
          # re-proposing the same invalid action next tick.
          failed_outcomes = [o for o in execution.outcomes if not o.success and o.error]
-@@ -307,10 +364,18 @@ class FelixHarness(BaseHarness):
+@@ -307,10 +392,18 @@ class FelixHarness(BaseHarness):
      async def _deliberate_parallel(
          self, state: GameState, macro_time: float, tick: int,
      ) -> list[tuple[RimWorldRoleAgent, ActionPlan | None]]:
@@ -794,7 +826,7 @@ index 875449c..46e3281 100644
 +            resolved.append(ta.action)
          return resolved, detected, resolved_count
 diff --git a/src/rle/orchestration/game_loop.py b/src/rle/orchestration/game_loop.py
-index 560b3a0..7093ac8 100644
+index 560b3a0..bd5593e 100644
 --- a/src/rle/orchestration/game_loop.py
 +++ b/src/rle/orchestration/game_loop.py
 @@ -13,6 +13,8 @@ import asyncio
@@ -825,7 +857,7 @@ index 560b3a0..7093ac8 100644
  class RLEGameLoop:
      """Turn-based loop: pause → read → harness.step → execute → score → unpause."""
  
-@@ -556,7 +570,13 @@ class RLEGameLoop:
+@@ -556,7 +570,14 @@ class RLEGameLoop:
                      )
                      if max_ticks and tick_count >= max_ticks:
                          break
@@ -836,7 +868,44 @@ index 560b3a0..7093ac8 100644
 +                    else:
 +                        await control.wait(
 +                            self._config.tick_interval, self._client.pause_game,
++                            self._answer_alarm,
 +                        )
          finally:
              if keepalive is not None:
                  keepalive.cancel()
+@@ -565,6 +586,35 @@ class RLEGameLoop:
+             await self._harness.teardown()
+         return self._tick_results
+ 
++    async def _answer_alarm(self, reason: str) -> bool:
++        """Local change: the agents an alarm concerns answer it with the game paused, and the turn goes on.
++
++        False when the harness cannot: then the turn ends and the whole team thinks again."""
++        answer = getattr(self._harness, "answer_alarm", None)
++        if answer is None:
++            return False
++        await self._client.pause_game()
++        tick_num = max(0, len(self._tick_results) - 1)  # the turn being played
++        state = await self._client.get_game_state()  # not refresh(): the game's news stay for the next turn
++        plan = await answer(state, reason, tick_num, self._state_manager.macro_time)
++        if plan is None:
++            return False
++        if plan.actions:
++            exec_result = await self._executor.execute(plan, state=state)
++            for outcome in exec_result.outcomes:
++                self._emit(
++                    EventType.ACTION_EXEC, tick_num,
++                    action_type=outcome.action_type,
++                    target=outcome.target_colonist_id,
++                    success=outcome.success,
++                    error=outcome.error,
++                    parameters=outcome.parameters,
++                )
++            self._record_draft_response(exec_result, tick_num)
++        if not self._no_pause:
++            await self._client.unpause_game()
++        return True
++
+     def stop(self) -> None:
+         """Signal the loop to stop after the current tick."""
+         self._running = False

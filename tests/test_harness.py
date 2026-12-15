@@ -149,6 +149,26 @@ def test_steer_and_interrupt_cut_the_wait(sandbox: Path, mode: str) -> None:
     assert time.monotonic() - t < 2
 
 
+@pytest.mark.parametrize("answered", [True, False])
+def test_an_alarm_is_answered_while_the_turn_keeps_its_time(sandbox: Path, monkeypatch: pytest.MonkeyPatch, answered: bool) -> None:
+    monkeypatch.setattr(control, "ALARM_S", 0.5)
+    looks, heard = iter(["Ana is hurt"]), []
+
+    async def pause() -> None: ...
+
+    async def answer(reason: str) -> bool:
+        heard.append(reason)
+        await asyncio.sleep(1)  # the game stands still meanwhile
+        return answered
+
+    put(sandbox, 0)
+    t = time.monotonic()
+    asyncio.run(control.wait(2, pause, lambda: next(looks, ""), answer))
+    took = time.monotonic() - t
+    assert heard == ["Ana is hurt"] and "alarm" in kinds(sandbox)
+    assert took >= 2.9 if answered else took < 1.8  # the game still ran its 2 seconds, or the turn ended there
+
+
 def test_orders_expire() -> None:
     folder = Path(engine.CONFIG).parent
 
@@ -1195,7 +1215,7 @@ def watched(monkeypatch: pytest.MonkeyPatch) -> dict:
     from collections import deque
 
     for name, value in (("_before", {}), ("_events", deque()), ("_news", []), ("_told", []), ("_said", {}), ("_turn", [0]),
-                        ("_targets", []), ("_attackers", {}), ("_kinds", {}), ("_people", []), ("_weapons", []), ("_listening", [None])):
+                        ("_targets", []), ("_attackers", {}), ("_kinds", {}), ("_people", []), ("_weapons", []), ("_listening", [None]), ("_alarm", {}), ("_faced", set()), ("_answering", {})):
         monkeypatch.setattr(watch, name, value)
     answers: dict = {"posts": []}
 
@@ -1249,6 +1269,50 @@ def test_what_the_game_announces(watched: dict) -> None:
     message("Critical alert: Colonist needs rescue", "ThreatBig", primaryLabel="Bob, Settler", primaryPos="(129, 0, 126)")
     assert "rescue" in watch.trouble()
     assert "Visitors are leaving." in watch._news and not any("saved" in x for x in watch._news)
+
+
+def test_an_alarm_calls_only_the_agents_it_concerns(watched: dict) -> None:
+    team = [SimpleNamespace(name="defense", actions={"attack", "draft"}), SimpleNamespace(name="medic", actions={"tend"}),
+            SimpleNamespace(name="farmer", actions={"growing_zone"})]
+
+    def owner(label: str) -> str:
+        return "farmer" if label == "Blight" else ""
+
+    people = [{"name": "Ana", "health": 1.0, "hunger": 0.5}]
+    watched.update(colonists=people, alerts=[])
+    watch.start()
+    people[0]["hunger"] = 0.05
+    assert watch.trouble() == "Ana is starving" and watch.answers(team, owner) == ["farmer"]
+    people[0]["health"] = 0.5
+    assert watch.trouble() == "Ana is hurt" and watch.answers(team, owner) == ["medic"]
+    watch._attackers[7] = {"name": "mad raccoon", "def": "Raccoon", "down": False, "at": (1, 1), "health": 1.0, "did": ""}
+    assert watch.answers(team, owner) == ["medic", "defense"]  # hurt by somebody still standing
+    watch._alarm.update(kind="threat")
+    assert watch.answers(team, owner) == ["defense"]
+    watch._people.append({"id": 1, "name": "Ana", "job": "AttackMelee", "at": (2, 2), "health": 0.5, "skills": {}})
+    assert watch.answers(team, owner) == ["defense"]  # fighting, but the agents never heard of this one
+    assert "mad raccoon" in watch.text()
+    assert watch.answers(team, owner) == []  # already in hand
+    watch._alarm.update(kind="hurt")
+    assert watch.answers(team, owner) == ["medic"]  # the wound still needs care
+    watch._attackers[8] = {"name": "boar", "def": "Boar", "down": False, "at": (3, 3), "health": 1.0, "did": ""}
+    watch._alarm.update(kind="threat")
+    assert watch.answers(team, owner) == ["defense"]  # one more joined
+    watch._alarm.update(kind="alert", alert="Blight")
+    assert watch.answers(team, owner) == ["farmer"]
+    watch._alarm.update(alert="Colonist needs rescue")
+    assert watch.answers(team, owner) is None  # nobody was left with it: everybody thinks again
+    watch._alarm.update(kind="gone")
+    assert watch.answers(team, owner) is None
+    watch._events.append(("message_received", {"message": {"text": "Critical alert: Blight", "def": "ThreatBig"}, "targets": {}}))
+    assert watch.trouble() == "Critical alert: Blight" and watch.answers(team, owner) == ["farmer"]  # an alert, not an attack
+    watched["alerts"] = [{"label": "Blight", "priority": "Critical"}]
+    assert watch.trouble() == ""  # the same alert, now on the screen: it was answered already
+    watch.answering("Ana is hurt", ["medic", "defense"])
+    assert "Ana is hurt" in watch.alarm_text("medic") and "Only you and defense" in watch.alarm_text("medic")
+    assert watch.alarm_text("farmer") == ""
+    watch.answered()
+    assert watch.alarm_text("medic") == ""
 
 
 def test_attackers_are_found_by_the_wounds_they_leave(watched: dict) -> None:

@@ -15,6 +15,7 @@ import re
 import threading
 import time
 from collections import deque
+from collections.abc import Callable
 from typing import Any
 
 import httpx
@@ -45,6 +46,11 @@ _kinds: dict[int, dict[str, Any]] = {}  # what each creature is; it never change
 _people: list[dict[str, Any]] = []
 _weapons: list[dict[str, Any]] = []  # lying around
 _listening: list[threading.Thread] = []
+_alarm: dict[str, Any] = {}  # what the last alarm was about: kind, who, the alert
+_faced: set[int] = set()  # attackers that the agents who fight were already told about
+_answering: dict[str, Any] = {}  # the alarm answered right now, while the turn goes on
+FIGHTING = ("AttackMelee", "AttackStatic", "Wait_Combat")  # jobs of somebody already in the fight
+CRITICAL = "Critical alert: "  # a message the game sends with a critical alert, as if it were a threat
 strangers: dict[str, tuple[int, str]] = {}  # people that a calm letter was about: when, and its title. Some are wild
 
 
@@ -93,8 +99,10 @@ def _hear() -> str:
             strangers[who.split(",")[0]] = (int(data.get("ticks") or 0), text)
         if sort in ("ThreatBig", "ThreatSmall") and at and target.get("primaryDefName"):
             _targets.append((str(target["primaryDefName"]), at))
-        if sort in URGENT and _new(f"{text} {who}"):
-            urgent = urgent or line
+        alert = text.removeprefix(CRITICAL) if text.startswith(CRITICAL) else ""  # the same as the alert on the screen
+        if sort in URGENT and _new(alert or f"{text} {who}") and not urgent:
+            urgent = line
+            _alarm.update(kind="alert" if alert else "threat" if sort.startswith("Threat") else "death", who=who, alert=alert)
     return urgent
 
 
@@ -137,14 +145,62 @@ def trouble() -> str:
     except (httpx.HTTPError, ValueError, KeyError, TypeError):
         return ""
     if gone := _before["health"].keys() - now["health"].keys():
+        _alarm.update(kind="gone", who=", ".join(sorted(gone)), alert="")
         return f"{', '.join(sorted(gone))} is no longer with the colony"
     for name, health in now["health"].items():
         if health < _before["health"].get(name, 1) - HURT and _new(f"{name} is hurt"):
+            _alarm.update(kind="hurt", who=name, alert="")
             return f"{name} is hurt"
     for name in sorted(now["hungry"] - _before["hungry"]):
         if _new(f"{name} is starving"):
+            _alarm.update(kind="starving", who=name, alert="")
             return f"{name} is starving"
-    return next((a for a in sorted(now["alerts"] - _before["alerts"]) if _new(a)), "")
+    if alert := next((a for a in sorted(now["alerts"] - _before["alerts"]) if _new(a)), ""):
+        _alarm.update(kind="alert", who="", alert=alert)
+    return alert
+
+
+# ---------------------------------------------------------------- answering an alarm while the turn goes on
+
+def answers(team: list[Any], owner: Callable[[str], str]) -> list[str] | None:
+    """Who answers the last alarm with the game paused, the turn going on. Asked after a fresh look (`survey`).
+
+    `team` has each agent's name and actions; `owner` says which agent the chief left a game alert to. An empty list:
+    it is already in hand. None: it concerns the whole colony, and the turn ends so that everybody thinks again."""
+    def able(*actions: str) -> list[str]:
+        return [a.name for a in team if a.actions & set(actions)]
+
+    kind, standing = _alarm.get("kind"), {i for i, _ in _standing()}
+    fighting = any(p["job"] in FIGHTING for p in _people)
+    if kind in ("threat", "hurt") and standing and standing <= _faced and fighting:
+        return [] if kind == "threat" else able("tend")  # the fight is on with what they knew; a wound still needs care
+    if kind == "threat":
+        return able("attack") or None
+    if kind == "hurt":
+        return able("tend") + (able("attack") if standing else []) or None
+    if kind == "starving":
+        return able("growing_zone") or None
+    if kind == "alert" and (who := owner(_alarm.get("alert", ""))):
+        return [who]
+    return None
+
+
+def answering(reason: str, roles: list[str]) -> None:
+    _answering.update(reason=reason, roles=roles)
+
+
+def answered() -> None:
+    _answering.clear()
+
+
+def alarm_text(role: str) -> str:
+    """For an agent called while the turn goes on: what happened and that only this is asked."""
+    if role not in _answering.get("roles", ()):
+        return ""
+    others = [r for r in _answering["roles"] if r != role]
+    return (f"THE GAME WAS PAUSED IN THE MIDDLE OF THE TURN: {_answering['reason']}. Only you"
+            + (f" and {', '.join(others)}" if others else "") + " were called to answer it; the orders the team gave at the "
+            "start of the turn still stand. Order only what this needs now. If it is already in hand, answer no_action.")
 
 
 # ---------------------------------------------------------------- who attacks
@@ -279,6 +335,7 @@ def text() -> str:
     def near(at: tuple[int, int]) -> float:
         return min(math.dist(at, a["at"]) for _, a in enemies)
 
+    _faced.update(i for i, _ in enemies)
     said = [f"- {a['name']} (target {i}) at x={a['at'][0]},z={a['at'][1]}, health {a['health']:.0%}"
             + (f", {a['did']}" if a["did"] else "") for i, a in enemies[:12]]
     if len(enemies) > 12:
