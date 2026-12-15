@@ -390,7 +390,7 @@ def text() -> str:
     hands = [f"- {p['name']} (id {p['id']}), {near(p['at']):.0f} cells away: health {p['health']:.0%}, Melee "
              f"{p['skills'].get('melee', '?')}, Shooting {p['skills'].get('shooting', '?')}, "
              + (p["weapon"]["name"] if p.get("weapon") else "unarmed") + (f", doing {p['job']}" if p["job"] else "")
-             + f". {_verdict(p)}" for p in sorted(_people, key=lambda p: near(p["at"]))]
+             + f". {_verdict(p)}" + _only(p) for p in sorted(_people, key=lambda p: near(p["at"]))]
     odds = (f"FORCES: {len(enemies)} of them standing against {len(fit)} of us up, armed and above half health"
             + (f" ({', '.join(p['name'] for p in fit)})" if fit else "") + ". "
             + ("Fewer of us: going out to them risks losing the ones who go; behind walls at the base they come to us."
@@ -403,6 +403,19 @@ def text() -> str:
               "Someone only drafted and unarmed stands still while the others are bitten. Keep the badly hurt out of it. Against a "
               "strong group, wait for them drafted, with guns and behind walls."
             + (f"\n\n{down}" if (down := fallen()) else ""))
+
+
+KEY = ("Doctor", "Cooking", "Hunting", "Growing")  # work the colony cannot go without for long
+
+
+def _only(p: dict[str, Any]) -> str:
+    """The key work nobody else up has on: losing this one loses the work too."""
+    from rimharness import chief  # chief reads this module
+
+    up = [str(q["id"]) for q in _people if not q.get("down")]
+    alone = [w for w in KEY if chief._last_work.get(str(p["id"]), {}).get(w, 0) > 0
+             and not any(chief._last_work.get(i, {}).get(w, 0) > 0 for i in up if i != str(p["id"]))]
+    return f" The only one up with {', '.join(alone)} on." if alone else ""
 
 
 def _rack() -> str:

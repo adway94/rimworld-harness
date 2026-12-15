@@ -525,6 +525,9 @@ def test_our_fallen_come_with_how_long_they_last_and_the_enemies_near_them(watch
     said = watch.text()
     assert "DANGER NOW" in said and "1 enemies within 12 cells of them" in said and "hold them off first" in said
     assert "FORCES: 1 of them standing against 0 of us up, armed and above half health. Fewer of us" in said
+    from rimharness import chief
+    chief._last_work.update({"2": {"Doctor": 1, "Cooking": 3}, "3": {"Cooking": 2}, "1": {"Doctor": 2}})
+    assert "The only one up with Doctor on." in watch.text()  # Leo: Tee is down, Ana cooks too
     assert "Raiders carry off whoever lies down" in said and "rescue sends one colonist" in said
     posted: list = []
     watched["offers"] = True
