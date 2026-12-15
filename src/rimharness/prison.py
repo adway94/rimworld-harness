@@ -106,9 +106,12 @@ def _look() -> None:
     if not others and marks <= _set:
         return
     text = games.peek()
+    if uses and not BED.search(text):
+        games.odd("mark the beds of prisons and hospitals")
+    if others and not PERSON.search(text):
+        games.odd("see who is down or a prisoner, nor set what to do with a prisoner")
     changed = _people(_beds(text, uses), others)
-    if changed != text:
-        games.reload(changed)
+    if changed != text and games.reload(changed):
         control.report("beds_set")
     _set.clear()
     _set.update(marks)

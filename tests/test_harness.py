@@ -1053,6 +1053,22 @@ def test_manual_priorities_are_on_without_touching_the_save(sandbox: Path, text:
     assert [(p.name, p.read_bytes().decode()) for p in games.SAVES.iterdir()] == [("Mine.rws", text)]
 
 
+def test_a_save_that_looks_different_is_left_alone_and_said(sandbox: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    games.SAVES.mkdir()
+    (games.SAVES / "Odd.rws").write_bytes(b"<savegame><meta/><game/></savegame>")
+    games.oddities()  # what other tests left
+    with games._prepared("Odd", "Odd") as name:
+        assert name == "Odd"  # nothing it knows how to change: loaded as it is
+    told = games.oddities()
+    assert told == ["turn manual work priorities on", "give the colony a name, so from the fourth day on the game may stop to ask for one"]
+    assert games.oddities() == []
+    posted: list[str] = []
+    monkeypatch.setattr(games, "_post", lambda path, *a: posted.append(path))
+    assert games.reload("<savegame><game><thing></game></savegame>") is False and not posted  # it would have been damaged
+    assert "change the saved game" in games.oddities()[0] and not list(games.SAVES.glob(f"*{games.LOADING}*"))
+    assert kinds(sandbox).count("save_format") == 3
+
+
 def test_a_colony_without_a_name_gets_one_and_the_clock_does_not_stop() -> None:
     save = (b'<li><def>PlayerColony</def>\n\t<loadID>11</loadID></li><li Class="Settlement"><faction>Faction_0</faction>'
             b'<nameInt>Palmston</nameInt></li><li Class="Settlement"><faction>Faction_11</faction><nameInt>Colony</nameInt></li>')

@@ -9,6 +9,7 @@ from __future__ import annotations
 import datetime as dt
 import difflib
 import json
+import logging
 import mmap
 import os
 import re
@@ -25,8 +26,10 @@ from xml.sax.saxutils import escape
 
 import httpx
 
-from rimharness import DATA, HOME, engine, knowledge
+from rimharness import DATA, HOME, control, engine, knowledge
 from rimharness.engine import Problem
+
+logger = logging.getLogger("rimharness")
 
 LOCAL = Path.home() / "AppData/LocalLow/Ludeon Studios/RimWorld by Ludeon Studios"
 SAVES = LOCAL / "Saves"
@@ -252,6 +255,8 @@ def _unforbid() -> None:
 def _named(data: bytes, title: str) -> bytes:
     """The save with a name for the colony, if the player gave none."""
     found = re.search(rb"<def>Player\w+</def>(\s*)(<name>)?.{0,300}?<loadID>(\d+)</loadID>", data, re.S)
+    if not found:
+        odd("give the colony a name, so from the fourth day on the game may stop to ask for one")
     if not found or found[2]:
         return data
     name = b"<name>" + escape(title.removesuffix(" (AI)")).encode("utf-8") + b"</name>"
@@ -264,6 +269,23 @@ def _named(data: bytes, title: str) -> bytes:
     return re.sub(rb'<li Class="Settlement">.*?</nameInt>', town, data, flags=re.S)
 
 
+_odd: list[str] = []  # what could not be done because the saved game looked different
+
+
+def odd(what: str) -> None:
+    """The saved game is not as this harness knows it, maybe from another version of RimWorld: leave it as it is, and say so."""
+    if what not in _odd:
+        _odd.append(what)
+    logger.warning("the saved game looks different: could not %s", what)
+    control.report("save_format", what=what)
+
+
+def oddities() -> list[str]:
+    """What could not be done since the last time this was asked."""
+    told, _odd[:] = list(_odd), []
+    return told
+
+
 def peek() -> str:
     """The open game as it would be saved now. Nothing is left on disk."""
     copy = _file(f"peek {LOADING}")
@@ -274,8 +296,15 @@ def peek() -> str:
         copy.unlink(missing_ok=True)
 
 
-def reload(text: str) -> None:
-    """Go on from a changed copy of the open game, paused. Nothing is left on disk."""
+def reload(text: str) -> bool:
+    """Go on from a changed copy of the open game, paused. Nothing is left on disk.
+
+    A change that left the save unreadable is not loaded: False, and the game goes on as it was."""
+    try:
+        ET.fromstring(text.encode("utf-8"))
+    except ET.ParseError:
+        odd("change the saved game, because the change would have damaged it")
+        return False
     copy = _file(f"peek {LOADING}")
     try:
         copy.write_bytes(text.encode("utf-8"))
@@ -290,6 +319,7 @@ def reload(text: str) -> None:
                 time.sleep(0.5)
     finally:
         copy.unlink(missing_ok=True)
+    return True
 
 
 @contextmanager
@@ -305,7 +335,9 @@ def _prepared(name: str, title: str) -> Iterator[str]:
     data = _file(name).read_bytes()
     on, off = b"<useWorkPriorities>True</useWorkPriorities>", b"<useWorkPriorities>False</useWorkPriorities>"
     original = data
-    if on not in data:
+    if on not in data and off not in data and b"<playSettings>" not in data:
+        odd("turn manual work priorities on")
+    elif on not in data:
         data = data.replace(off, on, 1) if off in data else data.replace(b"<playSettings>", b"<playSettings>" + on, 1)
     data = _named(data, title)
     if data == original:
@@ -339,6 +371,9 @@ def load(name: str, say: Say, stop: threading.Event) -> Loaded:
             shutil.copy2(source, _file(TEST))
         say("Loading the test colony...")
     with _prepared(name or TEST, name or TEST_TITLE) as file:
+        for what in oddities():
+            say(f"⚠ The saved game does not look as this harness knows it (another version of RimWorld?), so it could not {what}. "
+                "The save was left as it is and the rest works as usual.")
         _post("/api/v1/game/load", {"file_name": file, "check_version": False, "skip_mod_mismatch": True,
                                     "wait_for_completion": True}, stop, f"load '{name or TEST_TITLE}'")
         population, day = _settled(stop)

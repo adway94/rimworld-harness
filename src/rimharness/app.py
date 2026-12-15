@@ -285,6 +285,9 @@ class HarnessApp(App[None]):
                      + (f" ({', '.join(by)})" if by else ""), "grey62")
             for a in left:
                 self.say(f"  ? {self.roster.get(a['role'], (a['role'], ''))[0]}: {a['question']}: nothing found", "grey62")
+        elif kind == "save_format":
+            self.say(f"⚠ The saved game does not look as this harness knows it (another version of RimWorld?), so it could not "
+                     f"{e['what']}. The save was left as it is.", "yellow")
         elif kind == "beds_set":
             self.say("· The game was loaded again to set beds or prisoners, which the mod can't do", "grey62")
         elif kind == "supply":
