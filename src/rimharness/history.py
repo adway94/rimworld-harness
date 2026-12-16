@@ -18,7 +18,7 @@ ACTIONS = {
     "work_priority": "work priorities", "blueprint": "build", "room": "build room", "growing_zone": "growing zone",
     "stockpile_zone": "stockpile", "designate_area": "designate", "research_target": "research",
     "time_assignment": "schedule", "bed_rest": "bed rest", "job_assign": "assign job", "give": "give item",
-    "demolish": "demolish room", "attack": "attack", "equip": "take weapon", "tame": "tame", "floor": "lay floor in", "furnish": "furnish", "capture": "capture", "prisoner": "prisoner", "unforbid": "unforbid", "rescue": "rescue", "cancel_plan": "cancel plan",
+    "demolish": "demolish room", "attack": "attack", "equip": "take weapon", "tame": "tame", "floor": "lay floor in", "furnish": "furnish", "capture": "capture", "prisoner": "prisoner", "unforbid": "unforbid", "rescue": "rescue", "cancel_plan": "cancel plan", "remove_zone": "remove zone",
 }
 
 

@@ -13,7 +13,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import engine, memory
+from rimharness import engine, knowledge, memory
 
 logger = logging.getLogger("rimharness")
 REACH = 60  # cells from the colony center
@@ -157,11 +157,11 @@ def _look(center: tuple[int, int], reserved: set[tuple[int, int]] = frozenset(),
     farm = next((f for size in (8, 6, 5) if (f := find(size, g["soil"], taken, center))), None)
     if farm:
         taken.update(_cells(farm))
-        out.append(f"FARM SITE (free fertile soil, checked this turn): {at(farm)}.")
+        out.append(f"FARM SITE (free fertile soil, checked this turn, for when another field is needed: see FIELDS NOW): {at(farm)}.")
     else:
         out.append("FARM SITE: no free fertile soil near the base.")
     if stock := find(5, g["solid"], taken, center):
-        out.append(f"STOCKPILE SITE (free ground): {at(stock)}.")
+        out.append(f"STOCKPILE SITE (free ground, for when another stockpile is needed: see STOCKPILES NOW): {at(stock)}.")
     wood = woods(center)
     _trees[:] = [wood] if wood else []
     if wood:
@@ -170,11 +170,86 @@ def _look(center: tuple[int, int], reserved: set[tuple[int, int]] = frozenset(),
     return out
 
 
+EATS = 1.6  # nutrition an adult eats a day: the game's BaseFoodFallPerTick times a day's ticks
+
+
+def _harvest(crop: str) -> tuple[str, float]:
+    """(what a crop gives, its nutrition) from the game's data."""
+    gives = next((f.split("gives ", 1)[1].split(";", 1)[0].strip() for f in knowledge.facts([crop]) if "gives " in f), "")
+    food = next((f for f in knowledge.facts([gives]) if gives and " nutrition " in f), "")
+    return gives, float(food.split(" nutrition ", 1)[1].split(",", 1)[0]) if food else 0.0
+
+
+def _fields(people: int) -> list[str]:
+    """The fields and stockpiles there are, with what the fields will give: before the AI makes yet another."""
+    zones = (engine.game("GET", "/api/v1/map/zones?map_id=0", 10) or {}).get("zones") or []
+    crops: dict[str, dict[str, Any]] = {}
+    for z in (z for z in zones if z.get("type") == "Zone_Growing"):
+        d = engine.game("GET", f"/api/v1/map/zone/growing?map_id=0&zone_id={z['id']}", 10) or {}
+        c = crops.setdefault(str(d.get("plant_def_name") or "nothing set"),
+                             {"fields": 0, "cells": 0, "plants": 0, "yield": 0, "grown": [], "where": []})
+        c["fields"] += 1
+        c["where"].append(_zone_at(z))
+        c["cells"] += int(z.get("cells_count") or 0)
+        c["plants"] += int(d.get("plant_count") or 0)
+        c["yield"] += int(d.get("expected_yield") or 0)
+        c["grown"].append(float(d.get("growth_progress") or 0))
+    out = []
+    if crops:
+        food, parts = 0.0, []
+        for crop, c in sorted(crops.items(), key=lambda x: -x[1]["cells"]):
+            gives, each = _harvest(crop)
+            food += c["yield"] * each
+            parts.append(f"{crop}: {c['fields']} fields, {c['cells']} cells, {c['plants']} plants, {sum(c['grown']) / len(c['grown']):.0%} "
+                         f"grown on average, harvest about {c['yield']} {gives or 'of it'} ({', '.join(c['where'])})")
+        from rimharness import chief  # chief reads the map through this module
+        growers = [p["name"] for p in chief._care if not p["down"] and chief._last_work.get(p["id"], {}).get("Growing", 0) > 0]
+        out.append(f"FIELDS NOW ({sum(c['fields'] for c in crops.values())} growing zones, the game's counts): " + "; ".join(parts)
+                   + f". All of it is about {food:.0f} nutrition when harvested; {people} colonists eat about {people * EATS:.1f} a day, "
+                   f"so it feeds them about {food / max(1, people * EATS):.0f} days. Every field is sown and harvested by somebody on "
+                   f"Growing: {', '.join(growers) or 'nobody now'}.")
+    piles = [z for z in zones if z.get("type") == "Zone_Stockpile"]
+    if piles:
+        out.append(f"STOCKPILES NOW ({len(piles)} zones, {sum(int(z.get('cells_count') or 0) for z in piles)} cells): "
+                   + "; ".join(f"{z.get('label')} {_zone_at(z)}" + (f", {z['roofed_cells']} roofed" if "roofed_cells" in z else "")
+                               for z in piles[:20]) + (" ..." if len(piles) > 20 else "")
+                   + ". remove_zone takes a zone away by its id: what lies or grows there stays. GOING BAD says what lies out.")
+    return out
+
+
+def _zone_at(z: dict[str, Any]) -> str:
+    """A zone's id, size and place: what remove_zone and the agents need to tell zones apart."""
+    lo, hi = z.get("min"), z.get("max")
+    return f"id {z.get('id')}, {z.get('cells_count')} cells" + (f" at x={lo['x']}..{hi['x']},z={lo['z']}..{hi['z']}" if lo and hi else "")
+
+
+REMOVE = "/api/v1/map/zone/remove"  # a newer RIMAPI: any zone; 2.0 deletes stockpiles only
+
+
+def remove_zone(params: dict[str, Any]) -> None:
+    """Take a zone away as the game's delete-zone tool does."""
+    wanted = str(params.get("zone") or params.get("zone_id") or params.get("id") or "").strip()
+    zones = (engine.game("GET", "/api/v1/map/zones?map_id=0", 10) or {}).get("zones") or []
+    zone = next((z for z in zones if wanted and wanted.lower() in (str(z.get("id")), str(z.get("label") or "").lower())), None)
+    if zone is None:
+        raise ValueError(f"no zone {wanted or '(none given)'}: remove_zone needs \"zone\", an id from FIELDS NOW or STOCKPILES NOW")
+    try:
+        if engine.offers(REMOVE):
+            engine.game("POST", REMOVE, 10, {"map_id": 0, "zone_id": int(zone["id"])})
+        elif zone.get("type") == "Zone_Stockpile":
+            engine.game("DELETE", f"/api/v1/map/zone/stockpile/delete?zone_id={zone['id']}", 10)
+        else:
+            raise ValueError("this version of RIMAPI takes away only stockpiles, not growing zones")
+    except httpx.HTTPStatusError as e:
+        raise ValueError(engine.reason(e)) from e
+
+
 async def survey(state: Any, reserved: set[tuple[int, int]], lots: list[str]) -> None:
     """Look at the map before the agents think. On any problem RLE's own sites stay."""
     terrain = state.map.terrain
     try:
         _lines[:] = await asyncio.to_thread(_look, tuple(terrain.colony_center), reserved, lots) if terrain else []
+        _lines.extend(await asyncio.to_thread(_fields, max(1, len(state.colonists))))
     except (httpx.HTTPError, ValueError, KeyError, TypeError, IndexError):
         logger.warning("could not survey the map", exc_info=True)
         _lines.clear()

@@ -647,3 +647,45 @@ def test_resources_see_what_goes_bad_where_it_lies() -> None:
         "- RawPotatoes x565, at 11,10: starts to rot in 3.2 days",
         "- WoodLog x95, at 12,10 and 1 more places: worn away in 30 days"]
     assert stock._spoiling_lines([{"def_name": "Steel", "position": {"x": 1, "z": 1}}], None) == []  # an older mod says nothing
+
+
+def test_the_team_sees_the_fields_and_stockpiles_there_are(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import sites
+    zones = [{"id": 1, "type": "Zone_Growing", "label": "Growing zone 1", "cells_count": 58,
+              "min": {"x": 10, "z": 10}, "max": {"x": 17, "z": 17}},
+             {"id": 3, "type": "Zone_Growing", "label": "Growing zone 2", "cells_count": 25},
+             {"id": 0, "type": "Zone_Stockpile", "label": "Storage", "cells_count": 25, "roofed_cells": 25,
+              "min": {"x": 30, "z": 30}, "max": {"x": 34, "z": 34}}]
+    fields = {1: {"plant_def_name": "Plant_Rice", "plant_count": 35, "expected_yield": 200, "growth_progress": 0.8},
+              3: {"plant_def_name": "Plant_Rice", "plant_count": 25, "expected_yield": 100, "growth_progress": 0.4}}
+    calls: list = []
+
+    def game(method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
+        calls.append((method, path, body))
+        if path.startswith("/api/v1/map/zones"):
+            return {"zones": zones}
+        if "zone/growing" in path:
+            return fields[int(path.rsplit("=", 1)[1])]
+        return None
+
+    monkeypatch.setattr(engine, "game", game)
+    monkeypatch.setattr(knowledge, "facts", lambda defs: {"Plant_Rice": ["Plant_Rice [Plant]; gives RawRice; nutrition 0.175"],
+                                                         "RawRice": ["RawRice [Item]; hp 60, nutrition 0.05, value 1.1"]}.get(defs[0], []))
+    chief._care[:] = [{"id": "7", "name": "Bob", "down": False, "open": 0}]
+    chief._last_work.update({"7": {"Growing": 2}})
+    said = sites._fields(2)
+    assert said[0] == ("FIELDS NOW (2 growing zones, the game's counts): Plant_Rice: 2 fields, 83 cells, 60 plants, 60% grown on "
+                       "average, harvest about 300 RawRice (id 1, 58 cells at x=10..17,z=10..17, id 3, 25 cells). All of it is about "
+                       "15 nutrition when harvested; 2 colonists eat about 3.2 a day, so it feeds them about 5 days. Every field is "
+                       "sown and harvested by somebody on Growing: Bob.")
+    assert said[1].startswith("STOCKPILES NOW (1 zones, 25 cells): Storage id 0, 25 cells at x=30..34,z=30..34, 25 roofed.")
+    monkeypatch.setattr(engine, "_routes", {"-"})  # RIMAPI 2.0 takes away stockpiles only
+    sites.remove_zone({"zone": "Storage"})
+    assert calls[-1] == ("DELETE", "/api/v1/map/zone/stockpile/delete?zone_id=0", None)
+    with pytest.raises(ValueError, match="only stockpiles"):
+        sites.remove_zone({"zone": 3})
+    monkeypatch.setattr(engine, "_routes", {sites.REMOVE})
+    sites.remove_zone({"zone": 3})
+    assert calls[-1] == ("POST", sites.REMOVE, {"map_id": 0, "zone_id": 3})
+    with pytest.raises(ValueError, match="needs \"zone\""):
+        sites.remove_zone({"zone": "the big farm"})

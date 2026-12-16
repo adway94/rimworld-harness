@@ -31,7 +31,7 @@ ACTIONS = {
     "work_priority", "blueprint", "room", "growing_zone", "stockpile_zone", "designate_area", "draft", "move",
     "research_target", "research_stop", "job_assign", "time_assignment", "bed_rest", "tend", "toggle_power",
     "craft", "demolish", "floor", "attack", "equip", "tame", "furnish", "capture", "rescue",
-    "prisoner", "give", "unforbid", "cancel_plan", "no_action",
+    "prisoner", "give", "unforbid", "cancel_plan", "remove_zone", "no_action",
 }
 CRAFTERS = ("resource_manager", "medical_officer", "defense_commander")  # RLE's agents that may also order crafting
 SEES = ("colonists", "resources", "research", "threats", "weather", "power", "factions", "alerts", "structures",
@@ -79,7 +79,7 @@ def _classes() -> dict[str, Any]:
     _ROLE_AGENTS["defense_commander"].ALLOWED_ACTIONS |= {"attack", "equip", "capture", "prisoner", "rescue"}
     _ROLE_AGENTS["medical_officer"].ALLOWED_ACTIONS |= {"rescue"}
     _ROLE_AGENTS["social_overseer"].ALLOWED_ACTIONS |= {"prisoner"}
-    _ROLE_AGENTS["resource_manager"].ALLOWED_ACTIONS |= {"tame", "unforbid"}
+    _ROLE_AGENTS["resource_manager"].ALLOWED_ACTIONS |= {"tame", "unforbid", "remove_zone"}
     for name in CRAFTERS:
         _ROLE_AGENTS[name].ALLOWED_ACTIONS = _ROLE_AGENTS[name].ALLOWED_ACTIONS | {"craft"}
     return dict(_ROLE_AGENTS)
