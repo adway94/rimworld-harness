@@ -38,7 +38,7 @@ SEES = ("colonists", "resources", "research", "threats", "weather", "power", "fa
         "zones", "rooms", "ores")
 BUILTIN = {  # name -> (display name, color, description)
     "map_analyst": ("Map", "cyan", "Runs first and tells the others where to build, farm and mine."),
-    "resource_manager": ("Resources", "green", "Food, farming, animals, hauling, mining and storage."),
+    "resource_manager": ("Resources", "green", "Food, farming, animals, hauling, mining, storage and clothes."),
     "defense_commander": ("Defense", "red", "Arms colonists and sends them against whatever attacks."),
     "research_director": ("Research", "#b48eff", "Chooses research and who does it."),
     "social_overseer": ("Mood", "yellow", "Mood, recreation and schedules."),

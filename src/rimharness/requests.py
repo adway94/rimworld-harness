@@ -173,7 +173,7 @@ HOW = ('To ask the chief for something that is not yours to do (a workbench, a b
 
 
 FOR = {  # what makes a workbench one an agent's work needs: a test on each thing it makes, (def name, kind, facts)
-    "resource_manager": lambda d, k, f: "nutrition" in f or d.startswith("Butcher"),
+    "resource_manager": lambda d, k, f: "nutrition" in f or d.startswith("Butcher") or k == "Apparel" and "armor_sharp" not in f,
     "medical_officer": lambda d, k, f: "medical_potency" in f,
     "defense_commander": lambda d, k, f: (k == "Weapon" or "armor_sharp" in f) and not d.startswith("Mech_"),
     "construction_planner": lambda d, k, f: d.startswith(("Blocks", "Make_StoneBlocks", "ComponentIndustrial")),
