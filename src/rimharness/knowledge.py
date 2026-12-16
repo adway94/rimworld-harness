@@ -22,12 +22,12 @@ from pathlib import Path
 from rimharness import DATA
 
 DB = DATA / "knowledge.db"
-VERSION = 10  # of what is stored for each object; an older index is built again
+VERSION = 11  # of what is stored for each object; an older index is built again
 
 DEF_TYPES = {
     "ThingDef", "TerrainDef", "RecipeDef", "ResearchProjectDef", "HediffDef", "TraitDef",
     "IncidentDef", "GameConditionDef", "WorkTypeDef", "RoomRoleDef", "BiomeDef", "ThoughtDef",
-    "MentalStateDef", "JoyKindDef", "StatDef", "StuffCategoryDef",
+    "MentalStateDef", "JoyKindDef", "StatDef", "StuffCategoryDef", "RoomStatDef",
 }
 STATS = {
     "MaxHitPoints": "hp", "WorkToBuild": "work_to_build", "WorkToMake": "work_to_make",
@@ -318,6 +318,9 @@ def describe(def_type: str, n: ET.Element, shots: dict[str, float] | None = None
         p.append("made at " + "/".join(_items(n, "recipeMaker/recipeUsers")[:4]))
     if kind == "Creature":
         p += _creature(n)
+    if def_type == "RoomStatDef" and n.find("scoreStages") is not None:
+        p.append("stages " + ", ".join(f"{li.findtext('label', '')} from {li.findtext('minScore', '0')}"
+                                       for li in n.findall("scoreStages/li")))
     plant = n.find("plant") if kind == "Plant" else None
     if plant is not None:
         for tag, name in (("growDays", "grow_days"), ("harvestYield", "yield"), ("harvestedThingDef", "gives"),
@@ -545,3 +548,15 @@ if __name__ == "__main__":
         print("\n".join("- " + x for x in search(" ".join(sys.argv[2:]))) or "no results")
     else:
         print(__doc__)
+
+
+def room_stat(name: str) -> str:
+    """A room stat of the game with its stages, as its data has them."""
+    if not ready():
+        return ""
+    con = _connect()
+    try:
+        row = con.execute("SELECT facts FROM entry WHERE kind = 'RoomStat' AND def = ?", (name,)).fetchone()
+        return row[0] if row else ""
+    finally:
+        con.close()

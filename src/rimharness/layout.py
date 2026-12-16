@@ -28,6 +28,9 @@ logger = logging.getLogger("rimharness")
 Cell = tuple[int, int]
 FILE = DATA / "layout.json"  # the lots and the orders not built yet, of each map
 SIDE = 7  # a lot, walls included: 5x5 inside, the most a bedroom needs
+SPACE = ("A lot fits one bedroom or one prison cell. A kitchen, dining room, hospital, workshop, storeroom or barracks may need "
+         "more: room takes the outer corners x1, z1, x2, z2 instead of a lot, as big as its use asks. The game scores a room's "
+         "space at 1.4 for each free cell and 0.5 for each cell with furniture walked over (a 5x5 inside with a bed is about 33)")
 STEP = SIDE - 1  # neighbors share a wall
 HALL = 2
 NEAR = 40  # cells from the colony center that count as the base
@@ -398,11 +401,17 @@ def text(builds: bool) -> str:
                 for n, r, d in _lots() if _free(r, d)]
         if free:
             p.append('FREE LOTS, 5x5 inside, on both sides of a hall. The action room with {"lot": "' + free[0][2:4]
-                     + '", "stuff_def": "WoodLog"} builds one whole, with about 140 of its material, less when it shares walls:\n' + "\n".join(free))
+                     + '", "stuff_def": "WoodLog"} builds one whole, with about 140 of its material, less when it shares walls:\n' + "\n".join(free)
+                     + "\n" + _space())
         p.append("DRAWING, north up (# wall, D door, + and d the same but not built yet, b bed, o other furniture, x coming down, "
                  "^ rock, @ colonist, A1 free lot):\n" + _seen["drawing"])
         p.append(GUIDE)
     return "\n".join(p)
+
+
+def _space() -> str:
+    stages = re.search(r"stages ([^;|]*)", knowledge.room_stat("Space"))
+    return SPACE + (f"; its stages: {stages[1].strip()}." if stages else ".")
 
 
 # the parts in modules of their own, offered from here as before

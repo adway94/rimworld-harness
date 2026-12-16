@@ -12,6 +12,7 @@ import subprocess
 import sys
 import time
 from collections import Counter
+import xml.etree.ElementTree as ET
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -430,3 +431,13 @@ def test_count_finds_the_stone_chunks_the_stock_leaves_out(monkeypatch: pytest.M
     tools._center[:] = [(10, 10)]
     assert tools.count("StoneChunks") == "StoneChunks: 3 near the base (2 ChunkLimestone, 1 ChunkGranite), 1 farther away."
     assert tools.count("ChunkGranite") == "ChunkGranite: 1 near the base, 1 farther away (colonists walk for those)."
+
+
+def test_builders_hear_how_the_game_scores_a_room_s_space(monkeypatch: pytest.MonkeyPatch) -> None:
+    n = ET.fromstring("<RoomStatDef><defName>Space</defName><label>space</label><scoreStages><li><label>cramped</label></li>"
+                      "<li><minScore>12.5</minScore><label>rather tight</label></li></scoreStages></RoomStatDef>")
+    fact = knowledge.describe("RoomStatDef", n)[1]
+    assert "stages cramped from 0, rather tight from 12.5" in fact
+    monkeypatch.setattr(knowledge, "room_stat", lambda name: fact if name == "Space" else "")
+    said = layout._space()
+    assert said.startswith("A lot fits one bedroom") and said.endswith("its stages: cramped from 0, rather tight from 12.5.")
