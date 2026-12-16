@@ -560,8 +560,14 @@ def test_a_newer_mod_lists_the_plans_the_game_has(monkeypatch: pytest.MonkeyPatc
     posted: list = []
     monkeypatch.setattr(engine, "game", lambda *a, **k: posted.append(a))
     monkeypatch.setattr(engine, "_routes", {supply.PLANNED, supply.CANCEL})
+    before = list(supply._planned)
+    supply._planned[:] = [{"id": 3, "builds": "TableStonecutter", "position": {"x": 130, "z": 116}, "rotation": 0}]
+    cells = layout.footprint(130, 116, layout._size("TableStonecutter"), 0)
+    layout._plans.update(dict.fromkeys(cells, "TableStonecutter"))
     supply.cancel({"ids": [3, "4"]})
     assert posted == [("POST", supply.CANCEL, 10, {"map_id": 0, "ids": [3, 4]})] and "cancel_plan" not in said
+    assert not supply._planned and not any(c in layout._plans for c in cells)  # a new one may go there in the same turn
+    supply._planned[:] = before
     with pytest.raises(ValueError, match='needs "ids"'):
         supply.cancel({"ids": ["the extra table"]})
     assert "cancel_plan with their ids" in supply.text()

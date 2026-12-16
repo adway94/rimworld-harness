@@ -154,9 +154,16 @@ def cancel(params: dict[str, Any]) -> None:
     if not engine.offers(CANCEL):
         raise ValueError("this version of RIMAPI cannot cancel single plans; demolish takes a whole room away")
     try:
-        engine.game("POST", CANCEL, 10, {"map_id": 0, "ids": [int(i) for i in ids]})
+        done = engine.game("POST", CANCEL, 10, {"map_id": 0, "ids": [int(i) for i in ids]}) or {}
     except httpx.HTTPStatusError as e:
         raise ValueError(engine.reason(e)) from e
+    gone = {int(i) for i in (done.get("cancelled") if isinstance(done, dict) and "cancelled" in done else ids)}
+    for b in [b for b in _planned if int(b.get("id", -1)) in gone]:  # the same turn may place something there next
+        _planned.remove(b)
+        at = (int(b["position"]["x"]), int(b["position"]["z"]))
+        for c in layout.footprint(*at, layout._size(str(b.get("builds") or "")), int(b.get("rotation") or 0)):
+            if layout._plans.get(c) == b.get("builds"):
+                layout._plans.pop(c)
 
 
 def text() -> str:
