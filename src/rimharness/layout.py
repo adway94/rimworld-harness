@@ -49,8 +49,10 @@ SIZES = {"Bed": (1, 2), "DoubleBed": (2, 2), "SimpleResearchBench": (3, 2), "Fue
          "ElectricStove": (3, 1), "TableButcher": (3, 1), "Table1x2c": (1, 2), "Table2x2c": (2, 2)}
 GUIDE = """HOW A BASE WORKS (a guide, adapt it):
 - Finish one room before ordering the next: walls, a door that opens to the hall or outdoors, light, furniture.
-- Start with one lot where everybody sleeps and things are stored. Then a kitchen next to the food storage and away
-  from through traffic, a bedroom each (25 cells is plenty), a place to eat and relax, then workshop, research, hospital.
+- Start with one big lot where everybody sleeps, as barracks: a small lot holds two or three beds and nothing more.
+  Workbenches go in another big lot, not among the beds. Then a kitchen next to the food storage and away from through
+  traffic, a bedroom each in the small lots (25 cells is plenty), a place to eat and relax, then workshop, research,
+  hospital.
 - Neighbors share walls: a lot costs less wood than a separate building. Leave the hall and the cells by a door free.
 - The lots run along one street that grows from the middle of the base. Put rooms that work together side by side:
   the storeroom by the kitchen, the kitchen by the dining room; bedrooms together, away from the workshop's noise.
