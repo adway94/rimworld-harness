@@ -16,7 +16,7 @@ import pytest
 from fake_world import World
 from textual.widgets import RichLog
 
-from rimharness import HOME, agents, engine, games, goals, guides, history, models, wiki
+from rimharness import HOME, agents, engine, games, goals, guides, history, models, supply, wiki
 from rimharness.app import HarnessApp
 
 pytestmark = pytest.mark.skipif(not (HOME / "RLE/scripts/run_scenario.py").exists(), reason="RLE is not installed")
@@ -415,3 +415,19 @@ def test_a_mad_animal_is_answered_by_defense_alone_and_the_turn_goes_on(world: W
     done = [e["data"] for e in events if e["event_type"] == "action_exec" and e["tick"] == 0 and e["data"]["action_type"] == "attack"]
     assert any("attack needs a target" in str(r.get("error")) for r in done)  # nobody to fight at the start of the turn
     assert any(r["success"] for r in done)  # and the answer to the alarm, in the same turn
+
+
+def test_orders_without_a_colonist_reach_the_game_or_say_why_not(world: World) -> None:
+    (games.SAVES / "Home.rws").write_text("x", encoding="utf-8")
+    world.routes["/api/v1/dev/endpoints"] = {"endpoints": [{"path": supply.PLANNED}, {"path": supply.CANCEL}]}
+    world.routes[supply.PLANNED] = [{"id": 5, "builds": "TableStonecutter", "stage": "blueprint", "position": {"x": 30, "z": 30},
+                                     "materials_needed": []}]
+    world.orders["construction_planner"] = [{"action_type": "cancel_plan", "target_colonist_id": None, "priority": 8,
+                                             "reason": "one is enough", "parameters": {"ids": [5]}}]
+    world.orders["resource_manager"] = [{"action_type": "tame", "target_colonist_id": None, "priority": 8,
+                                         "reason": "a pack animal", "parameters": {"target": 900}}]
+    app, said, events = play(turns=1)
+    assert ("/api/v1/map/blueprints/cancel", {"map_id": 0, "ids": [5]}) in world.posts
+    done = {e["data"]["action_type"]: e["data"] for e in events if e["event_type"] == "action_exec"}
+    assert done["cancel_plan"]["success"]
+    assert not done["tame"]["success"] and "target_colonist_id" in done["tame"]["error"]  # never skipped as if done

@@ -189,7 +189,7 @@ class World:
                 self.farms.append(body)
             if path.startswith("/api/v1/game/save"):
                 (self.saves / f"{body['file_name']}.rws").write_text("<gameVersion>1.7.0</gameVersion>", encoding="utf-8")
-            elif "blueprint" in path:
+            elif "blueprint" in path and not path.endswith("/cancel"):
                 self.blueprints.append(body)
             elif path.startswith("/api/v1/game/speed") and not path.endswith("speed=0"):  # time passes
                 self.tick += 2500

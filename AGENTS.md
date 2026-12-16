@@ -111,6 +111,9 @@ agent asks, with its address. The wiki's robots.txt does not allow training on i
   Marking a plan Deconstruct answers success and does nothing: three steel stonecutter's tables got built while the goal
   was to free the steel. A newer mod cancels plans by id (`map/blueprints/cancel`, the `cancel_plan` action), and every
   agent sees what the team ordered the turn before (`goals.ordered`).
+  The first cancel_plan never reached the game: RLE skipped any action in its `_NEEDS_PAWN` list sent without a
+  colonist and reported it as done, and `unforbid` had been skipped that way 17 times. A skip is now a failure with
+  its reason; only actions that need somebody to do them belong in that list.
 - The mod does not tell which walls are marked to come down either. `layout.marked` remembers them: a room going away
   must not count as a neighbor, and a new room must take the mark off the walls it uses.
 - `map/destroy/rect` erases everything on a cell, people included. Only `layout._cancel` uses it, after looking.

@@ -510,7 +510,7 @@ index ff51497..4fbf648 100644
          kwargs["base_url"] = base_url
      return cls(**kwargs)  # type: ignore[arg-type]  # subclasses accept kwargs
 diff --git a/src/rle/orchestration/action_executor.py b/src/rle/orchestration/action_executor.py
-index 2649a3f..e0090ca 100644
+index 2649a3f..2332038 100644
 --- a/src/rle/orchestration/action_executor.py
 +++ b/src/rle/orchestration/action_executor.py
 @@ -2,6 +2,7 @@
@@ -521,21 +521,19 @@ index 2649a3f..e0090ca 100644
  import json
  import logging
  from typing import Any, cast
-@@ -38,6 +39,13 @@ _NEEDS_PAWN: frozenset[str] = frozenset({
+@@ -38,6 +39,11 @@ _NEEDS_PAWN: frozenset[str] = frozenset({
      "job_assign",
      "time_assignment",
      "equip",
 +    "attack",  # local change
 +    "tame",  # local change
 +    "give",  # local change
-+    "unforbid",  # local change
 +    "rescue",  # local change
-+    "cancel_plan",  # local change
 +    "capture",  # local change
      "bed_rest",
      "tend",
  })
-@@ -57,6 +65,13 @@ def _extract_rimapi_error(detail: str) -> str:
+@@ -57,6 +63,13 @@ def _extract_rimapi_error(detail: str) -> str:
      return detail
  
  
@@ -549,7 +547,7 @@ index 2649a3f..e0090ca 100644
  class ActionExecutor:
      """Dispatches agent actions to RIMAPI write endpoints.
  
-@@ -102,7 +117,9 @@ class ActionExecutor:
+@@ -102,7 +115,9 @@ class ActionExecutor:
          failed = 0
          no_action_count = 0
          outcomes: list[ActionOutcome] = []
@@ -560,7 +558,18 @@ index 2649a3f..e0090ca 100644
              endpoint = resolve_endpoint(action.action_type)
              if endpoint == "no_action":
                  no_action_count += 1
-@@ -196,9 +213,17 @@ class ActionExecutor:
+@@ -162,8 +177,8 @@ class ActionExecutor:
+ 
+         # Skip pawn-targeting actions with no valid colonist ID
+         if endpoint in _NEEDS_PAWN and (not cid or cid == "0"):
+-            logger.info("Skipping %s: no valid colonist ID", endpoint)
+-            return
++            # Local change: a skipped order used to count as done; the model is told instead
++            raise ValueError(f"{endpoint} needs target_colonist_id: the colonist who does it")
+ 
+         # Try specialized handler first (handles parameter mapping)
+         handler = _SPECIALIZED_HANDLERS.get(endpoint)
+@@ -196,9 +211,17 @@ class ActionExecutor:
          return self._work_types
  
      async def _h_work_priority(self, cid: str, params: dict[str, Any]) -> None:
@@ -581,7 +590,7 @@ index 2649a3f..e0090ca 100644
  
      async def _h_draft(self, cid: str, params: dict[str, Any]) -> None:
          is_drafted = params.get("is_drafted", True)
-@@ -231,6 +256,13 @@ class ActionExecutor:
+@@ -231,6 +254,13 @@ class ActionExecutor:
              await self._client.set_time_assignment(cid, hour, assignment)
  
      async def _h_bed_rest(self, cid: str, params: dict[str, Any]) -> None:
@@ -595,7 +604,7 @@ index 2649a3f..e0090ca 100644
          await self._client.assign_bed_rest(cid, bed_building_id=params.get("bed_building_id"))
  
      async def _h_tend(self, cid: str, params: dict[str, Any]) -> None:
-@@ -241,6 +273,8 @@ class ActionExecutor:
+@@ -241,6 +271,8 @@ class ActionExecutor:
          if "x" not in params or "z" not in params:
              logger.info("Skipping blueprint: no x, z coordinates")
              return
@@ -604,7 +613,7 @@ index 2649a3f..e0090ca 100644
          await self._client.place_building(
              def_name=params.get("def_name", "Wall"),
              x=int(params["x"]),
-@@ -250,34 +284,23 @@ class ActionExecutor:
+@@ -250,34 +282,23 @@ class ActionExecutor:
              map_id=int(params.get("map_id", 0)),
          )
  
@@ -651,7 +660,7 @@ index 2649a3f..e0090ca 100644
  
      async def _growing_zone_covered_on_map(
          self, map_id: int, x1: int, z1: int, x2: int, z2: int,
-@@ -313,13 +336,7 @@ class ActionExecutor:
+@@ -313,13 +334,7 @@ class ActionExecutor:
          z1 = int(params.get("z1", params.get("z", 0)))
          x2 = int(params.get("x2", x1 + 5))
          z2 = int(params.get("z2", z1 + 5))
@@ -666,7 +675,7 @@ index 2649a3f..e0090ca 100644
          await self._client.create_stockpile_zone(
              map_id=int(params.get("map_id", 0)),
              x1=x1,
-@@ -331,7 +348,6 @@ class ActionExecutor:
+@@ -331,7 +346,6 @@ class ActionExecutor:
              allowed_item_defs=params.get("allowed_item_defs"),
              allowed_item_categories=params.get("allowed_item_categories"),
          )
@@ -674,7 +683,7 @@ index 2649a3f..e0090ca 100644
  
      async def _h_designate_area(self, cid: str, params: dict[str, Any]) -> None:
          x1 = params.get("x1", params.get("x", 0))
-@@ -346,6 +362,8 @@ class ActionExecutor:
+@@ -346,6 +360,8 @@ class ActionExecutor:
              x2=x2,
              z2=z2,
          )
@@ -683,7 +692,7 @@ index 2649a3f..e0090ca 100644
  
      async def _h_toggle_power(self, cid: str, params: dict[str, Any]) -> None:
          building_id = params.get("building_id")
-@@ -408,6 +426,16 @@ class ActionExecutor:
+@@ -408,6 +424,16 @@ class ActionExecutor:
          )
  
  
@@ -700,7 +709,7 @@ index 2649a3f..e0090ca 100644
  # String-keyed handler map (matches WRITE_CATALOG keys).
  _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "work_priority": ActionExecutor._h_work_priority,
-@@ -418,13 +446,26 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -418,13 +444,26 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "bed_rest": ActionExecutor._h_bed_rest,
      "tend": ActionExecutor._h_tend,
      "blueprint": ActionExecutor._h_blueprint,
