@@ -107,7 +107,9 @@ def _look_live(uses: dict[Cell, str]) -> None:
                 engine.game("POST", MODE, 10, {"pawn_id": i, "mode": wanted})
             _held[i] = {**who, "resistance": float(held.get("resistance") or 0), "loyal": loyal, "mode": wanted}
         elif p.get("is_downed"):
-            _fallen[i] = who
+            down = p.get("fallen") or {}
+            _fallen[i] = {**who, "bleed_out": down.get("bleed_out_hours"),
+                          "resist": (down["resistance_min"], down["resistance_max"]) if down.get("resistance_max") is not None else None}
     for b in engine.game("GET", "/api/v1/map/buildings?map_id=0", 20) or []:
         kind = str(b.get("def_name") or b.get("def") or "")
         if not places.BED.search(kind) or "position" not in b:
@@ -169,15 +171,43 @@ def _look() -> None:
         watch._attackers.pop(i, None)
 
 
+PASSION = {1: " (passion)", 2: " (burning passion)"}
+
+
+def _profiles() -> None:
+    """What each fallen person is good at, their traits and how fast they bleed: what capturing them would bring."""
+    for i, f in _fallen.items():
+        try:
+            d = engine.game("GET", f"/api/v1/pawns/details?id={i}", 10) or {}
+        except (httpx.HTTPError, ValueError):
+            continue
+        skills = (d.get("work_info") or {}).get("skills") or []
+        best = sorted((s for s in skills if not s.get("totally_disabled")), key=lambda s: -int(s.get("level") or 0))[:3]
+        f["skills"] = ", ".join(f"{s['name']} {s['level']}{PASSION.get(int(s.get('passion') or 0), '')}" for s in best)
+        f["unable"] = ", ".join(str(s["name"]) for s in skills if s.get("totally_disabled"))
+        f["traits"] = ", ".join(str(x.get("label")) for x in (d.get("work_info") or {}).get("traits") or [] if x.get("label"))
+        f["bleeding"] = sum(float(h.get("bleed_rate") or 0) for h in (d.get("medical_info") or {}).get("hediffs") or [])
+
+
 async def survey() -> None:
     """Look at the fallen and the prisoners, and set beds and orders. The game is paused."""
     try:
         await asyncio.to_thread(_look)
+        await asyncio.to_thread(_profiles)
     except (httpx.HTTPError, engine.Problem, OSError, ValueError, KeyError, TypeError, AttributeError):
         logger.warning("could not look after the prison", exc_info=True)
 
 
 # ---------------------------------------------------------------- what the agents see
+
+def _fallen_line(i: int, f: dict[str, Any]) -> str:
+    bleed = (f"bleeds to death in {f['bleed_out']:.1f} hours" if f.get("bleed_out") is not None
+             else f"bleeding {f['bleeding']:.0%} of their blood a day" if f.get("bleeding") else "not bleeding")
+    return (f"- {f['name']} (target {i}) at x={f['at'][0]},z={f['at'][1]}, health {f['health']:.0%}, {bleed}"
+            + (f"; best at {f['skills']}" if f.get("skills") else "") + (f"; never does {f['unable']}" if f.get("unable") else "")
+            + (f"; traits: {f['traits']}" if f.get("traits") else "")
+            + (f"; as a prisoner their resistance would be {f['resist'][0]:.0f} to {f['resist'][1]:.0f}" if f.get("resist") else ""))
+
 
 def text() -> str:
     """The fallen, the cells and the prisoners, with what can be done about them."""
@@ -186,9 +216,10 @@ def text() -> str:
     wardens = ", ".join(f"{p['name']} {p['skills'].get('social') or 0}" for p in talkers)
     p = []
     if _fallen:
-        p.append("FALLEN ON THE GROUND, not ours. They can be captured before they bleed out or get up:\n" + "\n".join(
-            f"- {f['name']} (target {i}) at x={f['at'][0]},z={f['at'][1]}, health {f['health']:.0%}" for i, f in _fallen.items())
-            + (f"\nThere is room for {free} in {', '.join(_cells)}: order capture." if free > 0 else f"\n{_no_bed().capitalize()}."))
+        p.append("FALLEN ON THE GROUND, not ours. They can be captured before they bleed out or get up; each prisoner takes a "
+                 "prison bed and the wardens' time, and the rest can be left where they are:\n"
+                 + "\n".join(_fallen_line(i, f) for i, f in _fallen.items())
+                 + (f"\nThere is room for {free} in {', '.join(_cells)}: order capture." if free > 0 else f"\n{_no_bed().capitalize()}."))
     if _held:
         p.append("PRISONERS:\n" + "\n".join(
             f"- {h['name']} (target {i}), health {h['health']:.0%}, {DOING.get(h['mode'], h['mode'])}: " + (
@@ -215,8 +246,7 @@ def _target(params: dict[str, Any], among: dict[int, dict[str, Any]], what: str)
 
 def _no_bed() -> str:
     if _coming:
-        return (f"there is no free prison bed: the one of {', '.join(_coming)} is ordered and not built yet. A SleepingSpot costs "
-                "nothing and is ready at once")
+        return f"there is no free prison bed: the one of {', '.join(_coming)} is ordered and not built yet"
     return 'there is no free prison bed: furnish {"room": "A1", "as": "PrisonCell"} first, and wait until its bed is built'
 
 

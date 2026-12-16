@@ -560,3 +560,35 @@ def test_a_newer_mod_shows_raiders_already_on_the_map(watched: dict) -> None:
     raider["is_downed"] = True
     watch._look(1001)
     assert watch._standing() == []
+
+
+def test_each_fallen_enemy_comes_with_what_capturing_them_would_bring(jail: dict, monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import prison
+
+    before = engine.game
+    skills = [{"name": "Shooting", "level": 13, "passion": 2}, {"name": "Cooking", "level": 8, "passion": 1},
+              {"name": "Melee", "level": 2}, {"name": "Mining", "level": 5}, {"name": "Social", "level": 0, "totally_disabled": True}]
+
+    def game(method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
+        if "map/pawns" in path:
+            down = {"is_downed": True, "fallen": {"bleed_out_hours": 5.25, "resistance_min": 10, "resistance_max": 20}}
+            return [{"id": 40, "name": "Kopp", "health": 0.4, "position": {"x": 30, "y": 0, "z": 10}, **down},
+                    {"id": 41, "name": "Yang", "health": 0.7, "position": {"x": 31, "y": 0, "z": 10}, "is_downed": True}]
+        if "pawns/details?id=40" in path:
+            return {"work_info": {"skills": skills, "traits": [{"label": "pessimist"}, {"label": "tough"}]},
+                    "medical_info": {"hediffs": [{"bleed_rate": 0.5}, {"bleed_rate": 0.25}]}}
+        if "pawns/details?id=41" in path:
+            return {"work_info": {"skills": [], "traits": []}, "medical_info": {"hediffs": [{"bleed_rate": 0.3}]}}
+        if "map/buildings" in path:
+            return [{**b, "id": 900 + n} for n, b in enumerate(before(method, path, timeout, body))]
+        return before(method, path, timeout, body)
+
+    monkeypatch.setattr(engine, "game", game)
+    monkeypatch.setattr(engine, "_routes", {prison.BEDS, prison.MODE, prison.CAPTURE})
+    asyncio.run(prison.survey())
+    said = prison.text()
+    assert ("- Kopp (target 40) at x=30,z=10, health 40%, bleeds to death in 5.2 hours; best at Shooting 13 (burning passion), "
+            "Cooking 8 (passion), Mining 5; never does Social; traits: pessimist, tough; as a prisoner their resistance would "
+            "be 10 to 20") in said
+    assert "- Yang (target 41) at x=31,z=10, health 70%, bleeding 30% of their blood a day" in said
+    assert "SleepingSpot" not in said and "the rest can be left" in said
