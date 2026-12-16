@@ -12,6 +12,8 @@ import re
 from pathlib import Path
 from typing import Any
 
+import httpx
+
 from rimharness import engine, knowledge, layout, supply, watch
 from rimharness.layout import Cell
 
@@ -149,8 +151,11 @@ def furnish(params: dict[str, Any]) -> None:
                             + "; a free lot has room)" if piece else f"{options[-1]} ({_why_not(options[-1])})")
                 break
     layout.meant(cells, what)
-    if not pieces:
+    stored = what == "Storeroom" and _store(name, cells)
+    if not pieces and not stored:
         raise ValueError(f"{name} got nothing new as {what}: " + (f"it lacks {'; '.join(left)}" if left else "it has all its furniture"))
+    if not pieces:
+        return
     plans = []
     for piece, at, turn in pieces:
         amount, usual, _ = supply.cost(piece)
@@ -160,6 +165,18 @@ def furnish(params: dict[str, Any]) -> None:
     engine.game("POST", "/api/v1/builder/blueprint", 15, {
         "map_id": 0, "position": {"x": 0, "y": 0, "z": 0}, "clear_obstacles": True,
         "blueprint": {"width": 1, "height": 1, "floors": [], "buildings": plans}})
+
+
+def _store(name: str, cells: set[Cell]) -> bool:
+    """A storeroom holds things only with a stockpile inside: one zone over its floor, as the player would draw it."""
+    xs, zs = [c[0] for c in cells], [c[1] for c in cells]
+    try:
+        engine.game("POST", "/api/v1/map/zone/stockpile", 10, {"map_id": 0, "name": f"{name} storeroom",
+                                                               "point_a": {"x": min(xs), "y": 0, "z": min(zs)},
+                                                               "point_b": {"x": max(xs), "y": 0, "z": max(zs)}})
+        return True
+    except httpx.HTTPStatusError:  # every cell has a zone already, or the game refuses them
+        return False
 
 
 def use(room: dict[str, Any]) -> str:

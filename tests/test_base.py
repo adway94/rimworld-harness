@@ -502,6 +502,15 @@ def test_a_room_gets_the_furniture_of_its_kind_where_it_fits(monkeypatch: pytest
     with pytest.raises(ValueError, match="A2 got nothing new as DiningRoom: it has all its furniture"):
         places.furnish({"room": "A2", "as": "DiningRoom"})
 
+    zones = []
+    world_game = engine.game
+    monkeypatch.setattr(engine, "game", lambda m, path, t=4, body=None: zones.append(body) if "zone/stockpile" in path else world_game(m, path, t, body))
+    places.furnish({"room": "A3", "as": "storage"})  # shelves, and the stockpile that makes it hold things
+    inside = layout._cells_of({"room": "A3"})[1]
+    assert zones[-1]["name"] == "A3 storeroom" and (zones[-1]["point_a"]["x"], zones[-1]["point_b"]["z"]) == (
+        min(c[0] for c in inside), max(c[1] for c in inside))
+    assert "Shelf" in [b["def_name"] for b in sent[-1]["blueprint"]["buildings"]]
+
 
 def test_what_lies_around_and_unforbid(monkeypatch: pytest.MonkeyPatch) -> None:
     from rimharness import stock, watch
