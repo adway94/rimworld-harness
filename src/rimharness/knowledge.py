@@ -22,7 +22,7 @@ from pathlib import Path
 from rimharness import DATA
 
 DB = DATA / "knowledge.db"
-VERSION = 11  # of what is stored for each object; an older index is built again
+VERSION = 12  # of what is stored for each object; an older index is built again
 
 DEF_TYPES = {
     "ThingDef", "TerrainDef", "RecipeDef", "ResearchProjectDef", "HediffDef", "TraitDef",
@@ -199,6 +199,10 @@ def _creature(n: ET.Element) -> list[str]:
         p.append("carries loads in caravans")
     if n.findtext("race/predator", "").lower() == "true":
         p.append("hunts other animals")
+    if (hurt := _num(n, "race/manhunterOnDamageChance")) > 0:  # the game's chance; the animal then hunts whoever is near
+        p.append(f"turns on people when hurt {hurt:.0%} of the time, hunting included")
+    if (failed := _num(n, "race/manhunterOnTameFailChance")) > 0:
+        p.append(f"turns on people {failed:.0%} of the times taming fails")
     return p
 
 

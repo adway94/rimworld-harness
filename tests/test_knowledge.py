@@ -441,3 +441,14 @@ def test_builders_hear_how_the_game_scores_a_room_s_space(monkeypatch: pytest.Mo
     monkeypatch.setattr(knowledge, "room_stat", lambda name: fact if name == "Space" else "")
     said = layout._space()
     assert said.startswith("A small lot fits one bedroom") and said.endswith("its stages: cramped from 0, rather tight from 12.5.")
+
+
+def test_an_animal_says_when_it_turns_on_people() -> None:
+    import xml.etree.ElementTree as ET
+    ostrich = ET.fromstring("<ThingDef><statBases><Wildness>0.95</Wildness></statBases><race><body>Bird</body>"
+                            "<manhunterOnDamageChance>1.00</manhunterOnDamageChance><manhunterOnTameFailChance>0.05</manhunterOnTameFailChance>"
+                            "</race></ThingDef>")
+    assert knowledge._creature(ostrich) == ["wildness 95.0%", "turns on people when hurt 100% of the time, hunting included",
+                                            "turns on people 5% of the times taming fails"]
+    hare = ET.fromstring("<ThingDef><race><body>Quadruped</body></race></ThingDef>")
+    assert knowledge._creature(hare) == ["wildness 0.0%"]
