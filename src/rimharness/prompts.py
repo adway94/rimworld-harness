@@ -72,6 +72,8 @@ def _extend(role: str) -> str:
         p.append(f"RESEARCH DONE ({len(done)}): " + (", ".join(done) or "nothing yet") + ". Anything else is not researched.")
     if role == "defense_commander" and (size := ledger.raids()):
         p.append(size)
+    if role in ("resource_manager", "construction_planner") and (bad := stock.spoiling()):
+        p.append(bad)
     if role in ("resource_manager", "construction_planner") and (when := ledger.calendar()):
         p.append(when)
     if role == "resource_manager" and (seen := ledger.trends()):

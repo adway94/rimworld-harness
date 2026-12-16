@@ -34,6 +34,8 @@ _have: Counter[str] = memory.keep(Counter(), "stock._have")
 _away: Counter[str] = memory.keep(Counter(), "stock._away")
 _lying: list[dict[str, Any]] = memory.keep([], "stock._lying")  # forbidden things and the dead, closest first
 _around: list[str] = memory.keep([], "stock._around")  # the same, as the prompt says it
+_spoiling: list[str] = memory.keep([], "stock._spoiling")  # what the weather wears or rots, with a newer mod
+SPOILING = 8  # kinds of things going bad described to the agents
 
 
 def _ask(method: str, path: str, body: dict[str, Any] | None = None) -> Any:
@@ -247,6 +249,46 @@ async def craft(params: dict[str, Any]) -> None:
 
 # ---------------------------------------------------------------- every turn
 
+def _spoiling_lines(things: list[dict[str, Any]], center: tuple[int, int] | None) -> list[str]:
+    """What loses hit points where it lies, and what rots, soonest first: the game's own counts."""
+    kinds: dict[tuple[str, str], dict[str, Any]] = {}
+    for t in things:
+        name = str(t.get("def_name") or "")
+        if not name or name.startswith(JUNK) and not name.startswith("Corpse_"):
+            continue
+        n = int(t.get("stack_count") or 1)
+        wear, rot = float(t.get("deterioration_per_day") or 0), t.get("rot_days_left")
+        if wear > 0:
+            k = kinds.setdefault(("wear", name), {"n": 0, "days": [], "at": [], "roofed": False})
+            k["days"].append(float(t.get("hit_points") or 0) / wear)
+            k["roofed"] |= bool(t.get("roofed"))
+        elif rot is not None:
+            k = kinds.setdefault(("rot", name), {"n": 0, "days": [], "at": [], "roofed": False})
+            k["days"].append(float(rot))
+        else:
+            continue
+        k["n"] += n
+        k["at"].append(watch._at(t))
+    if not kinds:
+        return []
+    lines = ["GOING BAD (the game's counts where each lies: rain and no roof wear things down, warmth rots food; a roof "
+             "over a stockpile stops the wear, and a cold room keeps food longer):"]
+    for (what, name), k in sorted(kinds.items(), key=lambda x: min(x[1]["days"]))[:SPOILING]:
+        soon = min(k["days"])
+        at = min(k["at"], key=lambda a: math.dist(center, a)) if center else k["at"][0]
+        where = f"at {at[0]},{at[1]}" + (f" and {len(k['at']) - 1} more places" if len(k["at"]) > 1 else "")
+        lines.append(f"- {name} x{k['n']}, {where}: " + (
+            f"worn away in {soon:.0f} days" + (" (some under a roof but outdoors in temperature)" if k["roofed"] else "")
+            if what == "wear" else ("rotting now" if soon <= 0 else f"starts to rot in {soon:.1f} days")))
+    if len(kinds) > SPOILING:
+        lines.append(f"- and {len(kinds) - SPOILING} more kinds")
+    return lines
+
+
+def spoiling() -> str:
+    return "\n".join(_spoiling)
+
+
 def _look(center: tuple[int, int] | None, people: int) -> Counter[str]:
     things = _ask("GET", "/api/v1/map/things?map_id=0") or []
     near, far = count(center, things)
@@ -256,6 +298,7 @@ def _look(center: tuple[int, int] | None, people: int) -> Counter[str]:
     _gather(things, center)
     _stock[:] = _reserve_lines(near, far, people)
     _around[:] = _lying_lines(center)
+    _spoiling[:] = _spoiling_lines(things, center)
     _benches[:] = _bench_lines()
     return near
 
@@ -266,6 +309,7 @@ async def survey(state: Any) -> Any:
     _benches.clear()
     _lying.clear()
     _around.clear()
+    _spoiling.clear()
     terrain = state.map.terrain
     try:
         near = await asyncio.to_thread(

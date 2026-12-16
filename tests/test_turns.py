@@ -620,3 +620,20 @@ def test_every_agent_sees_what_the_team_ordered_last_turn_and_who() -> None:
                                      "- colony_chief: work_priority for colonist 215"]
     assert said in prompts.extend("resource_manager") and said not in prompts.extend("map_analyst")
     assert "- order blueprint TableStonecutter by construction_planner: sent" in goals.last_turn()
+
+
+def test_resources_see_what_goes_bad_where_it_lies() -> None:
+    things = [{"thing_id": 1, "def_name": "WoodLog", "stack_count": 75, "position": {"x": 12, "z": 10}, "hit_points": 100,
+               "deterioration_per_day": 2.0, "roofed": False},
+              {"thing_id": 2, "def_name": "WoodLog", "stack_count": 20, "position": {"x": 40, "z": 10}, "hit_points": 60,
+               "deterioration_per_day": 2.0, "roofed": False},
+              {"thing_id": 3, "def_name": "RawPotatoes", "stack_count": 565, "position": {"x": 11, "z": 10}, "hit_points": 50,
+               "rot_days_left": 3.25, "roofed": True},
+              {"thing_id": 4, "def_name": "Corpse_Hare", "stack_count": 1, "position": {"x": 9, "z": 10}, "rot_days_left": 0},
+              {"thing_id": 5, "def_name": "Steel", "stack_count": 300, "position": {"x": 10, "z": 10}, "roofed": True},
+              {"thing_id": 6, "def_name": "ChunkGranite", "position": {"x": 10, "z": 10}, "deterioration_per_day": 1.0, "hit_points": 300}]
+    assert stock._spoiling_lines(things, (10, 10))[1:] == [
+        "- Corpse_Hare x1, at 9,10: rotting now",
+        "- RawPotatoes x565, at 11,10: starts to rot in 3.2 days",
+        "- WoodLog x95, at 12,10 and 1 more places: worn away in 30 days"]
+    assert stock._spoiling_lines([{"def_name": "Steel", "position": {"x": 1, "z": 1}}], None) == []  # an older mod says nothing
