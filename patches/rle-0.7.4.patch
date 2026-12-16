@@ -24,7 +24,7 @@ index 95ecc80..457eb72 100644
              f"\nReconciling billed cost for {len(generation_ids)} generations "
              "against OpenRouter...",
 diff --git a/src/rle/harness/felix/agents/base_role.py b/src/rle/harness/felix/agents/base_role.py
-index eea9783..92bb30e 100644
+index eea9783..9ee22b6 100644
 --- a/src/rle/harness/felix/agents/base_role.py
 +++ b/src/rle/harness/felix/agents/base_role.py
 @@ -5,6 +5,8 @@ from __future__ import annotations
@@ -45,7 +45,7 @@ index eea9783..92bb30e 100644
      '"summary": "<brief>", "confidence": <0.0-1.0>}'
  )
  
-@@ -55,24 +57,58 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -55,24 +57,60 @@ _SHARED_SYSTEM_PREFIX = (
      "Hauling, Cleaning, Research. Use EXACTLY these names.\n"
      "- blueprint: Place a building. params: {\"def_name\": \"Wall\", \"x\": int, "
      "\"z\": int, \"stuff_def\": \"WoodLog\", \"rotation\": 0}.\n"
@@ -92,6 +92,8 @@ index eea9783..92bb30e 100644
 +    "PLANNED AND NOT BUILT YET. No target_colonist_id.\n"
 +    "- remove_zone: Take a growing zone or stockpile away; what grows or lies there stays. params: {\"zone\": int}, an id "
 +    "from FIELDS NOW or STOCKPILES NOW. No target_colonist_id.\n"
++    "- move_building: Move a building, as the game's Reinstall: somebody takes it down and builds it again at the new place, "
++    "keeping its quality. params: {\"building\": id or def name, \"x\": int, \"z\": int, \"rotation\": 0-3}. No target_colonist_id.\n"
      "- draft: Draft/undraft colonist. params: {\"is_drafted\": true/false}. "
      "target_colonist_id required.\n"
      "- move: Move colonist. params: {\"x\": int, \"z\": int}. "
@@ -111,7 +113,7 @@ index eea9783..92bb30e 100644
      "- tend: Have a living doctor tend a living patient. "
      "params: {\"doctor_pawn_id\": int}. target_colonist_id = patient. "
      "Both must be distinct living colonists.\n"
-@@ -81,11 +117,9 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -81,11 +119,9 @@ _SHARED_SYSTEM_PREFIX = (
      "- no_action: Do nothing (use when colonists are already productive).\n\n"
      "RULES:\n"
      "- MAP SUMMARY: The game state includes MAP_SUMMARY with verified terrain "
@@ -126,7 +128,7 @@ index eea9783..92bb30e 100644
      "- target_colonist_id MUST be a valid colonist_id from the state.\n"
      "- CRITICAL: Propose work_priority actions for EVERY colonist, not just one. "
      "Each colonist needs their own work_priority action with their colonist_id. "
-@@ -100,6 +134,31 @@ _SHARED_SYSTEM_PREFIX = (
+@@ -100,6 +136,31 @@ _SHARED_SYSTEM_PREFIX = (
      "- Respond ONLY with valid JSON.\n\n"
  )
  
@@ -158,7 +160,7 @@ index eea9783..92bb30e 100644
  # Trailing reminder appended to every user prompt. Frontier models served
  # through chat harnesses (Claude Code persona via claude -p) drift into
  # markdown reports when the schema demand sits ~8KB back in the system
-@@ -112,34 +171,46 @@ _RESPONSE_FORMAT_REMINDER = (
+@@ -112,34 +173,46 @@ _RESPONSE_FORMAT_REMINDER = (
  # Tick-specific bootstrap playbook injected when day < 3.
  # Uses MAP_SUMMARY coordinates — agents must copy them exactly.
  _BOOTSTRAP_PLAYBOOK = (
@@ -213,7 +215,7 @@ index eea9783..92bb30e 100644
  class RimWorldRoleAgent(LLMAgent):
      """Base class for RLE role agents.
  
-@@ -173,7 +244,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -173,7 +246,8 @@ class RimWorldRoleAgent(LLMAgent):
              velocity=velocity,
              agent_type=self.ROLE_NAME,
              temperature_range=temperature_range or self.TEMPERATURE_RANGE,
@@ -223,7 +225,7 @@ index eea9783..92bb30e 100644
              token_budget=token_budget,
          )
          self._last_action_plan: ActionPlan | None = None
-@@ -367,6 +439,10 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -367,6 +441,10 @@ class RimWorldRoleAgent(LLMAgent):
          messages = self._build_messages(system_prompt, user_prompt)
  
          async def _do_complete() -> CompletionResult:
@@ -234,7 +236,7 @@ index eea9783..92bb30e 100644
              return await self.provider.acomplete(
                  messages,
                  temperature=temperature,
-@@ -412,7 +488,8 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -412,7 +490,8 @@ class RimWorldRoleAgent(LLMAgent):
      @staticmethod
      def _build_map_summary(state: GameState) -> str | None:
          """Compact map summary shared by every agent (core builder, see rle.harness.brief)."""
@@ -244,7 +246,7 @@ index eea9783..92bb30e 100644
  
      def build_task(
          self,
-@@ -492,6 +569,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -492,6 +571,9 @@ class RimWorldRoleAgent(LLMAgent):
          early_game = _BOOTSTRAP_PLAYBOOK if day < 3 else ""
  
          system_prompt = _SHARED_SYSTEM_PREFIX + early_game + phase_block + role_block
@@ -254,7 +256,7 @@ index eea9783..92bb30e 100644
  
          parts = []
          # Disable thinking for local models (e.g. Qwen3.5 thinking mode)
-@@ -510,6 +590,7 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -510,6 +592,7 @@ class RimWorldRoleAgent(LLMAgent):
          allowed = ", ".join(sorted(self.ALLOWED_ACTIONS))
          user_prompt = (
              "\n".join(parts)
@@ -262,7 +264,7 @@ index eea9783..92bb30e 100644
              + _RESPONSE_FORMAT_REMINDER
              + f" Valid action_type values for this role: {allowed}."
          )
-@@ -550,6 +631,9 @@ class RimWorldRoleAgent(LLMAgent):
+@@ -550,6 +633,9 @@ class RimWorldRoleAgent(LLMAgent):
                  f'"actions" must be a list, got {type(data["actions"]).__name__}',
              )
  
@@ -512,7 +514,7 @@ index ff51497..4fbf648 100644
          kwargs["base_url"] = base_url
      return cls(**kwargs)  # type: ignore[arg-type]  # subclasses accept kwargs
 diff --git a/src/rle/orchestration/action_executor.py b/src/rle/orchestration/action_executor.py
-index 2649a3f..f5ef738 100644
+index 2649a3f..e89b85e 100644
 --- a/src/rle/orchestration/action_executor.py
 +++ b/src/rle/orchestration/action_executor.py
 @@ -2,6 +2,7 @@
@@ -711,7 +713,7 @@ index 2649a3f..f5ef738 100644
  # String-keyed handler map (matches WRITE_CATALOG keys).
  _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "work_priority": ActionExecutor._h_work_priority,
-@@ -418,13 +444,27 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
+@@ -418,13 +444,28 @@ _SPECIALIZED_HANDLERS: dict[str, Any] = {
      "bed_rest": ActionExecutor._h_bed_rest,
      "tend": ActionExecutor._h_tend,
      "blueprint": ActionExecutor._h_blueprint,
@@ -739,6 +741,7 @@ index 2649a3f..f5ef738 100644
 +    "rescue": _by_harness("rescue"),
 +    "cancel_plan": _by_harness("cancel_plan"),
 +    "remove_zone": _by_harness("remove_zone"),
++    "move_building": _by_harness("move_building"),
  }
 diff --git a/src/rle/orchestration/action_resolver.py b/src/rle/orchestration/action_resolver.py
 index 875449c..46e3281 100644
