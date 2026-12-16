@@ -136,7 +136,7 @@ def test_attackers_are_found_by_the_wounds_they_leave(watched: dict) -> None:
 
     look(1000)
     assert "Ana (id 1, Melee 5, Shooting ?): unarmed" in watch.armory() and "knife (weapon 50, melee" in watch.armory()
-    assert "STILL DRAFTED: Leo" in watch.text()
+    assert "STILL DRAFTED (the game: a drafted colonist does not work, eat nor sleep" in watch.text() and "- Leo (id 2), drafted for 0 hours" in watch.text()
     old = {"source_def_name": "Cat", "age_ticks": watch.FRESH + 1}
     watched["detailed"][0] = person(1, "Ana", 10, "Sow", bite, old)
     look(2000)
@@ -170,7 +170,7 @@ def test_attackers_are_found_by_the_wounds_they_leave(watched: dict) -> None:
     look(2100)
     assert "health 5%" in watch.text()  # it may be running still
     look(2600)
-    assert "STANDING, AND STILL DRAFTED: Leo" in watch.text() and 7 in watch._attackers  # it fell where it was
+    assert "STANDING, AND STILL DRAFTED (" in watch.text() and "- Leo (id 2)" in watch.text() and 7 in watch._attackers  # it fell where it was
     beasts[0]["position"]["x"] = 13
     look(2700)
     assert "squirrel (target 7) at x=13" in watch.text()
@@ -592,3 +592,24 @@ def test_each_fallen_enemy_comes_with_what_capturing_them_would_bring(jail: dict
             "be 10 to 20") in said
     assert "- Yang (target 41) at x=31,z=10, health 70%, bleeding 30% of their blood a day" in said
     assert "SleepingSpot" not in said and "the rest can be left" in said
+
+
+def test_the_drafted_are_named_every_turn_with_how_long_and_how_hungry(watched: dict) -> None:
+    def person(i: int, name: str, job: str) -> dict:
+        return {"colonist": {"id": i, "name": name, "health": 1, "position": {"x": 10, "y": 0, "z": 10}},
+                "colonist_work_info": {"skills": [], "current_job": job}, "colonist_medical_info": {"hediffs": []}}
+
+    boar = {"id": 7, "thing_id": 7, "health": 1, "def_name": "Boar", "label": "boar", "categories": ["Animals"],
+            "is_hostile": True, "is_downed": False, "position": {"x": 60, "y": 0, "z": 60}}
+    ours = [{"id": 1, "is_drafted": True, "hunger": 0.12, "position": {"x": 10, "z": 10}},
+            {"id": 2, "is_drafted": False, "hunger": 0.8, "position": {"x": 10, "z": 10}}]
+    watched.update(detailed=[person(1, "Dunkle", "Goto"), person(2, "Veli", "Sow")], pawns=[*ours, boar], beasts=[boar],
+                   things=[], inventory={"equipment": []}, colonists=[{"id": 1, "position": {"x": 10, "z": 10}}])
+    watch._look(1000)
+    watch._look(1000 + 30 * watch.HOUR)  # a newer mod says who is drafted, whatever they are doing
+    said = watch.text()
+    assert "STILL DRAFTED (the game: a drafted colonist does not work, eat nor sleep" in said
+    assert "- Dunkle (id 1), drafted for 30 hours, food 12% full" in said and "Veli (id 2), drafted" not in said
+    ours[0]["is_drafted"] = False
+    watch._look(1000 + 31 * watch.HOUR)
+    assert "DRAFTED" not in watch.text() and 1 not in watch._drafted

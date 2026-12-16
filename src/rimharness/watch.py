@@ -44,6 +44,9 @@ _turn = memory.keep([0], "watch._turn")
 _targets: list[tuple[str, tuple[int, int]]] = memory.keep([], "watch._targets")  # (kind, place) that the threats announced pointed at
 _attackers: dict[int, dict[str, Any]] = memory.keep({}, "watch._attackers")
 _kinds: dict[int, dict[str, Any]] = memory.keep({}, "watch._kinds")  # what each creature is; it never changes
+_drafted: dict[int, int] = memory.keep({}, "watch._drafted")  # tick each colonist was first seen drafted, while they stay so
+_tick = memory.keep([0], "watch._tick")  # the tick of the last look
+HOUR = 2500  # ticks
 _people: list[dict[str, Any]] = memory.keep([], "watch._people")
 _weapons: list[dict[str, Any]] = memory.keep([], "watch._weapons")  # lying around
 _listening: list[threading.Thread] = memory.keep([], "watch._listening")
@@ -249,8 +252,18 @@ def _look(tick: int) -> None:
             kind, age = str(h.get("source_def_name") or ""), int(h.get("age_ticks") or 0)
             if kind and age < FRESH and age < wounds.get(kind, (FRESH,))[0]:
                 wounds[kind] = (age, str(c["name"]), _at(c))
+    _tick[0] = tick
     ours = {p["id"] for p in _people}
-    others = {int(p["id"]): p for p in engine.game("GET", "/api/v1/map/pawns?map_id=0", 20) or [] if int(p["id"]) not in ours}
+    pawns = {int(p["id"]): p for p in engine.game("GET", "/api/v1/map/pawns?map_id=0", 20) or []}
+    others = {i: p for i, p in pawns.items() if i not in ours}
+    for p in _people:  # a newer mod says who is drafted; else waiting for combat is the sign
+        seen = pawns.get(p["id"], {})
+        p["drafted"] = bool(seen["is_drafted"]) if "is_drafted" in seen else p["job"] == "Wait_Combat"
+        p["food"] = seen.get("hunger")
+        if p["drafted"]:
+            _drafted.setdefault(p["id"], tick)
+        else:
+            _drafted.pop(p["id"], None)
     for i, p in others.items():  # a newer mod says who is hostile: a raid already under way when the game was loaded too
         if p.get("is_hostile") and not p.get("is_downed") and i not in _attackers and (k := _kind(p)):
             _attackers[i] = {**k, "did": "", "seen": tick}
@@ -374,13 +387,28 @@ def fallen() -> str:
             "without it the game does it only through somebody up, not drafted, with Doctor work on.")
 
 
+def drafted(fighting: bool) -> str:
+    """Who is drafted now, for how long and how hungry: a drafted colonist neither eats nor sleeps, and starves."""
+    held = [p for p in _people if p.get("drafted") and not p.get("down")]
+    if not held:
+        return ""
+    lines = []
+    for p in held:
+        since = _drafted.get(p["id"])
+        hours = f"drafted for {max(0, (_tick[0] - since) // HOUR)} hours" if since is not None else "drafted"
+        food = f", food {float(p['food']):.0%} full" if p.get("food") is not None else ""
+        lines.append(f"- {p['name']} (id {p['id']}), {hours}{food}")
+    head = "DRAFTED NOW" if fighting else "NO ENEMY LEFT STANDING, AND STILL DRAFTED"
+    return (f"{head} (the game: a drafted colonist does not work, eat nor sleep, and in the end starves or breaks; "
+            "draft with is_drafted false lets them go back to their life):\n" + "\n".join(lines))
+
+
 def text() -> str:
     """The danger and who can face it, for a prompt."""
-    drafted = [p["name"] for p in _people if p["job"] == "Wait_Combat"]
-    if not (enemies := _standing()):
-        still = (f"NO ENEMY LEFT STANDING, AND STILL DRAFTED: {', '.join(drafted)}. They do not work, eat nor sleep until "
-                 "draft with is_drafted false.") if drafted else ""
-        return "\n\n".join(x for x in (still, fallen()) if x)
+    enemies = _standing()
+    held = drafted(bool(enemies))
+    if not enemies:
+        return "\n\n".join(x for x in (held, fallen()) if x)
 
     def near(at: tuple[int, int]) -> float:
         return min(math.dist(at, a["at"]) for _, a in enemies)
@@ -406,6 +434,7 @@ def text() -> str:
             + "\nattack is the order that fights: one for each fighter, with the target and, if unarmed, a weapon on the way. "
               "Someone only drafted and unarmed stands still while the others are bitten. Keep the badly hurt out of it. Against a "
               "strong group, wait for them drafted, with guns and behind walls."
+            + (f"\n\n{held}" if held else "")
             + (f"\n\n{down}" if (down := fallen()) else ""))
 
 
