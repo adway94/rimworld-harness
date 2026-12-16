@@ -193,6 +193,9 @@ REINSTALL = "/api/v1/map/building/reinstall"  # a newer RIMAPI: the game's Reins
 _standing: list[dict[str, Any]] = memory.keep([], "places._standing")  # furniture away from a room of its kind, this turn
 
 
+ALIKE = ({"Bedroom", "Barracks"}, {"PrisonCell", "PrisonBarracks"})  # one use, alone or shared
+
+
 def homes(def_name: str) -> list[str]:
     """The kinds of room a piece of furniture belongs to."""
     return [k for k, r in ROOMS.items() if any(def_name in p["any"] for p in r["furniture"])]
@@ -216,8 +219,11 @@ def look() -> None:
         what = use(room) if room else ""
         if room is None:
             _standing.append({"id": b.get("id"), "def": d, "at": cell, "where": "outside every room", "kinds": kinds})
-        elif len(kinds) == 1 and what and what not in kinds:
+        elif len(kinds) == 1 and what and what not in kinds and not any({what, *kinds} <= same for same in ALIKE):
             _standing.append({"id": b.get("id"), "def": d, "at": cell, "where": f"in {what} {room['name']}", "kinds": kinds})
+        if _standing and _standing[-1]["id"] == b.get("id"):
+            _standing[-1]["works"] = "WorkTable" in str(b.get("type")) or "ResearchBench" in str(b.get("type"))
+    _standing.sort(key=lambda s: not s.get("works"))  # where the work is done first: that is what a room speeds up
 
 
 def move_building(params: dict[str, Any]) -> None:

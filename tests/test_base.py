@@ -557,7 +557,9 @@ def test_furniture_away_from_its_room_and_move_building(monkeypatch: pytest.Monk
                  {"id": 6, "def": "HandTailoringBench", "position": {"x": 10, "z": 10}},
                  {"id": 7, "def": "Bed", "position": {"x": 11, "z": 10}},
                  {"id": 8, "def": "SimpleResearchBench", "position": {"x": 11, "z": 10}},
-                 {"id": 9, "def": "Wall", "position": {"x": 40, "z": 40}}]
+                 {"id": 9, "def": "Wall", "position": {"x": 40, "z": 40}},
+                 {"id": 10, "def": "Dresser", "position": {"x": 10, "z": 10}},
+                 {"id": 11, "def": "FueledStove", "position": {"x": 50, "z": 50}, "type": "Building_WorkTable_HeatPush"}]
     posts = []
 
     def game(method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
@@ -567,7 +569,7 @@ def test_furniture_away_from_its_room_and_move_building(monkeypatch: pytest.Monk
 
     monkeypatch.setattr(engine, "game", game)
     places.look()
-    assert [(s["id"], s["where"]) for s in places._standing] == [(5, "outside every room"), (6, "in Bedroom A1"), (8, "in Bedroom A1")]
+    assert [(s["id"], s["where"]) for s in places._standing] == [(11, "outside every room"), (5, "outside every room"), (6, "in Bedroom A1"), (8, "in Bedroom A1")]
     said = places.text(True)
     assert "SimpleResearchBench id 5 at x=30,z=30, outside every room (belongs in Laboratory)" in said
     assert "move_building" not in said  # RIMAPI 2.0 cannot
