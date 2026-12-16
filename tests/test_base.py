@@ -140,16 +140,19 @@ def test_lots_share_walls_and_keep_their_doors(monkeypatch: pytest.MonkeyPatch) 
     lots = {n: (r, d) for n, r, d in layout._lots()}
     assert layout.free_lots() == ["A1", "A2", "A3", "A4", "A5", "A6"]
     first, second = world.order(lot="A1"), world.order(lot="a2")
-    assert (len(first), len(second)) == (24, 17) and first[lots["A1"][1]] == second[lots["A2"][1]] == "Door"
+    assert (len(first), len(second)) == (40, 31) and first[lots["A1"][1]] == second[lots["A2"][1]] == "Door"  # big: 11x7 inside
+    assert [layout.big(lots[n][0]) for n in layout.free_lots()] == [False] * 4 and lots["A3"][0][2] - lots["A3"][0][0] == layout.STEP
     with pytest.raises(ValueError, match="nothing to add"):
         layout.room({"lot": "A1"})
     with pytest.raises(ValueError, match="no lot Z9. Lots: A1"):
         layout.room({"lot": "Z9"})
 
     layout._look((60, 60))  # next turn, or the next run: the orders are remembered and the lots do not move
-    assert {n: (r, d) for n, r, d in layout._lots()} == lots and "A1" not in layout.free_lots()
+    assert {n: (r, d) for n, r, d in layout._lots() if n[0] == "A"} == lots and "A1" not in layout.free_lots()
+    assert "B1" in layout.free_lots()  # both big lots taken: the street goes on with another block
     said = layout.text(True)
-    assert "- A1 (inside" in said and "walls or doors still to build: 24" in said and "PROBLEMS" not in said
+    assert "- A1 (inside" in said and "walls or doors still to build: 40" in said and "PROBLEMS" not in said
+    assert "- A3: small, inside" in said and "- A3: small, inside x=" in said
     assert "DRAWING" not in layout.text(False)
     world.plans.clear()  # the player took the plans away, or loaded an older save
     layout._look((60, 60))
@@ -160,7 +163,10 @@ def test_lots_share_walls_and_keep_their_doors(monkeypatch: pytest.MonkeyPatch) 
     world.build()
     layout._look((60, 60))
     assert len(layout._blocks) == 2 and "B1" in layout.free_lots() and not layout._seen["problems"]
-    assert len(layout.reserved()) == 2 * 19 * 16
+    a, b = layout._blocks
+    assert (b[0], b[1]) == (a[0] + 4 * layout.STEP, a[1])  # the street goes on: same hall, the end wall shared
+    assert len(layout.reserved()) == 2 * 25 * 18 - 18
+    assert "- B1: big, inside" in layout.text(True) and "next to A2 (a room for nothing yet)" in layout.text(True)
 
 
 def test_a_door_never_opens_against_a_wall(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -247,56 +253,56 @@ def test_footprints_match_the_game() -> None:
 def test_demolishing_keeps_what_others_need(monkeypatch: pytest.MonkeyPatch) -> None:
     world = Ground(monkeypatch)
     layout._look((60, 60))
-    world.order(lot="A1")
-    world.order(lot="A2")
+    world.order(lot="A3")
+    world.order(lot="A4")
     world.build()
     planned = world.order(lot="A6")
     lots = {n: r for n, r, _ in layout._lots()}
     world.extra[next(iter(planned))] = "Human"  # somebody walks over one of the plans
-    world.stands += [("Campfire", lots["A2"][0] + 2, lots["A2"][1] + 2)]
+    world.stands += [("Campfire", lots["A4"][0] + 2, lots["A4"][1] + 2)]
     layout._look((60, 60))
     said = layout.text(True)
     assert "KEEP: the only place to cook" in said and "A6 (inside" in said and "Not started: demolish cancels it" in said
 
-    layout.demolish({"room": "a1"})
+    layout.demolish({"room": "a3"})
     gone = {(x, z) for what, x, z in world.removed if what == "designate"}
-    assert len(gone) == 17 and not gone & set(layout._edge(lots["A2"]))  # the shared wall stays
+    assert len(gone) == 17 and not gone & set(layout._edge(lots["A4"]))  # the shared wall stays
     world.removed.clear()
     layout.demolish({"room": "A6"})
     assert len(world.removed) == 23 and {w for w, _, _ in world.removed} == {"destroy"}  # never on top of a person
     assert next(iter(planned)) not in {(x, z) for _, x, z in world.removed}
-    with pytest.raises(ValueError, match="no room X1. Rooms: A2"):
+    with pytest.raises(ValueError, match="no room X1. Rooms: A4"):
         layout.demolish({"room": "X1"})
 
 
 def test_neighbors_that_go_leave_no_wall_behind_and_no_gap(monkeypatch: pytest.MonkeyPatch) -> None:
     world = Ground(monkeypatch)
     layout._look((60, 60))
-    for lot in ("A1", "A2", "A3"):
+    for lot in ("A3", "A4", "A5"):
         world.order(lot=lot)
     world.build()
     layout._look((60, 60))
     lots = {n: set(layout._edge(r)) for n, r, _ in layout._lots()}
-    layout.demolish({"room": "A1"})
+    layout.demolish({"room": "A3"})
     layout._look((60, 60))  # the next turn its walls still stand, and nobody took them down yet
-    assert "COMING DOWN: 17 walls" in layout.text(True) and "A1 (inside" not in layout.text(True)
-    layout.demolish({"room": "A2"})
+    assert "COMING DOWN: 17 walls" in layout.text(True) and "A3 (inside" not in layout.text(True)
+    layout.demolish({"room": "A4"})
     gone = {(x, z) for _, x, z in world.removed}
-    assert gone == (lots["A1"] | lots["A2"]) - lots["A3"]  # the wall they shared goes too, the one of A3 stays
+    assert gone == (lots["A3"] | lots["A4"]) - lots["A5"]  # the wall they shared goes too, the one of A5 stays
 
     world.removed.clear()
     with pytest.raises(ValueError, match="nothing to add"):  # its walls only lose the mark: no need to build them again
-        layout.room({"lot": "A2"})
+        layout.room({"lot": "A4"})
     stay = {(x, z) for _, x, z in world.removed}
-    assert stay == lots["A2"] - lots["A3"] and not layout._leaving & lots["A2"]
+    assert stay == lots["A4"] - lots["A5"] and not layout._leaving & lots["A4"]
     layout._look((60, 60))
-    assert "A2 (inside" in layout.text(True) and "A3 (inside" in layout.text(True)
+    assert "A4 (inside" in layout.text(True) and "A5 (inside" in layout.text(True)
     world.stands = [s for s in world.stands if s[1:] not in gone - stay]
     layout._look((60, 60))
     assert not layout._leaving and "COMING DOWN" not in layout.text(True) and "LOOSE" not in layout.text(True)
 
     layout.marked({"type": "Deconstruct", "x1": 0, "z1": 0, "x2": 119, "z2": 119})  # an agent's own order counts too
-    assert layout._leaving == lots["A2"] | lots["A3"]
+    assert layout._leaving == lots["A4"] | lots["A5"]
     layout.marked({"type": "remove-all", "x1": 0, "z1": 0, "x2": 119, "z2": 119})
     world.stands += [("Wall", 62, z) for z in range(58, 61)]
     layout._look((60, 60))
@@ -306,39 +312,39 @@ def test_neighbors_that_go_leave_no_wall_behind_and_no_gap(monkeypatch: pytest.M
 def test_a_plan_that_could_not_be_erased_goes_later(monkeypatch: pytest.MonkeyPatch) -> None:
     world = Ground(monkeypatch)
     layout._look((60, 60))
-    planned = world.order(lot="A1")
+    planned = world.order(lot="A3")
     busy, built = sorted(planned)[:2]
     world.extra |= {busy: "WoodLog", built: "Human"}
     layout._look((60, 60))
-    layout.demolish({"room": "A1"})
+    layout.demolish({"room": "A3"})
     assert len(world.removed) == 22 and layout._unwanted == {busy, built}
     world.plans = {busy: "Wall"}
     world.stands = [("Wall", *built)]
     world.extra, world.removed = {}, []
     layout._look((60, 60))
     assert sorted(world.removed) == [("designate", *built), ("destroy", *busy)] and not layout._unwanted
-    assert layout._leaving == {built} and not layout._plans and "A1 (inside" not in layout.text(True)
+    assert layout._leaving == {built} and not layout._plans and "A3 (inside" not in layout.text(True)
 
 
 def test_floors_come_last(monkeypatch: pytest.MonkeyPatch) -> None:
     world = Ground(monkeypatch)
     layout._look((60, 60))
-    world.order(lot="A1")
+    world.order(lot="A3")
     layout._look((60, 60))
     world.build()
-    inside = {n: (r[0] + 3, r[1] + 3) for n, r, _ in layout._lots()}["A1"]
+    inside = {n: (r[0] + 3, r[1] + 3) for n, r, _ in layout._lots()}["A3"]
     world.stands.append(("TorchLamp", *inside))
     layout._look((60, 60))
     assert "To do: a floor" in layout.text(True)
     with pytest.raises(ValueError, match="did not take Marble"):
-        layout.floor({"room": "A1", "def_name": "Marble"})
-    layout.floor({"room": "A1"})
+        layout.floor({"room": "A3", "def_name": "Marble"})
+    layout.floor({"room": "A3"})
     assert len(world.plans) == 25
     layout._look((60, 60))
     assert not layout._plans  # a floor on its way is not a wall
     assert "its floor, ordered, 25 cells to go" in layout.text(True) and supply.bill() == {"WoodLog": 75}
     with pytest.raises(ValueError, match="laid or ordered"):
-        layout.floor({"room": "A1"})
+        layout.floor({"room": "A3"})
     world.floors, world.plans, blocks = set(world.plans), {}, list(layout._blocks)
     from rimharness import sites
     sites._ground.clear()  # the next run, with the soil under the floor gone
@@ -346,7 +352,7 @@ def test_floors_come_last(monkeypatch: pytest.MonkeyPatch) -> None:
     assert layout._blocks == blocks and "Complete" in layout.text(True)
     assert not layout._laying and not supply.bill()
     with pytest.raises(ValueError, match="has a floor already"):
-        layout.floor({"room": "A1"})
+        layout.floor({"room": "A3"})
 
 
 def test_plans_from_before_are_found_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -384,8 +390,8 @@ def test_the_urgent_order_wins_a_conflict() -> None:
 def test_what_is_ordered_is_priced_and_someone_gets_it(monkeypatch: pytest.MonkeyPatch, sandbox: Path) -> None:
     world, have = Ground(monkeypatch), Counter({"WoodLog": 30, "Steel": 500})
     layout._look((60, 60))
-    world.order(lot="A1")
-    world.order(lot="A2", stuff_def="BlocksGranite")
+    world.order(lot="A3")
+    world.order(lot="A4", stuff_def="BlocksGranite")
     layout.building({"def_name": "Campfire", "x": 10, "z": 10})
     world.plans[10, 10] = "Campfire"
     layout._look((60, 60))  # the next turn remembers what each one is made of
@@ -479,35 +485,35 @@ def test_a_room_gets_the_furniture_of_its_kind_where_it_fits(monkeypatch: pytest
     monkeypatch.setattr(engine, "game", game)
     layout._look((60, 60))
     with pytest.raises(ValueError, match="no kind of room 'Spa'. Kinds: Bedroom"):
-        places.furnish({"room": "A1", "as": "Spa"})
-    places.furnish({"room": "a1", "as": "kitchen"})
+        places.furnish({"room": "A3", "as": "Spa"})
+    places.furnish({"room": "a3", "as": "kitchen"})
     walls, pieces = sent[0]["blueprint"]["buildings"], sent[1]["blueprint"]["buildings"]
     assert len(walls) == 24 and [p["def_name"] for p in pieces] == ["FueledStove", "Shelf", "TorchLamp"]  # no power: not electric
     stove = pieces[0]
-    rect = {n: r for n, r, _ in layout._lots()}["A1"]
+    rect = {n: r for n, r, _ in layout._lots()}["A3"]
     front = places._front((stove["rel_x"], stove["rel_z"]), stove["rotation"])
     assert rect[0] < front[0] < rect[2] and rect[1] < front[1] < rect[3]  # somebody can stand at it
     taken = [c for p in pieces for c in layout.footprint(p["rel_x"], p["rel_z"], layout._size(p["def_name"]), p["rotation"])]
     assert len(taken) == len(set(taken)) == 6 and front not in taken
     layout._look((60, 60))
     assert "FueledStove (ordered, not built), Shelf (ordered, not built)" in layout.text(True)
-    assert "WHAT THE ROOMS ARE: Kitchen A1." in places.text(False) and "DiningRoom, eating at a table" in places.text(False)
+    assert "WHAT THE ROOMS ARE: Kitchen A3." in places.text(False) and "DiningRoom, eating at a table" in places.text(False)
 
-    places.furnish({"room": "A2", "as": "dining room"})
+    places.furnish({"room": "A4", "as": "dining room"})
     table, *seats = sent[-1]["blueprint"]["buildings"][:-1]
     assert table["def_name"] == "Table2x2c" and [s["def_name"] for s in seats] == ["Stool"] * 4  # chairs ask for Construction 4
     around = {n for c in layout.footprint(table["rel_x"], table["rel_z"], (2, 2), table["rotation"]) for n in layout._sides(c)}
     assert all((s["rel_x"], s["rel_z"]) in around for s in seats)
     layout._look((60, 60))
-    with pytest.raises(ValueError, match="A2 got nothing new as DiningRoom: it has all its furniture"):
-        places.furnish({"room": "A2", "as": "DiningRoom"})
+    with pytest.raises(ValueError, match="A4 got nothing new as DiningRoom: it has all its furniture"):
+        places.furnish({"room": "A4", "as": "DiningRoom"})
 
     zones = []
     world_game = engine.game
     monkeypatch.setattr(engine, "game", lambda m, path, t=4, body=None: zones.append(body) if "zone/stockpile" in path else world_game(m, path, t, body))
-    places.furnish({"room": "A3", "as": "storage"})  # shelves, and the stockpile that makes it hold things
-    inside = layout._cells_of({"room": "A3"})[1]
-    assert zones[-1]["name"] == "A3 storeroom" and (zones[-1]["point_a"]["x"], zones[-1]["point_b"]["z"]) == (
+    places.furnish({"room": "A5", "as": "storage"})  # shelves, and the stockpile that makes it hold things
+    inside = layout._cells_of({"room": "A5"})[1]
+    assert zones[-1]["name"] == "A5 storeroom" and (zones[-1]["point_a"]["x"], zones[-1]["point_b"]["z"]) == (
         min(c[0] for c in inside), max(c[1] for c in inside))
     assert "Shelf" in [b["def_name"] for b in sent[-1]["blueprint"]["buildings"]]
 

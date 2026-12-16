@@ -440,4 +440,4 @@ def test_builders_hear_how_the_game_scores_a_room_s_space(monkeypatch: pytest.Mo
     assert "stages cramped from 0, rather tight from 12.5" in fact
     monkeypatch.setattr(knowledge, "room_stat", lambda name: fact if name == "Space" else "")
     said = layout._space()
-    assert said.startswith("A lot fits one bedroom") and said.endswith("its stages: cramped from 0, rather tight from 12.5.")
+    assert said.startswith("A small lot fits one bedroom") and said.endswith("its stages: cramped from 0, rather tight from 12.5.")

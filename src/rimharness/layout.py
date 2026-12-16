@@ -28,11 +28,13 @@ logger = logging.getLogger("rimharness")
 Cell = tuple[int, int]
 FILE = DATA / "layout.json"  # the lots and the orders not built yet, of each map
 SIDE = 7  # a lot, walls included: 5x5 inside, the most a bedroom needs
-SPACE = ("A lot fits one bedroom or one prison cell. A kitchen, dining room, hospital, workshop, storeroom or barracks may need "
-         "more: room takes the outer corners x1, z1, x2, z2 instead of a lot, as big as its use asks. The game scores a room's "
+SPACE = ("A small lot fits one bedroom or one prison cell; a big lot a kitchen, dining room, workshop, storeroom, hospital or "
+         "barracks. Another size: room takes the outer corners x1, z1, x2, z2 instead of a lot, as big as its use asks. The game scores a room's "
          "space at 1.4 for each free cell and 0.5 for each cell with furniture walked over (a 5x5 inside with a bed is about 33)")
 STEP = SIDE - 1  # neighbors share a wall
 HALL = 2
+DEEP = 9  # a big lot, walls included: 11x7 inside, two small lots wide
+STREET = 4  # small lots along one block of a street; half as many big ones face them
 NEAR = 40  # cells from the colony center that count as the base
 CHECKED = 300  # ordered cells looked up in the game each turn
 FIRST = 2000  # cells looked up once per run, for plans nobody here ordered
@@ -50,6 +52,9 @@ GUIDE = """HOW A BASE WORKS (a guide, adapt it):
 - Start with one lot where everybody sleeps and things are stored. Then a kitchen next to the food storage and away
   from through traffic, a bedroom each (25 cells is plenty), a place to eat and relax, then workshop, research, hospital.
 - Neighbors share walls: a lot costs less wood than a separate building. Leave the hall and the cells by a door free.
+- The lots run along one street that grows from the middle of the base. Put rooms that work together side by side:
+  the storeroom by the kitchen, the kitchen by the dining room; bedrooms together, away from the workshop's noise.
+  A room alone in a far corner is walked to every day.
 - Nothing is forever. demolish takes away a room that is useless, badly placed or replaced by a better one, and gives
   back part of the materials. Look at what it holds first, and build the replacement before removing beds or a kitchen.
 - Floors come last, in finished rooms: kitchen and hospital first, they keep them clean.
@@ -66,7 +71,9 @@ _laying: dict[Cell, str] = memory.keep({}, "layout._laying")  # floors ordered, 
 _uses: dict[Cell, str] = memory.keep({}, "layout._uses")  # what the room around a cell is meant for
 _scanned: list[bool] = memory.keep([], "layout._scanned")  # whether this run looked for plans of its own already
 _people: dict[str, Cell] = memory.keep({}, "layout._people")
-_blocks: list[tuple[int, int, int]] = memory.keep([], "layout._blocks")  # x, z, columns: two rows of lots with a hall between
+# x, z, columns: two rows of small lots with a hall between; a fourth item "street" makes it a block of a street: small
+# lots south of the hall, big ones north, and the next block continues the hall sharing the end wall
+_blocks: list[tuple[Any, ...]] = memory.keep([], "layout._blocks")
 _researched: list[set[str]] = memory.keep([], "layout._researched")  # the finished projects, once the game told them
 _offsets: dict[str, tuple[int, int] | None] = memory.keep({}, "layout._offsets")  # where its user stands, by def
 _unstandable: dict[str, bool] = memory.keep({}, "layout._unstandable")  # by def, as the game data says
@@ -168,7 +175,13 @@ def _flood(start: Iterable[Cell], closed: set[Cell], window: sites.Rect) -> set[
 
 def _lots() -> Iterator[tuple[str, sites.Rect, Cell]]:
     """(name, outer rectangle, door) of every lot."""
-    for n, (x, z, columns) in enumerate(_blocks):
+    for n, (x, z, columns, *street) in enumerate(_blocks):
+        if street:
+            big = [(x + 2 * STEP * i, z + SIDE + HALL, x + 2 * STEP * (i + 1), z + SIDE + HALL + DEEP - 1) for i in range(columns // 2)]
+            small = [(x + STEP * i, z, x + STEP * (i + 1), z + STEP) for i in range(columns)]
+            for i, r in enumerate(big + small):
+                yield f"{string.ascii_uppercase[n % 26]}{i + 1}", r, ((r[0] + r[2]) // 2, r[1] if i < len(big) else r[3])
+            continue
         for i in range(2 * columns):
             north = i < columns
             x1, z1 = x + STEP * (i % columns), z + (SIDE + HALL if north else 0)
@@ -176,9 +189,13 @@ def _lots() -> Iterator[tuple[str, sites.Rect, Cell]]:
                    (x1 + STEP // 2, z1 if north else z1 + STEP))
 
 
-def _outline(block: tuple[int, int, int]) -> sites.Rect:
-    x, z, columns = block
-    return x, z, x + STEP * columns, z + 2 * SIDE + HALL - 1
+def _outline(block: tuple[Any, ...]) -> sites.Rect:
+    x, z, columns, *street = block
+    return x, z, x + STEP * columns, z + SIDE + HALL + (DEEP if street else SIDE) - 1
+
+
+def big(rect: sites.Rect) -> bool:
+    return (rect[2] - rect[0] - 1) * (rect[3] - rect[1] - 1) > 25
 
 
 def _free(rect: sites.Rect, door: Cell) -> bool:
@@ -190,17 +207,28 @@ def _free(rect: sites.Rect, door: Cell) -> bool:
 
 def _plan_blocks(center: Cell) -> None:
     """Keep at least two free lots, opening another block of them when they run out."""
-    if sum(_free(r, d) for _, r, d in _lots()) >= 2 or len(_blocks) >= 8:
+    lots = list(_lots())
+    if (sum(_free(r, d) for _, r, d in lots) >= 2 and any(big(r) and _free(r, d) for _, r, d in lots)) or len(_blocks) >= 8:
         return
-    taken = {(c[0] + dx, c[1] + dz) for c in (*_built, *_plans) for dx in (-1, 0, 1) for dz in (-1, 0, 1)} | _rock
-    for b in _blocks:
-        x1, z1, x2, z2 = _outline(b)
-        taken.update(sites._cells((x1 - 2, z1 - 2, x2 + 2, z2 + 2)))
     solid = sites.ground()["solid"]
-    for columns in (3, 2):
-        if found := sites.find((STEP * columns + 1, 2 * SIDE + HALL), solid, taken, center, tries=40):
-            _blocks.append((found[0], found[1], columns))
-            return
+    used = {c for b in _blocks for c in sites._cells(_outline(b))}
+    stands = {(c[0] + dx, c[1] + dz) for c in (*_built, *_plans) if c not in used for dx in (-1, 0, 1) for dz in (-1, 0, 1)} | _rock
+    for x, z, columns, *street in sorted(_blocks, key=lambda b: math.dist(b[:2], center)) if _blocks else ():
+        if not street:
+            continue
+        for nx in (x + STEP * columns, x - STEP * STREET):  # the hall goes on, east or west, sharing the end wall
+            r = _outline((nx, z, STREET, "street"))
+            inner = [c for c in sites._cells(r) if c not in used]
+            if all(c in solid and c not in stands for c in inner) and not sites._conflicts(r):
+                _blocks.append((nx, z, STREET, "street"))
+                return
+    taken = stands | {c for b in _blocks for c in sites._cells(_grown(_outline(b), 2))}
+    if found := sites.find((STEP * STREET + 1, SIDE + HALL + DEEP), solid, taken, center, tries=40):
+        _blocks.append((found[0], found[1], STREET, "street"))
+
+
+def _grown(r: sites.Rect, by: int) -> sites.Rect:
+    return r[0] - by, r[1] - by, r[2] + by, r[3] + by
 
 
 def reserved() -> set[Cell]:
@@ -397,16 +425,32 @@ def text(builds: bool) -> str:
         p.append("LOOSE WALLS, part of no room. Use them, or take them away with designate_area Deconstruct and get material "
                  f"back: {'; '.join(_seen['loose'][:6])}.")
     if builds:
-        free = [f"- {n}: inside x={r[0] + 1}..{r[2] - 1}, z={r[1] + 1}..{r[3] - 1}, door x={d[0]},z={d[1]}"
-                for n, r, d in _lots() if _free(r, d)]
+        lots = list(_lots())
+        free = [f"- {n}: {'big' if big(r) else 'small'}, inside x={r[0] + 1}..{r[2] - 1}, z={r[1] + 1}..{r[3] - 1}, door x={d[0]},z={d[1]}"
+                + (f"; next to {', '.join(near)}" if (near := _beside(r, lots)) else "") for n, r, d in lots if _free(r, d)]
         if free:
-            p.append('FREE LOTS, 5x5 inside, on both sides of a hall. The action room with {"lot": "' + free[0][2:4]
-                     + '", "stuff_def": "WoodLog"} builds one whole, with about 140 of its material, less when it shares walls:\n' + "\n".join(free)
-                     + "\n" + _space())
+            p.append('FREE LOTS, on both sides of a hall: small ones 5x5 inside, big ones 11x7. The action room with {"lot": "'
+                     + free[0][2:].split(":")[0] + '", "stuff_def": "WoodLog"} builds one whole; it shares the walls of the rooms next to it, '
+                     "which costs less and keeps the base in one piece:\n" + "\n".join(free) + "\n" + _space())
         p.append("DRAWING, north up (# wall, D door, + and d the same but not built yet, b bed, o other furniture, x coming down, "
                  "^ rock, @ colonist, A1 free lot):\n" + _seen["drawing"])
         p.append(GUIDE)
     return "\n".join(p)
+
+
+def _beside(rect: sites.Rect, lots: list[tuple[str, sites.Rect, Cell]]) -> list[str]:
+    """What stands or is ordered in the lots that share a wall with this one: what a room there would be next to."""
+    out = []
+    for name, r, _ in lots:
+        shared = r != rect and (r[0] in (rect[0], rect[2]) or r[2] in (rect[0], rect[2])) and r[1] < rect[3] and rect[1] < r[3]
+        if shared and (room := next((x for x in _seen["rooms"] if (r[0] + 1, r[1] + 1) in x["cells"]), None)):
+            out.append(f"{name} ({_use_of(room)})")
+    return out
+
+
+def _use_of(room: dict[str, Any]) -> str:
+    from rimharness import places  # places reads this module: asked late
+    return places.use(room) or "a room for nothing yet"
 
 
 def _space() -> str:

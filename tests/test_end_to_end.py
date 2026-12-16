@@ -141,17 +141,17 @@ def test_playing_turns_from_start_to_finish(world: World) -> None:
     # a stockpile in one corner of the farm: every order still reaches the game, which is the one to judge
     assert len(world.farms) == 2 and "already" not in said.replace("floor already", "")
 
-    # two lots side by side share a wall, each keeps its door, and the second turn knows they are on the way
+    # two big lots side by side share a wall, each keeps its door, and the second turn knows they are on the way
     rooms = [b["blueprint"]["buildings"] for b in world.blueprints if len(b["blueprint"]["buildings"]) > 1]
-    assert [len(r) for r in rooms] == [24, 17] and [sum(x["def_name"] == "Door" for x in r) for r in rooms] == [1, 1]
+    assert [len(r) for r in rooms] == [40, 31] and [sum(x["def_name"] == "Door" for x in r) for r in rooms] == [1, 1]
     builder = world.prompts("construction_planner")
-    assert "FREE LOTS" in builder[0] and "- A1: inside" in builder[0] and "DRAWING" in builder[0]
-    assert "- A1: inside" not in builder[1] and "walls or doors still to build: 24" in builder[1]
-    assert any(len(b["blueprint"]["floors"]) == 25 for b in world.blueprints) and "lay floor in A1" in said
-    assert "MATERIALS for everything" in builder[1] and "WoodLog: 0 of 320 -> 320 TO GET. resource_manager" in builder[1]
+    assert "FREE LOTS" in builder[0] and "- A1: big, inside" in builder[0] and "DRAWING" in builder[0]
+    assert "- A1: big" not in builder[1] and "walls or doors still to build: 40" in builder[1]
+    assert any(len(b["blueprint"]["floors"]) == 77 for b in world.blueprints) and "lay floor in A1" in said
+    assert "MATERIALS for everything" in builder[1] and "WoodLog: 0 of 626 -> 626 TO GET. resource_manager" in builder[1]
     assert "GET THESE MATERIALS" not in world.prompts("resource_manager")[0]
-    assert "WoodLog: 0 of 320, 320 to go. designate_area Harvest at x1=" in world.prompts("resource_manager")[1]
-    assert "WoodLog for what is ordered: 0 of 320 → Resources" in said and again.turns[1].needs[0]["need"] == 320
+    assert "WoodLog: 0 of 626, 626 to go. designate_area Harvest at x1=" in world.prompts("resource_manager")[1]
+    assert "WoodLog for what is ordered: 0 of 626 → Resources" in said and again.turns[1].needs[0]["need"] == 626
     assert "Bed does not fit" in builder[1] or "Bed does not fit" in said  # the same beds again, on top of the others
     assert "DRAWING" not in world.prompts("resource_manager")[0] and "BASE PLAN, reviewed" not in world.prompts("social_overseer")[0]
 
