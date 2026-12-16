@@ -13,7 +13,7 @@ from rimharness.prompts import extend, receive
 from rimharness.sites import place
 from rimharness.stock import craft
 
-__all__ = ["alarm", "answered", "attack", "building", "capture", "complete", "craft", "demolish", "equip", "extend", "floor", "furnish", "give", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "rescue", "cancel_plan", "remove_zone", "review", "room", "survey", "tame", "turn", "unforbid", "wait"]
+__all__ = ["alarm", "answered", "attack", "building", "capture", "complete", "craft", "demolish", "equip", "extend", "floor", "furnish", "give", "map_changed", "marked", "place", "prisoner", "quiet", "receive", "refresh", "remember", "rescue", "cancel_plan", "remove_zone", "move_building", "review", "room", "survey", "tame", "turn", "unforbid", "wait"]
 
 QUIET = 2  # times longer that the game runs in a quiet turn
 
@@ -22,6 +22,7 @@ async def survey(state: Any) -> Any:
     """Look at the base, the map and the stock before the agents think. Returns the state with what was found."""
     state = await sites.crops(await layout.survey(state))
     await sites.survey(state, layout.reserved(), layout.free_lots())
+    await asyncio.to_thread(places.look)
     tools.survey(state)
     state = await stock.survey(await watch.survey(state))
     await supply.survey(state)
@@ -114,6 +115,10 @@ async def equip(params: dict[str, Any]) -> None:
 
 async def give(params: dict[str, Any]) -> None:
     await asyncio.to_thread(quests.give, params)
+
+
+async def move_building(params: dict[str, Any]) -> None:
+    await asyncio.to_thread(places.move_building, params)
 
 
 async def remove_zone(params: dict[str, Any]) -> None:

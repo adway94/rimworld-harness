@@ -547,3 +547,35 @@ def test_what_lies_around_and_unforbid(monkeypatch: pytest.MonkeyPatch) -> None:
         stock.unforbid({"item": "hare (dead)"})
     stock.unforbid({"item": "all"})
     assert posts[-1][1]["thing_ids"] == [2]
+
+
+def test_furniture_away_from_its_room_and_move_building(monkeypatch: pytest.MonkeyPatch) -> None:
+    from rimharness import places
+    lab = {"name": "A1", "cells": {(10, 10), (11, 10)}, "things": {"Bed": 1}}
+    layout._seen.update(rooms=[lab], drawing="...")
+    buildings = [{"id": 5, "def": "SimpleResearchBench", "position": {"x": 30, "z": 30}},
+                 {"id": 6, "def": "HandTailoringBench", "position": {"x": 10, "z": 10}},
+                 {"id": 7, "def": "Bed", "position": {"x": 11, "z": 10}},
+                 {"id": 8, "def": "SimpleResearchBench", "position": {"x": 11, "z": 10}},
+                 {"id": 9, "def": "Wall", "position": {"x": 40, "z": 40}}]
+    posts = []
+
+    def game(method: str, path: str, timeout: float = 4, body: dict | None = None) -> object:
+        if method == "POST":
+            posts.append((path, body))
+        return buildings
+
+    monkeypatch.setattr(engine, "game", game)
+    places.look()
+    assert [(s["id"], s["where"]) for s in places._standing] == [(5, "outside every room"), (6, "in Bedroom A1"), (8, "in Bedroom A1")]
+    said = places.text(True)
+    assert "SimpleResearchBench id 5 at x=30,z=30, outside every room (belongs in Laboratory)" in said
+    assert "move_building" not in said  # RIMAPI 2.0 cannot
+    with pytest.raises(ValueError, match="cannot move buildings"):
+        places.move_building({"building": 5, "x": 12, "z": 12})
+    monkeypatch.setattr(engine, "_routes", {places.REINSTALL})
+    assert "move_building takes one" in places.text(True)
+    places.move_building({"building": "SimpleResearchBench", "x": 12, "z": 12, "rotation": 1})
+    assert posts[-1] == (places.REINSTALL, {"map_id": 0, "building_id": 5, "rotation": 1, "position": {"x": 12, "y": 0, "z": 12}})
+    with pytest.raises(ValueError, match="needs the new"):
+        places.move_building({"building": 6})

@@ -31,7 +31,7 @@ ACTIONS = {
     "work_priority", "blueprint", "room", "growing_zone", "stockpile_zone", "designate_area", "draft", "move",
     "research_target", "research_stop", "job_assign", "time_assignment", "bed_rest", "tend", "toggle_power",
     "craft", "demolish", "floor", "attack", "equip", "tame", "furnish", "capture", "rescue",
-    "prisoner", "give", "unforbid", "cancel_plan", "remove_zone", "no_action",
+    "prisoner", "give", "unforbid", "cancel_plan", "remove_zone", "move_building", "no_action",
 }
 CRAFTERS = ("resource_manager", "medical_officer", "defense_commander")  # RLE's agents that may also order crafting
 SEES = ("colonists", "resources", "research", "threats", "weather", "power", "factions", "alerts", "structures",
@@ -75,7 +75,7 @@ class Agent:
 def _classes() -> dict[str, Any]:
     from rle.harness.felix.agents import _ROLE_AGENTS
 
-    _ROLE_AGENTS["construction_planner"].ALLOWED_ACTIONS |= {"demolish", "floor", "furnish", "cancel_plan"}
+    _ROLE_AGENTS["construction_planner"].ALLOWED_ACTIONS |= {"demolish", "floor", "furnish", "cancel_plan", "move_building"}
     _ROLE_AGENTS["defense_commander"].ALLOWED_ACTIONS |= {"attack", "equip", "capture", "prisoner", "rescue"}
     _ROLE_AGENTS["medical_officer"].ALLOWED_ACTIONS |= {"rescue"}
     _ROLE_AGENTS["social_overseer"].ALLOWED_ACTIONS |= {"prisoner"}

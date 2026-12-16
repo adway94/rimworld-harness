@@ -14,7 +14,7 @@ from typing import Any
 
 import httpx
 
-from rimharness import engine, knowledge, layout, supply, watch
+from rimharness import engine, knowledge, layout, memory, supply, watch
 from rimharness.layout import Cell
 
 ROOMS: dict[str, dict[str, Any]] = json.loads(Path(__file__).with_name("rooms.json").read_text(encoding="utf-8"))
@@ -189,6 +189,58 @@ def use(room: dict[str, Any]) -> str:
     return next((k for k, r in ROOMS.items() if any(d in room["things"] for d in r["furniture"][0]["any"])), "")
 
 
+REINSTALL = "/api/v1/map/building/reinstall"  # a newer RIMAPI: the game's Reinstall tool
+_standing: list[dict[str, Any]] = memory.keep([], "places._standing")  # furniture away from a room of its kind, this turn
+
+
+def homes(def_name: str) -> list[str]:
+    """The kinds of room a piece of furniture belongs to."""
+    return [k for k, r in ROOMS.items() if any(def_name in p["any"] for p in r["furniture"])]
+
+
+def look() -> None:
+    """Which furniture stands outside every room, or alone in a room meant for something else: where moving it could pay."""
+    _standing.clear()
+    if not layout._seen["rooms"]:
+        return
+    try:
+        found = engine.game("GET", "/api/v1/map/buildings?map_id=0", 10) or []
+    except (httpx.HTTPError, ValueError):
+        return
+    for b in found if isinstance(found, list) else []:
+        d, at = str(b.get("def") or ""), b.get("position") or {}
+        if d.endswith("Spot") or not (kinds := homes(d)):
+            continue
+        cell = (at.get("x"), at.get("z"))
+        room = next((r for r in layout._seen["rooms"] if cell in r["cells"]), None)
+        what = use(room) if room else ""
+        if room is None:
+            _standing.append({"id": b.get("id"), "def": d, "at": cell, "where": "outside every room", "kinds": kinds})
+        elif len(kinds) == 1 and what and what not in kinds:
+            _standing.append({"id": b.get("id"), "def": d, "at": cell, "where": f"in {what} {room['name']}", "kinds": kinds})
+
+
+def move_building(params: dict[str, Any]) -> None:
+    """Mark a building to be moved, as the game's Reinstall tool does: somebody takes it down and builds it at the new place."""
+    if not engine.offers(REINSTALL):
+        raise ValueError("this version of RIMAPI cannot move buildings")
+    wanted = str(params.get("building") or params.get("building_id") or params.get("id") or params.get("def_name") or "").strip()
+    found = engine.game("GET", "/api/v1/map/buildings?map_id=0", 10) or []
+    mine = [b for b in found if wanted and wanted.lower() in (str(b.get("id")), str(b.get("def") or "").lower())]
+    loose = {s["id"] for s in _standing}
+    mine.sort(key=lambda b: b.get("id") not in loose)  # by name: the one out of place first
+    if not mine:
+        raise ValueError(f"no building {wanted or '(none given)'}: move_building needs \"building\", an id or def name, "
+                         "and the new \"x\" and \"z\"")
+    try:
+        engine.game("POST", REINSTALL, 15, {"map_id": 0, "building_id": int(mine[0]["id"]), "rotation": int(params.get("rotation") or 0),
+                                             "position": {"x": int(params["x"]), "y": 0, "z": int(params["z"])}})
+    except KeyError as e:
+        raise ValueError("move_building needs the new \"x\" and \"z\"") from e
+    except httpx.HTTPStatusError as e:
+        raise ValueError(engine.reason(e)) from e
+
+
 def text(full: bool) -> str:
     """The kinds of room there are, which the base has and what they lack. The short version is for the chief."""
     if not layout._seen["drawing"]:
@@ -203,6 +255,11 @@ def text(full: bool) -> str:
         p.append("WHAT THE ROOMS ARE: " + "; ".join(f"{k} {', '.join(v)}" for k, v in has.items()) + ".")
     if wanted := [k for k in USUAL if k not in has and not (k == "Bedroom" and "Barracks" in has)]:
         p.append("ROOMS THE BASE DOES NOT HAVE: " + "; ".join(f"{k}, {ROOMS[k]['purpose'][0].lower() + ROOMS[k]['purpose'][1:]}" for k in wanted[:4]))
+    if _standing:
+        p.append("FURNITURE AWAY FROM ITS ROOM (a game fact, not an order; moving it costs a colonist's time): " + "; ".join(
+            f"{s['def']} id {s['id']} at x={s['at'][0]},z={s['at'][1]}, {s['where']} (belongs in {' or '.join(s['kinds'])})" for s in _standing[:8])
+                 + (". move_building takes one to a new place with its quality: somebody takes it down and builds it again there"
+                    if full and engine.offers(REINSTALL) else ""))
     if full:
         p.append('The action furnish makes a room whole: {"room": "A1", "as": "Kitchen"} orders the furniture it lacks where it fits, and '
                  f"the walls too if A1 is a free lot. Kinds: {', '.join(ROOMS)}.")
