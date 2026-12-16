@@ -518,7 +518,8 @@ def test_the_work_check_sets_the_grid_against_the_needs(monkeypatch: pytest.Monk
             {"work_type": "Doctor", "priority": 0}, {"work_type": "Cooking", "priority": 2}, {"work_type": "Hauling", "priority": 3}]},
          "colonist_medical_info": {"hediffs": []}},
         {"colonist": {"id": 8, "name": "Ana"}, "colonist_work_info": {"work_priorities": [
-            {"work_type": "Doctor", "priority": 0}, {"work_type": "Cooking", "priority": 0}]},
+            {"work_type": "Doctor", "priority": 0}, {"work_type": "Cooking", "priority": 0}],
+            "skills": [{"name": "Cooking", "level": 1, "passion": 2}, {"name": "Medicine", "level": 9, "passion": 0}]},
          "colonist_medical_info": {"hediffs": [{"tendable_now": True, "is_tended": False}]}}]
     monkeypatch.setattr(engine, "game", lambda *a, **k: detailed)
     chief._last_work.update(chief._work_now())
@@ -530,7 +531,9 @@ def test_the_work_check_sets_the_grid_against_the_needs(monkeypatch: pytest.Monk
     said = tools.answer("work_check", "{}").splitlines()
     assert said[1] == ("- Doctor: on for NOBODY; best off: Ana (Medicine 9). NEED: WOUNDS NOBODY TENDED: Ana 1. "
                        "Asked in #1 medical_officer.")
-    assert said[2] == "- Cooking: on for Bob (Cooking 5, priority 2); best off: Ana (Cooking 1)."
+    assert said[2] == ("- Cooking: on for Bob (Cooking 5, priority 2); best off: Ana (Cooking 1); learns it fastest: Ana "
+                       "(burning passion, Cooking 1).")
+    assert "a burning passion at 150%" in said[0]
     assert said[3] == "- Hauling: on for Bob (priority 3)."
     assert "work_check" in tools.text("colony_chief")
 

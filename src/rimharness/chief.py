@@ -29,6 +29,8 @@ _notes: dict[str, str] = memory.keep({}, "chief._notes")  # what the agents told
 _care: list[dict[str, Any]] = memory.keep([], "chief._care")  # each colonist: id, name, wounds nobody tended, down
 _last_work: dict[str, dict[str, int]] = memory.keep({}, "chief._last_work")  # the work grid the chief read this turn
 _skills: dict[str, dict[str, int]] = memory.keep({}, "chief._skills")  # each colonist's skills, this turn
+_passions: dict[str, dict[str, int]] = memory.keep({}, "chief._passions")  # each colonist's passions: 1 a passion, 2 burning
+PASSION = {1: "passion", 2: "burning passion"}
 _food: dict[str, float] = memory.keep({}, "chief._food")  # days of food the colony has, as RLE counts them
 FEED = (("Hunting", "Shooting"), ("Fishing", "Animals"), ("Growing", "Plants"), ("Cooking", "Cooking"))  # work, its skill
 SHORT = 4  # days of food under which the food check is shown
@@ -114,11 +116,14 @@ def _work_now() -> dict[str, dict[str, int]]:
         return {}
     out = {}
     _care.clear()
+    _passions.clear()
     for c in found if isinstance(found, list) else []:
         health = c.get("colonist_medical_info") or {}
         _care.append({"id": str((c.get("colonist") or {}).get("id")), "name": str((c.get("colonist") or {}).get("name") or ""),
                       "down": bool(health.get("is_downed")),
                       "open": sum(1 for h in health.get("hediffs") or [] if h.get("tendable_now") and not h.get("is_tended"))})
+        _passions[str((c.get("colonist") or {}).get("id"))] = {
+            str(s.get("name")): int(s.get("passion") or 0) for s in (c.get("colonist_work_info") or {}).get("skills") or []}
         set_ = (c.get("colonist_work_info") or {}).get("work_priorities") or []
         out[str((c.get("colonist") or {}).get("id"))] = {
             str(w["work_type"]): -1 if w.get("is_totally_disabled") else int(w.get("priority") or 0) for w in set_}
@@ -207,7 +212,9 @@ def work_check() -> str:
     if short := food(now):
         need.update({w: short.split(":", 1)[0] for w in ("Cooking", "Hunting", "Growing", "Fishing")})
     asked = requests._rows("SELECT * FROM requests WHERE status='open'")
-    lines = ["WORK CHECK (off work is done by nobody; skill levels from the game):"]
+    lines = ["WORK CHECK (off work is done by nobody; skill levels from the game. A skill grows by doing the work: with no "
+             "passion at 35% of the pace, with a passion at 100%, a burning passion at 150%; from level 10 up it slowly fades "
+             "unless used):"]
     for work in WORK:
         if work in ("Patient", "PatientBedRest", "Firefighter", "BasicWorker") or not any(work in now.get(c["id"], {}) for c in up):
             continue
@@ -221,6 +228,11 @@ def work_check() -> str:
         said = f"on for {', '.join(who(c) for c in on)}" if on else "on for NOBODY"
         if off:
             said += f"; best off: {off[0]['name']}" + (f" ({skill} {level(off[0])})" if skill else "")
+        keen = sorted((c for c in up if _passions.get(c["id"], {}).get(skill or "", 0) and now.get(c["id"], {}).get(work, 0) >= 0),
+                      key=lambda c: (-_passions[c["id"]][skill], -level(c)))
+        if keen and skill:
+            said += "; learns it fastest: " + ", ".join(f"{c['name']} ({PASSION[_passions[c['id']][skill]]}, {skill} {level(c)})"
+                                                        for c in keen[:2])
         wants = [f"#{r['id']} {r['who']}" for r in asked if work.lower() in r["what"].lower()]
         lines.append(f"- {work}: {said}" + (f". NEED: {need[work]}" if need.get(work) else "")
                      + (f". Asked in {', '.join(wants)}" if wants else "") + ".")
