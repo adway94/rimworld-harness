@@ -629,7 +629,8 @@ def test_resources_see_what_goes_bad_where_it_lies() -> None:
                "deterioration_per_day": 2.0, "roofed": False},
               {"thing_id": 3, "def_name": "RawPotatoes", "stack_count": 565, "position": {"x": 11, "z": 10}, "hit_points": 50,
                "rot_days_left": 3.25, "roofed": True},
-              {"thing_id": 4, "def_name": "Corpse_Hare", "stack_count": 1, "position": {"x": 9, "z": 10}, "rot_days_left": 0},
+              {"thing_id": 4, "def_name": "Corpse_Hare", "stack_count": 1, "position": {"x": 9, "z": 10}, "rot_days_left": 0,
+               "deterioration_per_day": 1.0, "hit_points": 80},
               {"thing_id": 5, "def_name": "Steel", "stack_count": 300, "position": {"x": 10, "z": 10}, "roofed": True},
               {"thing_id": 6, "def_name": "ChunkGranite", "position": {"x": 10, "z": 10}, "deterioration_per_day": 1.0, "hit_points": 300}]
     assert stock._spoiling_lines(things, (10, 10))[1:] == [

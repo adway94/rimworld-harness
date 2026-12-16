@@ -258,13 +258,13 @@ def _spoiling_lines(things: list[dict[str, Any]], center: tuple[int, int] | None
             continue
         n = int(t.get("stack_count") or 1)
         wear, rot = float(t.get("deterioration_per_day") or 0), t.get("rot_days_left")
-        if wear > 0:
+        if rot is not None:  # food and the dead: rotting comes long before wearing away
+            k = kinds.setdefault(("rot", name), {"n": 0, "days": [], "at": [], "roofed": False})
+            k["days"].append(float(rot))
+        elif wear > 0:
             k = kinds.setdefault(("wear", name), {"n": 0, "days": [], "at": [], "roofed": False})
             k["days"].append(float(t.get("hit_points") or 0) / wear)
             k["roofed"] |= bool(t.get("roofed"))
-        elif rot is not None:
-            k = kinds.setdefault(("rot", name), {"n": 0, "days": [], "at": [], "roofed": False})
-            k["days"].append(float(rot))
         else:
             continue
         k["n"] += n
